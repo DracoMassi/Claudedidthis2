@@ -1,0 +1,342 @@
+From 747b9efa5eb543f9f9305dba3609503d50ef6a48 Mon Sep 17 00:00:00 2001
+From: Sequentia <dev@example.com>
+Date: Sat, 28 Nov 2026 21:20:53 +0000
+Subject: [PATCH] =?UTF-8?q?Brouillons=20sans=20validation=20:=20import=20d?=
+ =?UTF-8?q?e=20JSON,=20enregistrement=20automatique,=20g=C3=A9n=C3=A9rer?=
+ =?UTF-8?q?=20depuis=20Relire?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ README.md                  |  7 +++++
+ src/App.tsx                | 13 ++++++---
+ src/lib/relire/importer.ts | 26 ++++++++++++++++++
+ src/ui/Generate.tsx        | 23 ++++++++++++++--
+ src/ui/Review.tsx          | 54 ++++++++++++++++++++++++++++++++-----
+ tests/brouillons.test.tsx  | 55 ++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 167 insertions(+), 11 deletions(-)
+ create mode 100644 src/lib/relire/importer.ts
+ create mode 100644 tests/brouillons.test.tsx
+
+diff --git a/README.md b/README.md
+index 2787ef7..c8df11e 100644
+--- a/README.md
++++ b/README.md
+@@ -64,6 +64,13 @@ Les tests automatiques ne couvrent ni les écrans, ni Safari. Coche chaque ligne
+ - **Bibliothèque vers Générer** : « Envoyer vers Générer » (fiche entière) ou « Choisir des blocs pour Générer » (cases à cocher). Les blocs deviennent des références dans Générer (retrait bloc par bloc, mode « s'en inspirer » ou « les reprendre dans la fiche »). On peut aussi déposer un .json de fiche ou coller du JSON. Les références sont gardées sur l'appareil.
+ - **Couleurs des fiches** : Réglages → Couleurs des fiches (palettes prêtes ou personnalisées : titres, sous-titres et pièges, logo), et un choix rapide à côté de l'aperçu. Elles s'appliquent à l'aperçu, à l'impression et aux exports PDF et PNG de toutes les fiches de cet appareil ; elles ne sont pas écrites dans le JSON de la fiche (le schéma refuse les champs inconnus).
+ 
++### Un JSON non validé : le garder, le modifier, en générer une fiche
++
++- **Le garder sans valider** : un JSON (valide ou non) s'importe comme **brouillon** depuis Générer (« Importer un JSON de fiche », ou « Ouvrir comme brouillon » dans la zone de collage). Il reste **sur l'appareil** ; rien n'est écrit sur GitHub tant que tu ne cliques pas sur « Valider ». Un JSON cassé est gardé tel quel, avec le message d'erreur, pour être corrigé.
++- **Le modifier** : « Relire » ouvre le brouillon (édition par blocs ou JSON brut). Les modifications sont **enregistrées automatiquement** sur l'appareil (« Brouillon enregistré sur cet appareil ») et survivent au changement d'onglet ; « Enregistrer le brouillon » force l'enregistrement. Seule la validation (contrôles verts + checklist) écrit dans `corpus/json/` et supprime le brouillon.
++- **En générer une fiche** : dans Relire, « Utiliser dans Générer » envoie la fiche (validée ou non) vers Générer avec son brief, en mode « les reprendre dans la fiche » ; « Corriger avec Gemini » régénère directement la fiche affichée avec ton instruction.
++- **Limite connue** : une fiche déjà validée, ouverte depuis la Bibliothèque avec « Modifier », n'est pas un brouillon : ses modifications ne sont enregistrées qu'en la validant.
++
+ ## Limites connues
+ 
+ - Le site ne se recharge pas hors connexion (pas de service worker).
+diff --git a/src/App.tsx b/src/App.tsx
+index 5b8a31e..fef312f 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -3,11 +3,12 @@ import Cours from './ui/Cours';
+ import Generate from './ui/Generate';
+ import JobBar from './ui/JobBar';
+ import { useJobs } from './ui/useJobs';
+-import { EMPTY_REFS, loadRefs, mergeRef, saveRefs, type Ref, type RefSet } from './lib/generate/refs';
++import { EMPTY_REFS, loadRefs, mergeRef, refFromFiche, saveRefs, type Ref, type RefSet } from './lib/generate/refs';
+ import type { JobKind } from './lib/jobs/store';
+ import Library from './ui/Library';
+ import Review from './ui/Review';
+-import type { Brief } from './lib/types';
++import { slugify } from './lib/slug';
++import type { Brief, Fiche } from './lib/types';
+ import type { Draft } from './lib/storage/db';
+ import Settings from './ui/Settings';
+ import { useDb, useRepo } from './ui/hooks';
+@@ -61,6 +62,12 @@ export default function App() {
+   useEffect(() => { if (db) void loadRefs(db).then(setRefs); }, [db]);
+   const changeRefs = (next: RefSet) => { setRefs(next); if (db) void saveRefs(db, next); };
+   const sendRef = (ref: Ref) => { changeRefs(mergeRef(refs, ref)); setEntree('Générer'); };
++  /** Depuis Relire : la fiche affichée (validée ou non) devient la référence d'une nouvelle génération, avec son brief. */
++  const generateFrom = (f: Fiche) => {
++    changeRefs({ ...mergeRef(refs, refFromFiche(f)), mode: 'reprendre' });
++    setRedo(f.meta.brief ?? { id: slugify(f.meta.titre), matiere: f.meta.matiere, niveau: f.meta.niveau, chapitre: f.meta.chapitre, sujet: f.meta.titre });
++    setEntree('Générer');
++  };
+ 
+   const s = getSettings();
+   const manque = !repo ? 'ton jeton GitHub et ton dépôt' : !s.geminiKey ? 'ta clé Gemini' : '';
+@@ -87,7 +94,7 @@ export default function App() {
+         )}
+         {entree === 'Réglages' ? <Settings />
+           : entree === 'Cours' ? <Cours repo={repo} db={db} />
+-          : entree === 'Relire' ? <Review repo={repo} db={db} draft={draft} path={editPath} onGoto={(e) => setEntree(e)} />
++          : entree === 'Relire' ? <Review repo={repo} db={db} draft={draft} path={editPath} onGoto={(e) => setEntree(e)} onDraftChange={setDraft} onGenerateFrom={generateFrom} />
+           : entree === 'Générer' ? <Generate repo={repo} db={db} initialBrief={redo} refs={refs} onRefsChange={changeRefs} onGoLibrary={() => setEntree('Bibliothèque')} onOpenDraft={(d) => { setDraft(d); setEditPath(null); setEntree('Relire'); }} />
+           : <Library repo={repo} db={db} onEdit={(p) => { setEditPath(p); setDraft(null); setEntree('Relire'); }} onRedo={(b) => { setRedo(b); setEntree('Générer'); }} onSendRefs={sendRef} />}
+       </main>
+diff --git a/src/lib/relire/importer.ts b/src/lib/relire/importer.ts
+new file mode 100644
+index 0000000..4cfbb6d
+--- /dev/null
++++ b/src/lib/relire/importer.ts
+@@ -0,0 +1,26 @@
++import { extractJson } from '../gemini/json';
++import { validateFiche } from '../schema/validate';
++import { slugify } from '../slug';
++import type { Draft } from '../storage/db';
++import type { Fiche } from '../types';
++
++const isFiche = (x: unknown): x is Fiche =>
++  typeof x === 'object' && x !== null && Array.isArray((x as Fiche).pages) && typeof (x as Fiche).meta === 'object' && (x as Fiche).meta !== null;
++
++/**
++ * Fabrique un brouillon à partir d'un JSON, valide ou non, sans rien écrire sur GitHub.
++ * - une fiche : brouillon « à relire », avec la liste de ses problèmes ;
++ * - autre chose (JSON cassé, liste de blocs…) : brouillon incomplet qui garde le texte tel quel, à corriger dans Relire.
++ */
++export function draftFromJson(text: string, now = Date.now()): Draft {
++  let data: unknown;
++  try { data = extractJson(text); } catch { data = undefined; }
++  if (!isFiche(data)) {
++    const message = data === undefined
++      ? "Ce texte n'est pas du JSON valide : corrige-le dans Relire"
++      : "Ce JSON n'est pas une fiche (il manque « meta » ou « pages ») : corrige-le dans Relire";
++    return { id: `import-${now.toString(36)}`, fiche: null, raw: text, problems: [{ code: 'json', message }], updatedAt: now };
++  }
++  const fiche: Fiche = { ...data, meta: { ...data.meta, statut: 'a_verifier' } };
++  return { id: `import-${slugify(fiche.meta.titre || 'fiche')}-${now.toString(36)}`, fiche, brief: fiche.meta.brief, problems: validateFiche(fiche), updatedAt: now };
++}
+diff --git a/src/ui/Generate.tsx b/src/ui/Generate.tsx
+index ee45154..8c831d9 100644
+--- a/src/ui/Generate.tsx
++++ b/src/ui/Generate.tsx
+@@ -5,6 +5,7 @@ import type { GithubRepo } from '../lib/github/repo';
+ import { AuthError } from '../lib/errors';
+ import { dismissJob, isRunning } from '../lib/jobs/store';
+ import { slugify } from '../lib/slug';
++import { draftFromJson } from '../lib/relire/importer';
+ import { exportDraft, type Db, type Draft } from '../lib/storage/db';
+ import { getSettings } from '../lib/storage/settings';
+ import type { Brief } from '../lib/types';
+@@ -104,6 +105,15 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
+     } catch (e) { setMsg((e as Error).message); }
+   };
+ 
++  /** Enregistre un JSON comme brouillon, valide ou non : rien n'est écrit sur GitHub tant qu'on ne valide pas. */
++  const addDraft = async (text: string) => {
++    if (!db) { setMsg('La base locale n’est pas prête'); return; }
++    const d = draftFromJson(text);
++    await db.putDraft(d);
++    await refresh();
++    setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'JSON enregistré comme brouillon incomplet : corrige-le dans Relire');
++  };
++
+   const run = async () => {
+     const s = getSettings();
+     if (!s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
+@@ -118,7 +128,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
+   const pret = f.sujet.trim() && f.chapitre.trim();
+   const nRefs = countBlocks(refs);
+   const notice = msg || finished?.message || '';
+-  const noticeKind = msg ? (/aux références/.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
++  const noticeKind = msg ? (/aux références|Brouillon ajouté/.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
+ 
+   return (
+     <div>
+@@ -188,7 +198,10 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
+             <details className="adv">
+               <summary>Coller du JSON (fiche, bloc ou liste de blocs)</summary>
+               <TextArea label="JSON" rows={4} value={pasteJson} onChange={(e) => setPasteJson(e.target.value)} />
+-              <button className="btn" disabled={!pasteJson.trim()} onClick={addPasted}>Ajouter aux références</button>
++              <div className="toolbar" style={{ marginBottom: 0 }}>
++                <button className="btn" disabled={!pasteJson.trim()} onClick={addPasted}>Ajouter aux références</button>
++                <button disabled={!pasteJson.trim()} onClick={() => { void addDraft(pasteJson); setPasteJson(''); }}>Ouvrir comme brouillon</button>
++              </div>
+             </details>
+           </Section>
+         </div>
+@@ -222,6 +235,12 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
+       <AttemptLog refreshKey={`${notice}|${job?.state}|${job?.step}`} />
+ 
+       <h2 className="h2">Brouillons <small>{drafts.length > 0 ? `${drafts.length} à relire` : ''}</small></h2>
++      <div className="toolbar">
++        <label className="btn ghost" style={{ cursor: 'pointer' }}>
++          Importer un JSON de fiche
++          <input type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await addDraft(await f.text()); }} />
++        </label>
++      </div>
+       {drafts.length === 0 && <Empty title="Aucun brouillon">Les fiches générées arrivent ici, prêtes à être relues avant d’être validées.</Empty>}
+       <ul className="rows">
+         {drafts.map((d) => (
+diff --git a/src/ui/Review.tsx b/src/ui/Review.tsx
+index 48e0a32..56003b4 100644
+--- a/src/ui/Review.tsx
++++ b/src/ui/Review.tsx
+@@ -22,7 +22,13 @@ import { useFichePalette } from './useFichePalette';
+ import { Empty, Notice } from './kit';
+ import { StatusBadge } from './status';
+ 
+-type Props = { repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void };
++type Props = {
++  repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void;
++  /** Appelé quand le brouillon est enregistré sur l'appareil : l'App garde ainsi la dernière version en mémoire. */
++  onDraftChange?: (d: Draft) => void;
++  /** Envoie la fiche affichée vers Générer (références + brief) pour en produire une nouvelle version. */
++  onGenerateFrom?: (f: Fiche) => void;
++};
+ type Checks = { schema: Problem[]; lint: Problem[]; katex: string[]; overflow: number[] };
+ 
+ function FieldEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (v: unknown) => void }) {
+@@ -33,7 +39,7 @@ function FieldEditor({ label, value, onChange }: { label: string; value: unknown
+   return <TextArea label={`${label} (JSON)`} rows={5} defaultValue={JSON.stringify(value, null, 2)} onBlur={(e) => { try { onChange(JSON.parse(e.target.value)); } catch { /* inchangé */ } }} />;
+ }
+ 
+-export default function Review({ repo, db, draft, path, onGoto }: Props) {
++export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onGenerateFrom }: Props) {
+   const [fiche, setFiche] = useState<Fiche | null>(null);
+   const [baseSha, setBaseSha] = useState<string | undefined>();
+   const [items, setItems] = useState<string[]>(parseChecklist(''));
+@@ -47,6 +53,10 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
+   const [msg, setMsg] = useState('');
+   const [conflict, setConflict] = useState<string | null>(null);
+   const preview = useRef<HTMLDivElement>(null);
++  // Enregistrement du brouillon sur l'appareil, sans valider : les modifications survivent au changement d'onglet.
++  const [loaded, setLoaded] = useState<string | null>(null);
++  const [saved, setSaved] = useState<'' | 'saving' | 'saved'>('');
++  const lastSaved = useRef('');
+ 
+   useEffect(() => { setChecked(items.map(() => false)); }, [items]);
+   useEffect(() => {
+@@ -56,11 +66,34 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
+ 
+   useEffect(() => {
+     setMsg(''); setConflict(null); setBaseSha(undefined);
+-    if (draft) { setFiche(draft.fiche); setRaw(draft.fiche ? '' : draft.raw ?? ''); return; }
++    if (draft) {
++      setFiche(draft.fiche); setRaw(draft.fiche ? '' : draft.raw ?? '');
++      lastSaved.current = draft.fiche ? JSON.stringify(draft.fiche) : draft.raw ?? '';
++      setLoaded(draft.id); setSaved('');
++      return;
++    }
++    setLoaded(null);
+     if (path && repo) {
+       repo.readFile(path).then((r) => { setFiche(JSON.parse(r.content) as Fiche); setBaseSha(r.sha); }, (e) => setMsg(messageFor(e, { source: 'github' })));
+     } else setFiche(null);
+-  }, [draft, path, repo]);
++  }, [draft?.id, path, repo]); // eslint-disable-line react-hooks/exhaustive-deps
++
++  const persist = async (): Promise<void> => {
++    if (!draft || !db || loaded !== draft.id) return;
++    const content = fiche ? JSON.stringify(fiche) : raw;
++    const next: Draft = fiche ? { ...draft, fiche, raw: content, updatedAt: Date.now() } : { ...draft, raw, updatedAt: Date.now() };
++    await db.putDraft(next);
++    lastSaved.current = content;
++    onDraftChange?.(next);
++    setSaved('saved');
++  };
++  useEffect(() => {
++    if (!draft || !db || loaded !== draft.id) return;
++    if ((fiche ? JSON.stringify(fiche) : raw) === lastSaved.current) return;
++    setSaved('saving');
++    const t = window.setTimeout(() => { void persist(); }, 700);
++    return () => window.clearTimeout(t);
++  }, [fiche, raw]); // eslint-disable-line react-hooks/exhaustive-deps
+ 
+   useEffect(() => {
+     if (!fiche) return;
+@@ -135,7 +168,11 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
+             <p>Le dernier essai n'a pas produit de fiche valide. Corrige le JSON ci-dessous puis applique-le.</p>
+             {draft.problems.length > 0 && <ul>{draft.problems.map((p, i) => <li key={i}>{p.code} : {p.message}</li>)}</ul>}
+             <TextArea label="JSON de la fiche" rows={14} value={raw} onChange={(e) => setRaw(e.target.value)} />
+-            <button className="btn" onClick={() => appliquerRaw(raw)}>Appliquer le JSON</button>
++            <div className="toolbar" style={{ marginBottom: 0 }}>
++              <button className="btn" onClick={() => appliquerRaw(raw)}>Appliquer le JSON</button>
++              <button onClick={() => void persist()}>Enregistrer le texte</button>
++            </div>
++            {saved && <p className="muted" style={{ margin: '8px 0 0' }}>{saved === 'saving' ? 'Enregistrement…' : 'Texte enregistré sur cet appareil (pas encore dans la bibliothèque)'}</p>}
+             {rawMsg && <Notice kind="error">{rawMsg}</Notice>}
+           </>
+         )}
+@@ -207,8 +244,13 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
+       </div>
+ 
+       <div className="actionbar">
+-        <div className="grow">{reste || (busy ? 'Un instant…' : <b>Prête à valider</b>)}</div>
++        <div className="grow">
++          {reste || (busy ? 'Un instant…' : <b>Prête à valider</b>)}
++          {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : 'Brouillon enregistré sur cet appareil. « Valider » l\'envoie dans la bibliothèque GitHub'}</small>}
++        </div>
+         <div className="btns">
++          {onGenerateFrom && <button className="btn ghost" disabled={busy} onClick={() => onGenerateFrom(fiche)}>Utiliser dans Générer</button>}
++          {draft && <button className="btn ghost" disabled={busy} onClick={() => void persist()}>Enregistrer le brouillon</button>}
+           <AsyncButton className="btn btn-lg" fx="shine" successLabel="Validée" disabled={!peutValider || busy} run={() => valider()}>Valider la fiche</AsyncButton>
+         </div>
+       </div>
+diff --git a/tests/brouillons.test.tsx b/tests/brouillons.test.tsx
+new file mode 100644
+index 0000000..e08812c
+--- /dev/null
++++ b/tests/brouillons.test.tsx
+@@ -0,0 +1,55 @@
++import { act } from 'react';
++import { createRoot, type Root } from 'react-dom/client';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { draftFromJson } from '../src/lib/relire/importer';
++import { openDb } from '../src/lib/storage/db';
++import type { Fiche } from '../src/lib/types';
++import Review from '../src/ui/Review';
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++const fiche: Fiche = {
++  schema_version: '1.1', meta: { titre: 'Rolle', matiere: 'maths', niveau: 'mpsi', chapitre: 'C', statut: 'verifie' },
++  pages: [{ blocks: [{ type: 'theoreme', nom: 'Rolle', enonce: 'Soit f continue.' }] }],
++};
++
++describe('JSON non validé : enregistrer, modifier, générer', () => {
++  it('un JSON devient un brouillon, valide ou non, sans rien écrire sur GitHub', () => {
++    const ok = draftFromJson(JSON.stringify(fiche), 1000);
++    expect(ok.fiche?.meta.statut).toBe('a_verifier');
++    expect(ok.id).toMatch(/^import-rolle-/);
++    expect(Array.isArray(ok.problems)).toBe(true);
++    const casse = draftFromJson('{"meta": ', 1000);
++    expect(casse).toMatchObject({ fiche: null, raw: '{"meta": ' });
++    expect(casse.problems[0].message).toContain('pas du JSON valide');
++    expect(draftFromJson('[{"type":"piege"}]').problems[0].message).toContain("pas une fiche");
++  });
++
++  describe('Relire', () => {
++    let host: HTMLDivElement;
++    let root: Root;
++    beforeEach(() => { vi.useFakeTimers(); host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
++    afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
++
++    it('les modifications d\'un brouillon sont enregistrées toutes seules, et « Utiliser dans Générer » envoie la fiche', async () => {
++      const db = await openDb();
++      const draft = draftFromJson(JSON.stringify(fiche), 1000);
++      await db.putDraft(draft);
++      const onDraftChange = vi.fn();
++      const onGenerateFrom = vi.fn();
++      await act(async () => { root.render(<Review repo={null} db={db} draft={draft} path={null} onDraftChange={onDraftChange} onGenerateFrom={onGenerateFrom} />); });
++      const ta = [...host.querySelectorAll('textarea')].find((t) => t.value === 'Soit f continue.')!;
++      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
++      await act(async () => { setter.call(ta, 'Soit f continue sur [a, b].'); ta.dispatchEvent(new Event('input', { bubbles: true })); });
++      expect(onDraftChange).not.toHaveBeenCalled();
++      await act(async () => { await vi.advanceTimersByTimeAsync(800); });
++      const stocke = await db.getDraft(draft.id);
++      expect(JSON.stringify(stocke?.fiche)).toContain('Soit f continue sur [a, b].');
++      expect(onDraftChange).toHaveBeenCalledTimes(1);
++      expect(host.textContent).toContain('Brouillon enregistré sur cet appareil');
++      const bouton = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Utiliser dans Générer')!;
++      await act(async () => { bouton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
++      expect(onGenerateFrom).toHaveBeenCalledTimes(1);
++      expect(JSON.stringify(onGenerateFrom.mock.calls[0][0])).toContain('Soit f continue sur [a, b].');
++    });
++  });
++});
+-- 
+2.43.0
+
