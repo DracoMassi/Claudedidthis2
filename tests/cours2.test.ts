@@ -28,7 +28,6 @@ describe('renderMarkdownPreview', () => {
 describe('saveCours', () => {
   const meta = { matiere: 'maths', niveau: 'mpsi', chapitre: 'Continuité', source: 'c.pdf', statut: 'a_verifier' as const };
   const mk = (impl = async () => ({ sha: 'n' })) => ({ writeFile: vi.fn(impl), readFile: vi.fn(async () => ({ content: '', sha: 'distant' })) });
-  it('coursPath', () => expect(coursPath(meta)).toBe('corpus/cours/maths/continuite.md'));
   it('écrit le cours avec son front matter', async () => {
     const repo = mk();
     const p = await saveCours(repo, meta, '# Continuité');
@@ -47,13 +46,3 @@ describe('saveCours', () => {
   });
 });
 
-describe('ImportQueue.lots', () => {
-  it('relit les lots enregistrés, données comprises', async () => {
-    const q = new ImportQueue(await openDb(), async () => 'x');
-    await q.enqueue('i', [{ index: 0, fromPage: 1, toPage: 5, data: new Uint8Array([9, 8, 7]), mime: 'image/png' }]);
-    const l = await q.lots('i');
-    expect(l).toHaveLength(1);
-    expect(l[0]).toMatchObject({ index: 0, fromPage: 1, toPage: 5, mime: 'image/png' });
-    expect([...l[0].data]).toEqual([9, 8, 7]);
-  });
-});

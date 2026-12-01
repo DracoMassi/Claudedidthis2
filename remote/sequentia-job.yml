@@ -1,0 +1,43 @@
+# À copier dans le dépôt Fiches : .github/workflows/sequentia-job.yml
+# Exécute les tâches envoyées par l'appli (branche `jobs`) : génération de fiches et transcription de PDF, sans que l'appli reste ouverte.
+name: sequentia-job
+on:
+  push:
+    branches: [jobs]
+    paths: ['jobs/*/job.json']
+concurrency:
+  group: sequentia-jobs
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Tâches (branche jobs)
+        uses: actions/checkout@v4
+        with: { ref: jobs, fetch-depth: 0, path: jobs-checkout }
+      - name: Contenu (charte, schéma, corpus : branche par défaut)
+        uses: actions/checkout@v4
+        with: { path: contenu }
+      - name: Code de l'appli (public)
+        uses: actions/checkout@v4
+        with: { repository: DracoMassi/Claudedidthis2, path: app }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci
+        working-directory: app
+      - name: Identité pour les commits d'avancement
+        run: |
+          git config user.name "sequentia-bot"
+          git config user.email "sequentia-bot@users.noreply.github.com"
+        working-directory: jobs-checkout
+      - name: Exécuter les tâches en attente
+        working-directory: app
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CONTENT_DIR: ${{ github.workspace }}/contenu
+          JOBS_DIR: ${{ github.workspace }}/jobs-checkout
+        # Rien de ce que contient une tâche n'est écrit dans cette commande : le script lit job.json comme une donnée.
+        run: npx tsx remote/run-job.ts --content "$CONTENT_DIR" --jobs "$JOBS_DIR"

@@ -2,7 +2,10 @@ import type { Block, Fiche } from '../types';
 import { FORMATS } from './formats';
 import { renderRich } from './rich';
 import { sanitizeSvg } from './sanitizeSvg';
+import { graphToSvg, type Graphe } from '../graph/plot';
 import { DEFAULT_PALETTE, applyPalette, type FichePalette } from './palette';
+import { DEFAULT_STYLE, type FicheStyle } from './style';
+import { applyTypo } from './typo';
 
 const MATIERES: Record<string, string> = {
   maths: 'Mathématiques', physique: 'Physique', chimie: 'Chimie', si: "Sciences de l'ingénieur",
@@ -13,7 +16,9 @@ const NIVEAUX: Record<string, string> = { terminale: 'Terminale', mpsi: 'MPSI' }
 const str = (b: Block, k: string): string => (typeof b[k] === 'string' ? (b[k] as string) : '');
 const arr = (b: Block, k: string): string[] => (Array.isArray(b[k]) ? (b[k] as string[]) : []);
 
-export function renderFiche(root: HTMLElement, fiche: Fiche, palette: FichePalette = DEFAULT_PALETTE): { katexErrors: string[] } {
+export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette | FicheStyle = DEFAULT_PALETTE): { katexErrors: string[] } {
+  const st: FicheStyle = 'palette' in style ? style : { ...DEFAULT_STYLE, palette: style };
+  const palette = st.palette;
   const errors: string[] = [];
   const el = (tag: string, cls?: string, text?: string): HTMLElement => {
     const e = document.createElement(tag);
@@ -57,6 +62,12 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, palette: FichePalet
           return d;
         })];
       }
+      case 'graphe': {
+        const d = el('div', 'figure');
+        d.innerHTML = sanitizeSvg(graphToSvg(b as unknown as Graphe, palette)); // SVG produit par le code, filtré quand même
+        if (str(b, 'legende')) d.append(el('div', 'legende', str(b, 'legende')));
+        return [d];
+      }
       case 'figure': {
         const d = el('div', 'figure');
         d.innerHTML = sanitizeSvg(str(b, 'svg')); // SVG filtré : seul innerHTML autorisé
@@ -70,6 +81,7 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, palette: FichePalet
   root.innerHTML = '';
   root.setAttribute('data-fiche', '');
   applyPalette(root, palette);
+  applyTypo(root, st.polices, st.tailles);
   const fmt = FORMATS[fiche.meta.format ?? 'fiche'];
   const n = fiche.pages.length;
   fiche.pages.forEach((p, i) => {

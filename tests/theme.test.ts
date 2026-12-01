@@ -11,11 +11,9 @@ const VARS: Record<string, string> = {
 };
 
 describe('theme.css (valeurs claires du préréglage ac)', () => {
-  for (const [name, value] of Object.entries(VARS)) {
-    it(`définit ${name}: ${value}`, () => {
-      expect(css).toContain(`${name}: ${value}`);
-    });
-  }
+  it('définit les douze variables du préréglage', () => {
+    for (const [name, value] of Object.entries(VARS)) expect(css, name).toContain(`${name}: ${value}`);
+  });
 });
 
 describe('index.html', () => {

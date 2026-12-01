@@ -12,7 +12,7 @@ export const EMPTY_REFS: RefSet = { items: [], mode: 'inspire' };
 
 const TYPES: Record<string, string> = {
   definition: 'Définition', theoreme: 'Théorème', demonstration: 'Démonstration', methode: 'Méthode', formule: 'Formule',
-  piege: 'Piège', exemple: 'Exemple', qcm: 'QCM', proprietes: 'Propriétés', figure: 'Figure',
+  piege: 'Piège', exemple: 'Exemple', qcm: 'QCM', proprietes: 'Propriétés', figure: 'Figure', graphe: 'Graphe',
 };
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const clip = (t: string, n = 60) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };

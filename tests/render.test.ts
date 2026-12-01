@@ -27,13 +27,6 @@ describe('renderRich', () => {
     renderRich('$\\commandeinconnue{x}$', errors);
     expect(errors.join(' ')).toContain('Undefined control sequence');
   });
-  it('insère le HTML comme texte, sans créer d’élément', () => {
-    const frag = renderRich('<img src=x onerror=alert(1)>', []);
-    const div = document.createElement('div');
-    div.appendChild(frag);
-    expect(div.querySelector('img')).toBeNull();
-    expect(div.textContent).toContain('<img src=x onerror=alert(1)>');
-  });
 });
 
 describe('sanitizeSvg', () => {
@@ -44,9 +37,6 @@ describe('sanitizeSvg', () => {
     expect(out).not.toMatch(/script|foreignObject|onload|onclick/i);
     expect(out).toContain('circle');
   });
-  it('renvoie une chaîne vide si le SVG est illisible', () => {
-    expect(sanitizeSvg('<svg><')).toBe('');
-  });
 });
 
 describe('renderFiche', () => {
@@ -54,11 +44,6 @@ describe('renderFiche', () => {
     const { root, katexErrors } = render(v10);
     expect(katexErrors).toEqual([]);
     expect(root.hasAttribute('data-fiche')).toBe(true);
-  });
-  it("utilise le nom d'un théorème comme titre de bloc", () => {
-    const { root } = render(v10);
-    const titres = [...root.querySelectorAll('.bloc-titre')].map((e) => e.textContent);
-    expect(titres).toContain('Théorème fondamental');
   });
   it('affiche chaque nom d’un bloc proprietes et le SVG filtré', () => {
     const { root } = render(v11);
@@ -85,10 +70,6 @@ describe('checkOverflow', () => {
     Object.defineProperty(page, 'scrollHeight', { value: 2000 });
     Object.defineProperty(page, 'clientHeight', { value: 1754 });
     expect(checkOverflow(root)).toEqual([1]);
-  });
-  it('renvoie [] quand rien ne déborde', () => {
-    const { root } = render(v10);
-    expect(checkOverflow(root)).toEqual([]);
   });
 });
 

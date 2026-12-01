@@ -9,10 +9,12 @@ export type Brief = {
   id: string; matiere: string; niveau: string; chapitre: string; sujet: string;
   format?: Format; contenu_obligatoire?: string[]; pieges?: string[]; exemples?: string[];
   nb_qcm?: number; themes_qcm?: string[]; exclure?: string[]; consignes?: string;
+  /** Schémas : `auto` (défaut, quand c'est utile), `oui` (au moins un graphe), `non`. */
+  schemas?: 'auto' | 'oui' | 'non';
 };
 export type Block = { type: string; [k: string]: unknown };
 export type Fiche = {
-  schema_version: '1.0' | '1.1';
+  schema_version: '1.0' | '1.1' | '1.2';
   meta: {
     titre: string; matiere: string; niveau: string; chapitre: string; statut: Statut;
     format?: Format; exemple?: boolean; brief?: Brief; tags?: string[]; sources?: string[];

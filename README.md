@@ -64,6 +64,21 @@ Les tests automatiques ne couvrent ni les écrans, ni Safari. Coche chaque ligne
 - **Bibliothèque vers Générer** : « Envoyer vers Générer » (fiche entière) ou « Choisir des blocs pour Générer » (cases à cocher). Les blocs deviennent des références dans Générer (retrait bloc par bloc, mode « s'en inspirer » ou « les reprendre dans la fiche »). On peut aussi déposer un .json de fiche ou coller du JSON. Les références sont gardées sur l'appareil.
 - **Couleurs des fiches** : Réglages → Couleurs des fiches (palettes prêtes ou personnalisées : titres, sous-titres et pièges, logo), et un choix rapide à côté de l'aperçu. Elles s'appliquent à l'aperçu, à l'impression et aux exports PDF et PNG de toutes les fiches de cet appareil ; elles ne sont pas écrites dans le JSON de la fiche (le schéma refuse les champs inconnus).
 
+### Un JSON non validé : le garder, le modifier, en générer une fiche
+
+- **Le garder sans valider** : un JSON (valide ou non) s'importe comme **brouillon** depuis Générer (« Importer un JSON de fiche », ou « Ouvrir comme brouillon » dans la zone de collage). Il reste **sur l'appareil** ; rien n'est écrit sur GitHub tant que tu ne cliques pas sur « Valider ». Un JSON cassé est gardé tel quel, avec le message d'erreur, pour être corrigé.
+- **Le modifier** : « Relire » ouvre le brouillon (édition par blocs ou JSON brut). Les modifications sont **enregistrées automatiquement** sur l'appareil (« Brouillon enregistré sur cet appareil ») et survivent au changement d'onglet ; « Enregistrer le brouillon » force l'enregistrement. Seule la validation (contrôles verts + checklist) écrit dans `corpus/json/` et supprime le brouillon.
+- **En générer une fiche** : dans Relire, « Utiliser dans Générer » envoie la fiche (validée ou non) vers Générer avec son brief, en mode « les reprendre dans la fiche » ; « Corriger avec Gemini » régénère directement la fiche affichée avec ton instruction.
+- **Limite connue** : une fiche déjà validée, ouverte depuis la Bibliothèque avec « Modifier », n'est pas un brouillon : ses modifications ne sont enregistrées qu'en la validant.
+
+### Aperçu, polices, graphes, cours en JSON, génération en arrière-plan
+
+- **Aperçu à l'écran** : la page entière s'ajuste à la largeur de l'écran (boutons « Ajuster à l'écran » / « 100 % »). L'échelle ne touche que l'affichage : les PNG et PDF sont refaits à taille réelle hors écran, l'impression neutralise l'échelle.
+- **Polices et tailles des fiches** : Réglages → « Polices et tailles des fiches » (police des titres, des sections et du texte ; curseurs 70 à 150 % : tout, titres, sections, texte ; préréglages Compact / Normal / Confort) et un choix rapide de la taille à côté de l'aperçu. Les polices déposées dans `fonts/` du dépôt Fiches (`.otf`, `.ttf`, `.woff`, `.woff2`) sont proposées automatiquement. Le contrôle de débordement pendant la génération utilise les mêmes polices et tailles que l'affichage final.
+- **Graphes** : nouveau bloc `graphe` (schéma 1.2). Gemini DÉCRIT le graphe (axes, courbes `expr`, points, droites, zones) et l'appli le DESSINE en SVG (asymptotes, graduations rondes, couleurs de la palette). Les expressions (`x^2-1`, `sin(x)/x`…) sont analysées par un petit parseur, jamais exécutées ; multiplication explicite obligatoire (`2*x`). Réglage « Schémas et graphes » dans Générer. **Si le pipeline Python du dépôt Fiches valide aussi les fiches avec son propre schéma, il faut y ajouter le bloc `graphe`** (schéma partagé : `src/lib/schema/schema.json`).
+- **Cours en JSON** : à l'enregistrement, chaque cours est écrit aussi en `corpus/cours-json/<matière>/<slug>.json` (sections par titre, pages, formules). La génération lit ce JSON quand il existe (sinon le Markdown). Dans Bibliothèque, « Fiche à partir de ce cours » préremplit Générer.
+- **Génération en arrière-plan** : voir `remote/README.md` (envoi unique des PDF et du brief sur la branche `jobs`, GitHub Actions fait le travail, l'appli importe le résultat à son retour).
+
 ## Limites connues
 
 - Le site ne se recharge pas hors connexion (pas de service worker).

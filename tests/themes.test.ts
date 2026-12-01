@@ -5,25 +5,22 @@ const NOMS: TokenName[] = ['--page-bg', '--grid-line', '--card', '--card-border'
 const HEX = /^(#[0-9A-Fa-f]{6}|transparent)$/;
 
 describe('THEMES', () => {
-  for (const id of ['ac', 'a', 'b', 'c', 'd'] as const) {
-    for (const mode of ['light', 'dark'] as const) {
-      it(`${id}/${mode} définit les douze variables`, () => {
+  it('les cinq préréglages, clairs et sombres : douze variables valides et contrastes respectés', () => {
+    for (const id of ['ac', 'a', 'b', 'c', 'd'] as const) {
+      for (const mode of ['light', 'dark'] as const) {
         const t = THEMES[id][mode];
         for (const n of NOMS) expect(t[n], `${id}/${mode} ${n}`).toMatch(HEX);
         expect(Object.keys(t).sort()).toEqual([...NOMS].sort());
-      });
-      it(`${id}/${mode} respecte les contrastes`, () => {
-        const t = THEMES[id][mode];
-        expect(contrastRatio(t['--text'], t['--page-bg'])).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(t['--text'], t['--page-bg']), `${id}/${mode}`).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(t['--text'], t['--card'])).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(t['--accent-text'], t['--page-bg'])).toBeGreaterThanOrEqual(3);
         expect(contrastRatio('#FFFFFF', t['--accent'])).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(t['--accent-dark'], t['--badge-bg'])).toBeGreaterThanOrEqual(4.5);
         expect(contrastRatio(t['--ok-text'], t['--ok-bg'])).toBeGreaterThanOrEqual(4.5);
         expect(contrastWarnings(t)).toEqual([]);
-      });
+      }
     }
-  }
+  });
   it('valeurs sombres du préréglage ac (spec §8)', () => {
     expect(THEMES.ac.dark).toMatchObject({
       '--page-bg': '#1F1418', '--card': '#2A1B21', '--text': '#F3E6E9', '--accent-text': '#FF6B85',

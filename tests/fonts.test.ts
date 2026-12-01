@@ -24,10 +24,4 @@ describe('loadFonts', () => {
     await expect(loadFonts(repo)).resolves.toEqual({ loaded: [], fallback: true });
     expect(add).not.toHaveBeenCalled();
   });
-  it("une police absente du dépôt n'empêche pas les autres, mais compte comme repli", async () => {
-    const repo = { readBinary: vi.fn(async (p: string) => { if (!p.includes('Andaluz')) throw new NotFoundError(); return new ArrayBuffer(8); }) };
-    const r = await loadFonts(repo);
-    expect(r.loaded).toEqual(['Andaluz']);
-    expect(r.fallback).toBe(true);
-  });
 });

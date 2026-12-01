@@ -1,5 +1,6 @@
 import type { Mode, ThemeId, Tokens } from '../../theme/themes';
 import { DEFAULT_COULEURS, type FicheCouleurs } from '../render/palette';
+import { DEFAULT_POLICES, DEFAULT_TAILLES, type FichePolices, type FicheTailles } from '../render/typo';
 
 export type Settings = {
   geminiKey: string; githubToken: string; owner: string; repo: string; model: string; modelSecours: string; modeleActif: 'principal' | 'secours';
@@ -8,6 +9,11 @@ export type Settings = {
   themeOverrides: { light?: Partial<Tokens>; dark?: Partial<Tokens> };
   /** Couleurs des fiches (titres, sous-titres, logo), valables pour toutes les fiches sur cet appareil. */
   ficheCouleurs: FicheCouleurs;
+  /** Polices et tailles des fiches (titres, sections, texte), valables pour toutes les fiches sur cet appareil. */
+  fichePolices: FichePolices;
+  ficheTailles: FicheTailles;
+  /** Générer sur GitHub (arrière-plan) plutôt que sur cet appareil. */
+  generationDistante: boolean;
 };
 
 const KEY = 'sequentia.settings';
@@ -17,7 +23,7 @@ const defaults = (): Settings => ({
   modelSecours: '', // essayé quand le modèle principal reste surchargé (vide : pas de secours)
   modeleActif: 'principal', // lequel des deux passe en premier ; l'autre sert de repli
   maxPerMinute: 5, maxPerDay: 100, lotPages: 5,
-  theme: 'd', mode: 'auto', themeOverrides: {}, ficheCouleurs: DEFAULT_COULEURS,
+  theme: 'd', mode: 'auto', themeOverrides: {}, ficheCouleurs: DEFAULT_COULEURS, fichePolices: DEFAULT_POLICES, ficheTailles: DEFAULT_TAILLES, generationDistante: false,
 });
 
 let memory: string | null = null; // repli si localStorage est indisponible

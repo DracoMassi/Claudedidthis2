@@ -3,21 +3,28 @@ import type { GithubRepo, TreeEntry } from '../github/repo';
 import type { Db } from '../storage/db';
 import type { Statut } from '../types';
 
-export type LibraryItem = { kind: 'fiche' | 'cours'; matiere: string; slug: string; path: string; statut?: Statut };
+/** `json` : chemin de la version structurée d'un cours, quand elle existe (corpus/cours-json/). */
+export type LibraryItem = { kind: 'fiche' | 'cours'; matiere: string; slug: string; path: string; statut?: Statut; json?: string };
 
 const FICHE = /^corpus\/json\/([^/]+)\/([^/]+)\.json$/;
 const COURS = /^corpus\/cours\/([^/]+)\/([^/]+)\.md$/;
+const COURS_JSON = /^corpus\/cours-json\/([^/]+)\/([^/]+)\.json$/;
 const CACHE_KEY = 'library-index';
 
 /** Seules les fiches validées sont enregistrées dans le dépôt : statut `verifie`. Le statut d'un cours se lit à l'ouverture. */
 export function buildIndex(tree: TreeEntry[]): LibraryItem[] {
   const items: LibraryItem[] = [];
+  const jsons = new Map<string, string>();
+  for (const e of tree) {
+    const j = e.type === 'blob' ? e.path.match(COURS_JSON) : null;
+    if (j) jsons.set(`${j[1]}/${j[2]}`, e.path);
+  }
   for (const e of tree) {
     if (e.type !== 'blob') continue;
     const f = e.path.match(FICHE);
     if (f) { items.push({ kind: 'fiche', matiere: f[1], slug: f[2], path: e.path, statut: 'verifie' }); continue; }
     const c = e.path.match(COURS);
-    if (c) items.push({ kind: 'cours', matiere: c[1], slug: c[2], path: e.path });
+    if (c) items.push({ kind: 'cours', matiere: c[1], slug: c[2], path: e.path, ...(jsons.has(`${c[1]}/${c[2]}`) ? { json: jsons.get(`${c[1]}/${c[2]}`) } : {}) });
   }
   return items;
 }

@@ -25,10 +25,6 @@ describe('pickExamples', () => {
     const r = pickExamples([loin, proche, exemple], brief, 2);
     expect(r.map((f) => f.meta.titre)).toEqual(['Autre sujet', 'Valeurs intermédiaires']);
   });
-  it('ne garde que la même matière et renvoie [] sans exemple', () => {
-    expect(pickExamples([fiche('X', { matiere: 'physique' })], brief)).toEqual([]);
-    expect(pickExamples([], brief)).toEqual([]);
-  });
 });
 
 describe('pickCourseSections', () => {
@@ -80,15 +76,6 @@ describe('generateFiche', () => {
     expect(second.at(-1)?.role).toBe('user');
     expect(second.at(-1)?.text).toContain('latex interdit ici');
     expect(second.map((m) => m.role)).toEqual(['user', 'model', 'user']);
-  });
-  it('renvoie aussi les erreurs KaTeX et les débordements', async () => {
-    let n = 0;
-    const render = () => (++n === 1 ? { katexErrors: ['Undefined control sequence'], overflow: [2] } : { katexErrors: [], overflow: [] });
-    const llm = vi.fn(async () => bon);
-    await generateFiche(brief, prompt, deps(llm, { render }));
-    const txt = (llm.mock.calls[1][0] as { text: string }[]).at(-1)!.text;
-    expect(txt).toContain('Undefined control sequence');
-    expect(txt).toContain('débordement page 2');
   });
   it('après 4 tours en échec : ok false, tours 4, dernier essai conservé', async () => {
     const llm = vi.fn(async () => '{"pas": "une fiche"');

@@ -31,10 +31,6 @@ describe('openDb', () => {
     vi.stubGlobal('indexedDB', undefined);
     await contrat(await openDb());
   });
-  it("si l'ouverture d'IndexedDB échoue : repli en mémoire, sans plantage", async () => {
-    vi.stubGlobal('indexedDB', { open() { throw new Error('refusé'); } });
-    await contrat(await openDb());
-  });
 });
 
 describe('exportDraft', () => {

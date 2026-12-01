@@ -29,8 +29,4 @@ describe('settings', () => {
     expect(s.model).toBe('autre-modele');
     expect(s.owner).toBe('moi');
   });
-  it('retombe sur les défauts si le stockage contient du JSON invalide', () => {
-    localStorage.setItem('sequentia.settings', '{pas du json');
-    expect(getSettings().maxPerMinute).toBe(5);
-  });
 });

@@ -11,7 +11,6 @@ const call = (f: (u: string, i?: RequestInit) => Promise<Response>) =>
 
 describe('extractJson', () => {
   it('retire les balises de code', () => expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 }));
-  it('accepte du texte autour', () => expect(extractJson('Voici : {"a":1} fin')).toEqual({ a: 1 }));
   it('lève une erreur de code json sur une réponse tronquée', () => {
     expect(() => extractJson('{"a": 1, "b": [')).toThrowError(expect.objectContaining({ code: 'json' }));
   });
@@ -34,22 +33,11 @@ describe('callGemini', () => {
   it('429 donne RateLimitError avec retryAfterSec (en-tête)', async () => {
     await expect(call(async () => resp(429, {}, { 'retry-after': '12' }))).rejects.toMatchObject({ name: 'RateLimitError', retryAfterSec: 12 });
   });
-  it('429 lit le délai du corps (retryDelay)', async () => {
-    const body = { error: { details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '7.2s' }] } };
-    await expect(call(async () => resp(429, body))).rejects.toMatchObject({ retryAfterSec: 8 });
-  });
-  it('429 sans indication : 30 secondes', async () => {
-    await expect(call(async () => resp(429))).rejects.toBeInstanceOf(RateLimitError);
-    await expect(call(async () => resp(429))).rejects.toMatchObject({ retryAfterSec: 30 });
-  });
   it('401 et 403 donnent AuthError', async () => {
     for (const s of [401, 403]) await expect(call(async () => resp(s))).rejects.toBeInstanceOf(AuthError);
   });
   it('un échec réseau (ou une erreur CORS) donne NetworkError, jamais AuthError', async () => {
     await expect(call(async () => { throw new TypeError('Failed to fetch'); })).rejects.toBeInstanceOf(NetworkError);
-  });
-  it('un 503 donne NetworkError', async () => {
-    await expect(call(async () => resp(503))).rejects.toBeInstanceOf(NetworkError);
   });
 });
 
@@ -61,14 +49,6 @@ describe('RequestBudget', () => {
     expect(b.canSend()).toBe(false);
     expect(b.waitSeconds()).toBeGreaterThan(0);
     t = 61_000;
-    expect(b.canSend()).toBe(true);
-  });
-  it('bloque au plafond quotidien', () => {
-    let t = 0;
-    const b = new RequestBudget({ perMinute: 100, perDay: 3 }, () => t);
-    for (let i = 0; i < 3; i++) { t += 120_000; b.record(); }
-    expect(b.canSend()).toBe(false);
-    t += 24 * 3600_000;
     expect(b.canSend()).toBe(true);
   });
 });

@@ -20,6 +20,7 @@ import { dismissJob } from '../lib/jobs/store';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
+import { cancelRemote, coursSpec, sendRemote } from './remoteJob';
 import { cancelAuto, rerunCoursLot, resumeNow, startCoursRun } from './runCours';
 import { useJob } from './useJobs';
 import { Empty, Notice, Quota, Section } from './kit';
@@ -59,7 +60,11 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
   const job = useJob('cours');
   const jobBusy = job?.state === 'running';
   const runningId = jobBusy ? (job?.ref ?? null) : null;
-  const finished = job && (job.state === 'done' || job.state === 'error') && !job.dismissed ? job : null;
+  // PDF envoyés à GitHub : ils sont transcrits sans l'appli, et le résultat arrive dans « Imports en cours ».
+  const rjob = useJob('remote');
+  const rMine = rjob?.tab === 'Cours' ? rjob : undefined;
+  const rActive = !!rMine && (rMine.state === 'running' || rMine.state === 'waiting');
+  const finished = [job, rMine].find((j) => j && (j.state === 'done' || j.state === 'error') && !j.dismissed) ?? null;
 
   const queue = useCallback((t?: (l: Lot) => Promise<string>) => new ImportQueue(db as Db, t ?? (async () => ''), (lot, md) => verifyLot(lot, md)), [db]);
 
@@ -74,7 +79,7 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
     setUsed(`${u.day}/${u.limit}`);
   }, [db, queue]);
   // Les lots changent à chaque étape : on relit la liste quand la tâche avance ou change d'état (pas à chaque message).
-  useEffect(() => { void refresh(); }, [refresh, job?.step, job?.state]);
+  useEffect(() => { void refresh(); }, [refresh, job?.step, job?.state, rMine?.state]);
 
   const onFiles = async (files: FileList | null) => {
     if (!files?.length || !db) return;
@@ -112,6 +117,16 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
     if (!db) return;
     setMsg('');
     void startCoursRun(db, id, title);
+  };
+
+  const sendPdfs = async (files: FileList | null) => {
+    const pdfs = [...(files ?? [])].filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    if (!pdfs.length || !repo || !db) { setMsg('Choisis au moins un PDF, et vérifie ton dépôt dans Réglages'); return; }
+    setMsg('');
+    const data = await Promise.all(pdfs.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+    const chapitre = meta.chapitre || pdfs[0].name.replace(/\.pdf$/i, '');
+    const spec = coursSpec({ matiere: meta.matiere, niveau: meta.niveau, chapitre, source: pdfs.map((f) => f.name).join(', ') }, pdfs.map((f) => f.name));
+    if (!(await sendRemote({ repo, db, spec, pdfs: data }))) setMsg('Une tâche GitHub est déjà en cours');
   };
 
   const rerunLot = async (id: string, i: number, title: string) => {
@@ -225,6 +240,10 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
               <input type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} />
             </label>
           </div>
+          <label className="drop" style={{ marginBottom: 12 }}>
+            <div><b>Transcrire des PDF sur GitHub</b><span>Envoi unique, puis tu peux quitter l’appli : le résultat apparaît dans « Imports en cours »</span></div>
+            <input type="file" multiple accept="application/pdf" onChange={(e) => { void sendPdfs(e.target.files); e.target.value = ''; }} />
+          </label>
           <TextArea label="Ou coller du texte" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)} />
           <div className="toolbar" style={{ marginBottom: 0 }}>
             <button className="btn" disabled={!pasted.trim()} onClick={() => { setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || 'Cours collé', source: 'texte collé' }, md: pasted }); setLots([]); }}>Utiliser ce texte</button>
@@ -236,10 +255,16 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
       </div>
       {msg && <Notice kind={/impossible|refus|échec|erreur/i.test(msg) ? 'error' : 'info'}>{msg}</Notice>}
       {!msg && finished && (
-        <Notice kind={finished.outcome === 'ok' ? 'ok' : 'error'} action={<button onClick={() => dismissJob('cours')}>Fermer</button>}>{finished.message}</Notice>
+        <Notice kind={finished.outcome === 'ok' ? 'ok' : 'error'} action={<button onClick={() => dismissJob(finished.kind)}>Fermer</button>}>{finished.message}</Notice>
       )}
       <h2 className="h2">Imports en cours <small>{rows.length > 0 ? `${rows.length}` : ''}</small></h2>
       {rows.length === 0 && <Empty title="Aucun import">Dépose un PDF ou des photos ci-dessus : la progression de chaque lot s’affichera ici.</Empty>}
+      {rActive && rMine && (
+        <div className="card">
+          <LiveProgress job={rMine} />
+          {rMine.step >= 2 && repo && <button style={{ marginTop: 8 }} onClick={() => void cancelRemote(repo)}>Annuler sur GitHub</button>}
+        </div>
+      )}
       {job && (job.state === 'running' || job.state === 'waiting') && (
         <div className="card"><LiveProgress job={job} onResume={resumeNow} onCancel={cancelAuto} /></div>
       )}

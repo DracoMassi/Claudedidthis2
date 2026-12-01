@@ -44,6 +44,14 @@ describe('Réglages : bascule de modèle et couleurs des fiches', () => {
     expect(host.querySelectorAll('input[type="color"]').length).toBeGreaterThanOrEqual(3);
     click(buttonByText('Revenir à la charte'));
     expect(getSettings().ficheCouleurs.preset).toBe('sequentia');
+    click(buttonByText('Confort'));
+    expect(getSettings().ficheTailles.global).toBe(115);
+    const curseur = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(curseur, '95'); curseur.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(getSettings().ficheTailles.global).toBe(95);
+    expect(host.querySelectorAll('select').length).toBeGreaterThanOrEqual(3); // police des titres, des sections, du texte
+    click(buttonByText('réglages d’origine'));
+    expect(getSettings().ficheTailles.global).toBe(100);
   });
 });
 

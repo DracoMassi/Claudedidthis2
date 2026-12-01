@@ -2,6 +2,7 @@ import { useState } from 'react';
 import AsyncButton from './AsyncButton';
 import { TextField } from './Field';
 import FichePaletteSettings from './FichePaletteSettings';
+import FicheTypoSettings from './FicheTypoSettings';
 import ThemeSettings from './ThemeSettings';
 import { Notice, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
@@ -70,6 +71,7 @@ export default function Settings() {
       </div>
       <ThemeSettings />
       <FichePaletteSettings />
+      <FicheTypoSettings />
     </>
   );
 }

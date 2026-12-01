@@ -57,6 +57,61 @@ export class GithubRepo {
     return { content: fromBase64(j.content), sha: j.sha };
   }
 
+  private async json<T>(path: string, init?: RequestInit): Promise<T> {
+    return (await (await this.request(path, init)).json()) as T;
+  }
+
+  /** Branche par défaut du dépôt (main, master…). */
+  async defaultBranch(): Promise<string> {
+    return (await this.json<{ default_branch: string }>('')).default_branch;
+  }
+
+  /** Dernier commit d'une branche, ou null si elle n'existe pas. */
+  async branchSha(branch: string): Promise<string | null> {
+    try { return (await this.json<{ object: { sha: string } }>(`/git/ref/heads/${encodePath(branch)}`)).object.sha; }
+    catch (e) { if (e instanceof NotFoundError) return null; throw e; }
+  }
+
+  /**
+   * Écrit plusieurs fichiers (contenu en base64) dans UN SEUL commit d'une branche, créée au besoin depuis la branche par défaut.
+   * Un seul commit : un seul déclenchement côté GitHub, et l'envoi est tout ou rien. Reprend si la branche a bougé entre-temps.
+   */
+  async commitFiles(branch: string, files: { path: string; b64: string }[], message: string): Promise<string> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        let head = await this.branchSha(branch);
+        if (!head) {
+          const base = await this.branchSha(await this.defaultBranch());
+          if (!base) throw new NotFoundError();
+          await this.json('/git/refs', { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: base }) });
+          head = base;
+        }
+        const parent = await this.json<{ tree: { sha: string } }>(`/git/commits/${head}`);
+        const tree: { path: string; mode: string; type: string; sha: string }[] = [];
+        for (const f of files) {
+          const b = await this.json<{ sha: string }>('/git/blobs', { method: 'POST', body: JSON.stringify({ content: f.b64, encoding: 'base64' }) });
+          tree.push({ path: f.path, mode: '100644', type: 'blob', sha: b.sha });
+        }
+        const t = await this.json<{ sha: string }>('/git/trees', { method: 'POST', body: JSON.stringify({ base_tree: parent.tree.sha, tree }) });
+        const c = await this.json<{ sha: string }>('/git/commits', { method: 'POST', body: JSON.stringify({ message, tree: t.sha, parents: [head] }) });
+        await this.json(`/git/refs/heads/${encodePath(branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: c.sha }) });
+        return c.sha;
+      } catch (e) {
+        if (e instanceof ConflictError && attempt < 2) continue;
+        throw e;
+      }
+    }
+    throw new ConflictError();
+  }
+
+  /** Lit un fichier sur une branche donnée ; null s'il n'existe pas. */
+  async readFileAt(path: string, ref: string): Promise<{ content: string; sha: string } | null> {
+    try {
+      const j = await this.json<{ content: string; sha: string }>(`/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`);
+      return { content: fromBase64(j.content), sha: j.sha };
+    } catch (e) { if (e instanceof NotFoundError) return null; throw e; }
+  }
+
   async readBinary(path: string): Promise<ArrayBuffer> {
     return (await this.request(`/contents/${encodePath(path)}`, {}, 'application/vnd.github.raw+json')).arrayBuffer();
   }

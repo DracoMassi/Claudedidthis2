@@ -18,11 +18,18 @@ import { TextArea, TextField } from './Field';
 import { makeGenerateDeps, renderOffscreen } from './geminiDeps';
 import { messageFor } from './messages';
 import PaletteQuick from './PaletteQuick';
-import { useFichePalette } from './useFichePalette';
+import FitPreview from './FitPreview';
+import { useFicheStyle } from './useFicheStyle';
 import { Empty, Notice } from './kit';
 import { StatusBadge } from './status';
 
-type Props = { repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void };
+type Props = {
+  repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void;
+  /** Appelé quand le brouillon est enregistré sur l'appareil : l'App garde ainsi la dernière version en mémoire. */
+  onDraftChange?: (d: Draft) => void;
+  /** Envoie la fiche affichée vers Générer (références + brief) pour en produire une nouvelle version. */
+  onGenerateFrom?: (f: Fiche) => void;
+};
 type Checks = { schema: Problem[]; lint: Problem[]; katex: string[]; overflow: number[] };
 
 function FieldEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (v: unknown) => void }) {
@@ -33,7 +40,7 @@ function FieldEditor({ label, value, onChange }: { label: string; value: unknown
   return <TextArea label={`${label} (JSON)`} rows={5} defaultValue={JSON.stringify(value, null, 2)} onBlur={(e) => { try { onChange(JSON.parse(e.target.value)); } catch { /* inchangé */ } }} />;
 }
 
-export default function Review({ repo, db, draft, path, onGoto }: Props) {
+export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onGenerateFrom }: Props) {
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [baseSha, setBaseSha] = useState<string | undefined>();
   const [items, setItems] = useState<string[]>(parseChecklist(''));
@@ -47,6 +54,10 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
   const [msg, setMsg] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
   const preview = useRef<HTMLDivElement>(null);
+  // Enregistrement du brouillon sur l'appareil, sans valider : les modifications survivent au changement d'onglet.
+  const [loaded, setLoaded] = useState<string | null>(null);
+  const [saved, setSaved] = useState<'' | 'saving' | 'saved'>('');
+  const lastSaved = useRef('');
 
   useEffect(() => { setChecked(items.map(() => false)); }, [items]);
   useEffect(() => {
@@ -56,11 +67,34 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
 
   useEffect(() => {
     setMsg(''); setConflict(null); setBaseSha(undefined);
-    if (draft) { setFiche(draft.fiche); setRaw(draft.fiche ? '' : draft.raw ?? ''); return; }
+    if (draft) {
+      setFiche(draft.fiche); setRaw(draft.fiche ? '' : draft.raw ?? '');
+      lastSaved.current = draft.fiche ? JSON.stringify(draft.fiche) : draft.raw ?? '';
+      setLoaded(draft.id); setSaved('');
+      return;
+    }
+    setLoaded(null);
     if (path && repo) {
       repo.readFile(path).then((r) => { setFiche(JSON.parse(r.content) as Fiche); setBaseSha(r.sha); }, (e) => setMsg(messageFor(e, { source: 'github' })));
     } else setFiche(null);
-  }, [draft, path, repo]);
+  }, [draft?.id, path, repo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const persist = async (): Promise<void> => {
+    if (!draft || !db || loaded !== draft.id) return;
+    const content = fiche ? JSON.stringify(fiche) : raw;
+    const next: Draft = fiche ? { ...draft, fiche, raw: content, updatedAt: Date.now() } : { ...draft, raw, updatedAt: Date.now() };
+    await db.putDraft(next);
+    lastSaved.current = content;
+    onDraftChange?.(next);
+    setSaved('saved');
+  };
+  useEffect(() => {
+    if (!draft || !db || loaded !== draft.id) return;
+    if ((fiche ? JSON.stringify(fiche) : raw) === lastSaved.current) return;
+    setSaved('saving');
+    const t = window.setTimeout(() => { void persist(); }, 700);
+    return () => window.clearTimeout(t);
+  }, [fiche, raw]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!fiche) return;
@@ -68,8 +102,8 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
     const mesure = renderOffscreen(fiche);
     setChecks({ schema: validateFiche(fiche), lint: lintLatex(fiche), katex: mesure.katexErrors, overflow: mesure.overflow });
   }, [fiche]);
-  const palette = useFichePalette();
-  useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, palette); }, [fiche, palette]);
+  const style = useFicheStyle();
+  useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, style); }, [fiche, style]);
 
   const updateBlock = (i: number, j: number, key: string, value: unknown) =>
     setFiche((f) => f && { ...f, pages: f.pages.map((p, pi) => (pi !== i ? p : { ...p, blocks: p.blocks.map((b, bj) => (bj !== j ? b : { ...b, [key]: value })) })) });
@@ -135,7 +169,11 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
             <p>Le dernier essai n'a pas produit de fiche valide. Corrige le JSON ci-dessous puis applique-le.</p>
             {draft.problems.length > 0 && <ul>{draft.problems.map((p, i) => <li key={i}>{p.code} : {p.message}</li>)}</ul>}
             <TextArea label="JSON de la fiche" rows={14} value={raw} onChange={(e) => setRaw(e.target.value)} />
-            <button className="btn" onClick={() => appliquerRaw(raw)}>Appliquer le JSON</button>
+            <div className="toolbar" style={{ marginBottom: 0 }}>
+              <button className="btn" onClick={() => appliquerRaw(raw)}>Appliquer le JSON</button>
+              <button onClick={() => void persist()}>Enregistrer le texte</button>
+            </div>
+            {saved && <p className="muted" style={{ margin: '8px 0 0' }}>{saved === 'saving' ? 'Enregistrement…' : 'Texte enregistré sur cet appareil (pas encore dans la bibliothèque)'}</p>}
             {rawMsg && <Notice kind="error">{rawMsg}</Notice>}
           </>
         )}
@@ -185,7 +223,7 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
         </div>
         <div className={`pane${tab === 'preview' ? '' : ' hidden'}`}>
           <PaletteQuick />
-          <div className="export-root previewbox" ref={preview} />
+          <FitPreview innerRef={preview} />
         </div>
       </div>
 
@@ -207,8 +245,13 @@ export default function Review({ repo, db, draft, path, onGoto }: Props) {
       </div>
 
       <div className="actionbar">
-        <div className="grow">{reste || (busy ? 'Un instant…' : <b>Prête à valider</b>)}</div>
+        <div className="grow">
+          {reste || (busy ? 'Un instant…' : <b>Prête à valider</b>)}
+          {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : 'Brouillon enregistré sur cet appareil. « Valider » l\'envoie dans la bibliothèque GitHub'}</small>}
+        </div>
         <div className="btns">
+          {onGenerateFrom && <button className="btn ghost" disabled={busy} onClick={() => onGenerateFrom(fiche)}>Utiliser dans Générer</button>}
+          {draft && <button className="btn ghost" disabled={busy} onClick={() => void persist()}>Enregistrer le brouillon</button>}
           <AsyncButton className="btn btn-lg" fx="shine" successLabel="Validée" disabled={!peutValider || busy} run={() => valider()}>Valider la fiche</AsyncButton>
         </div>
       </div>

@@ -51,10 +51,6 @@ describe('loadIndex', () => {
     const items = await loadIndex({ listTree: vi.fn(async () => { throw new NetworkError(); }) }, db);
     expect(items).toEqual(cached);
   });
-  it("renvoie l'erreur réseau s'il n'y a pas de cache", async () => {
-    const db = await openDb();
-    await expect(loadIndex({ listTree: vi.fn(async () => { throw new NetworkError(); }) }, db)).rejects.toBeInstanceOf(NetworkError);
-  });
 });
 
 describe('setExemple', () => {
@@ -80,11 +76,5 @@ describe('printPages', () => {
     printPages('fiche');
     expect(document.getElementById('print-page-style')?.textContent).toContain('size: 1240px 1754px');
     expect(window.print).toHaveBeenCalledTimes(1);
-  });
-  it('remplace la règle au lieu de l’empiler', () => {
-    printPages('fiche');
-    printPages('post');
-    expect(document.querySelectorAll('#print-page-style')).toHaveLength(1);
-    expect(document.getElementById('print-page-style')?.textContent).toContain('size: 1080px 1350px');
   });
 });

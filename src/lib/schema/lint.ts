@@ -1,4 +1,5 @@
 import type { Fiche, Problem } from '../types';
+import { graphProblems, type Graphe } from '../graph/plot';
 
 // Mêmes règles que INTERDITS dans orchestrate.py (aligned reste autorisé).
 const INTERDITS: [RegExp, string][] = [
@@ -22,5 +23,9 @@ export function lintLatex(fiche: Fiche): Problem[] {
       if (re.test(t)) out.push({ code: 'lint', message: `LaTeX interdit (${label}) dans : ${t.slice(0, 60)}…`, path });
     }
   }
+  fiche.pages.forEach((pg, i) => pg.blocks.forEach((b, j) => {
+    if (b.type !== 'graphe') return;
+    for (const message of graphProblems(b as unknown as Graphe)) out.push({ code: 'lint', message: `Graphe : ${message}`, path: `/pages/${i}/blocks/${j}` });
+  }));
   return out;
 }

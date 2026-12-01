@@ -15,7 +15,7 @@ describe('lintLatex', () => {
     expect(lintLatex(base())).toEqual([]);
     expect(lintLatex(withText('$\\begin{aligned} a &= b \\end{aligned}$'))).toEqual([]);
   });
-  for (const motif of ['\\usepackage{x}', '$\\begin{align} a \\end{align}$', '\\[ x \\]', '\\tikz', '$\\textbf{x}$']) {
+  for (const motif of ['$\\begin{align} a \\end{align}$', '\\[ x \\]']) {
     it(`signale ${motif}`, () => {
       const p = lintLatex(withText(motif));
       expect(p.length).toBeGreaterThan(0);

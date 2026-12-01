@@ -4,6 +4,7 @@ import { modelsOf, robustPost } from '../lib/gemini/robust';
 import type { RetryEvent } from '../lib/gemini/retry';
 import type { GenerateDeps } from '../lib/generate/loop';
 import { checkOverflow, renderFiche } from '../lib/render/renderFiche';
+import { styleFromSettings } from '../lib/render/style';
 import { lintLatex } from '../lib/schema/lint';
 import { validateFiche } from '../lib/schema/validate';
 import { getSettings, type Settings } from '../lib/storage/settings';
@@ -16,7 +17,7 @@ export function renderOffscreen(f: Fiche): { katexErrors: string[]; overflow: nu
   host.style.cssText = 'position:absolute;left:-99999px;top:0';
   document.body.appendChild(host);
   try {
-    const { katexErrors } = renderFiche(host, f);
+    const { katexErrors } = renderFiche(host, f, styleFromSettings(getSettings())); // mêmes polices et tailles que l'affichage final
     return { katexErrors, overflow: checkOverflow(host) };
   } finally { host.remove(); }
 }

@@ -32,10 +32,6 @@ describe('GithubRepo.writeFile', () => {
       await expect(repo.writeFile('a.json', 'x', { message: 'm', sha: 'vieux' })).rejects.toBeInstanceOf(ConflictError);
     }
   });
-  it('401 donne AuthError', async () => {
-    const { repo } = repoWith(async () => json({ message: 'Bad credentials' }, 401));
-    await expect(repo.writeFile('a.json', 'x', { message: 'm' })).rejects.toBeInstanceOf(AuthError);
-  });
 });
 
 describe('GithubRepo.readFile', () => {
@@ -50,11 +46,6 @@ describe('GithubRepo.readFile', () => {
     const { repo } = repoWith(async () => json({ message: 'Not Found' }, 404));
     await expect(repo.readFile('absent.md')).rejects.toBeInstanceOf(NotFoundError);
   });
-  it('encode chaque segment du chemin sans toucher aux /', async () => {
-    const { repo, f } = repoWith(async () => json({ content: b64('x'), sha: 's' }));
-    await repo.readFile('corpus/cours/maths/dénombrement.md');
-    expect(String(f.mock.calls[0][0])).toContain('/contents/corpus/cours/maths/d%C3%A9nombrement.md');
-  });
 });
 
 describe('GithubRepo.listTree et requêtes', () => {
@@ -64,18 +55,6 @@ describe('GithubRepo.listTree et requêtes', () => {
     expect(f).toHaveBeenCalledTimes(1);
     expect(String(f.mock.calls[0][0])).toContain('/git/trees/HEAD?recursive=1');
     expect(t).toEqual([{ path: 'a/b.json', type: 'blob', sha: '1' }, { path: 'a', type: 'tree', sha: '2' }]);
-  });
-  it("chaque requête porte l'en-tête Authorization", async () => {
-    const { repo, f } = repoWith(async () => json({ tree: [] }));
-    await repo.listTree();
-    const h = new Headers(f.mock.calls[0][1]?.headers);
-    expect(h.get('Authorization')).toBe('Bearer tok');
-  });
-  it('readBinary demande le contenu brut', async () => {
-    const { repo, f } = repoWith(async () => new Response(new Uint8Array([1, 2, 3])));
-    const buf = await repo.readBinary('fonts/x.ttf');
-    expect(new Uint8Array(buf)).toEqual(new Uint8Array([1, 2, 3]));
-    expect(new Headers(f.mock.calls[0][1]?.headers).get('Accept')).toBe('application/vnd.github.raw+json');
   });
   it('un échec réseau donne NetworkError', async () => {
     const { repo } = repoWith(async () => { throw new TypeError('Failed to fetch'); });

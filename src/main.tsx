@@ -9,6 +9,7 @@ import App from './App';
 import { getSettings } from './lib/storage/settings';
 import { GithubRepo } from './lib/github/repo';
 import { loadFonts } from './lib/github/fonts';
+import { setAvailableFonts } from './lib/render/typo';
 import { applyTheme } from './theme/themes';
 
 createRoot(document.getElementById('root')!).render(
@@ -27,4 +28,4 @@ mq.addEventListener('change', appliquer);
 window.addEventListener('sequentia-settings-changed', appliquer);
 
 const cfg = getSettings();
-if (cfg.githubToken && cfg.owner && cfg.repo) void loadFonts(new GithubRepo(cfg.owner, cfg.repo, cfg.githubToken));
+if (cfg.githubToken && cfg.owner && cfg.repo) void loadFonts(new GithubRepo(cfg.owner, cfg.repo, cfg.githubToken)).then((r) => setAvailableFonts(r.loaded));

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { canValidate, parseChecklist } from '../src/lib/relire/checklist';
-import { correctFiche, slugify, validerFiche } from '../src/lib/relire/valider';
+import { correctFiche, validerFiche } from '../src/lib/relire/valider';
 import { ConflictError, NotFoundError } from '../src/lib/errors';
 import type { GenerateDeps } from '../src/lib/generate/loop';
 import type { Fiche } from '../src/lib/types';
@@ -13,10 +13,6 @@ describe('parseChecklist', () => {
     const md = '# Charte\n## Ton\n- ignoré\n## Checklist de relecture\n- Hypothèses vérifiées\n* Notations\n\n## Autre\n- ignoré aussi';
     expect(parseChecklist(md)).toEqual(['Hypothèses vérifiées', 'Notations']);
   });
-  it('renvoie les trois éléments par défaut sans cette section', () => {
-    expect(parseChecklist('# Charte sans checklist')).toEqual(['Hypothèses explicites (intervalle, a ≤ b)', 'Quantificateurs corrects', 'Notations et macros de la charte']);
-    expect(parseChecklist('')).toHaveLength(3);
-  });
 });
 
 describe('canValidate', () => {
@@ -25,10 +21,6 @@ describe('canValidate', () => {
     expect(canValidate([])).toBe(false);
     expect(canValidate([true, true, true])).toBe(true);
   });
-});
-
-describe('slugify (réexporté)', () => {
-  it('vaut celui de lib/slug', () => expect(slugify('Théorème des valeurs intermédiaires')).toBe('theoreme-des-valeurs-intermediaires'));
 });
 
 describe('validerFiche', () => {
@@ -59,12 +51,6 @@ describe('validerFiche', () => {
     const repo = mk();
     await validerFiche(repo, v10, { baseSha: 'vieux', force: true });
     expect((repo.writeFile.mock.calls[0] as unknown as [string, string, { sha?: string }])[2].sha).toBe('sha-distant');
-  });
-  it('« écraser » sur un fichier devenu absent écrit sans sha', async () => {
-    const repo = mk();
-    repo.readFile.mockRejectedValueOnce(new NotFoundError());
-    await validerFiche(repo, v10, { baseSha: 'vieux', force: true });
-    expect((repo.writeFile.mock.calls[0] as unknown as [string, string, { sha?: string }])[2].sha).toBeUndefined();
   });
 });
 

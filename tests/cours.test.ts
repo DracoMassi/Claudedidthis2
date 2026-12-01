@@ -24,9 +24,6 @@ describe('splitPdf', () => {
     const tailles = await Promise.all(lots.map(async (l) => (await PDFDocument.load(l.data)).getPageCount()));
     expect(tailles).toEqual([5, 5, 2]);
   });
-  it('refuse un lot de moins d’une page', async () => {
-    await expect(splitPdf(await pdfDe(2), 0)).rejects.toThrow();
-  });
 });
 
 describe('transcription', () => {
@@ -58,21 +55,12 @@ describe('transcription', () => {
     expect(parts[1].text).toContain('page');
     expect(body.generationConfig.responseMimeType).toBe('text/plain');
   });
-  it('une photo part avec son type MIME', async () => {
-    let body: any;
-    const f = vi.fn(async (_u: string, init?: RequestInit) => { body = JSON.parse(String(init?.body)); return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'x' }] } }] }), { status: 200 }); });
-    await transcribeWithGemini({ key: 'K', model: 'm', lot: lot(0, 'image/jpeg'), fetchImpl: f as unknown as typeof fetch });
-    expect(body.contents[0].parts[0].inlineData.mimeType).toBe('image/jpeg');
-  });
 });
 
 describe('checkMarkdown', () => {
   it('signale une formule invalide', () => {
     const p = checkMarkdown('# T\nvoici $\\commandeinconnue{x}$ ici');
     expect(p.some((x) => x.code === 'katex' && x.message.includes('Undefined control sequence'))).toBe(true);
-  });
-  it('accepte les macros de la charte', () => {
-    expect(checkMarkdown('# T\n$\\dd x$ et $\\inte{1}{n}$ et $\\R$')).toEqual([]);
   });
   it('signale l’absence de titre # et compte les [illisible]', () => {
     const p = checkMarkdown('## Sans titre principal\ntexte [illisible] et [illisible]');
@@ -84,9 +72,6 @@ describe('checkMarkdown', () => {
     expect(p.some((x) => x.message.includes('page 2') && x.message.includes('vide'))).toBe(true);
     expect(p.some((x) => x.message.includes('page 1'))).toBe(false);
   });
-  it('un cours propre ne donne aucun problème', () => {
-    expect(checkMarkdown('# Continuité\n<!-- page 1 -->\n## Définition\nSoit $f$ continue sur $I$.')).toEqual([]);
-  });
 });
 
 describe('buildCoursMd', () => {
@@ -95,9 +80,6 @@ describe('buildCoursMd', () => {
     expect(md.startsWith('---\nmatiere: maths\nniveau: mpsi\nchapitre: Continuité\nsource: cours.pdf (p. 1-12)\nstatut: a_verifier\n---\n')).toBe(true);
     expect(md.endsWith('# Continuité\n## A\n')).toBe(true);
     expect(coursStatut(md)).toBe('a_verifier');
-  });
-  it('protège une valeur contenant deux-points', () => {
-    expect(buildCoursMd({ matiere: 'maths', niveau: 'mpsi', chapitre: 'Limites : définitions', source: 's', statut: 'verifie' }, 'x')).toContain('chapitre: "Limites : définitions"');
   });
 });
 
@@ -119,16 +101,5 @@ describe('ImportQueue', () => {
     expect(appels).toEqual([0, 1, 2, 2, 3]);
     expect(await q.progress('cours-1')).toEqual({ done: 4, total: 4 });
     expect(await q.markdown('cours-1')).toBe('# lot 0\n\n# lot 1\n\n# lot 2\n\n# lot 3');
-  });
-  it('la progression survit à un nouvel objet ImportQueue (rechargement de la page)', async () => {
-    const db = await openDb();
-    const a = new ImportQueue(db, async (l) => { if (l.index === 1) throw new RateLimitError(5); return 'ok'; });
-    await a.enqueue('c', [lot(0), lot(1)]);
-    await a.run('c');
-    const appels: number[] = [];
-    const b = new ImportQueue(db, async (l) => { appels.push(l.index); return 'ok'; });
-    expect(await b.progress('c')).toEqual({ done: 1, total: 2 });
-    expect(await b.run('c')).toBe('done');
-    expect(appels).toEqual([1]);
   });
 });

@@ -7,7 +7,10 @@ import { exportVerifiedPdf, type PdfReport } from '../lib/export/pdfBuild';
 import { StatusBadge } from './status';
 import BlockPicker from './BlockPicker';
 import PaletteQuick from './PaletteQuick';
-import { useFichePalette } from './useFichePalette';
+import FitPreview from './FitPreview';
+import { coursBrief } from '../lib/cours/brief';
+import { useFicheStyle } from './useFicheStyle';
+import { withOffscreenPages } from '../lib/export/offscreen';
 import { refFromFiche, type Ref } from '../lib/generate/refs';
 import { Empty, Notice } from './kit';
 import { libraryMessage } from '../lib/github/diagnose';
@@ -54,17 +57,16 @@ export default function Library({ repo, db, onEdit, onRedo, onSendRefs }: Props)
     } catch { setMsg("Impossible d'ouvrir ce fichier. Réessayer"); }
   };
 
-  const palette = useFichePalette();
-  useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, palette); }, [fiche, palette]);
+  const style = useFicheStyle();
+  useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, style); }, [fiche, style]);
 
   const [report, setReport] = useState<PdfReport | null>(null);
 
   const exporterPdf = async (): Promise<boolean> => {
     if (!sel || !fiche) return false;
     setReport(null); setMsg('');
-    const pages = [...(preview.current?.querySelectorAll<HTMLElement>('.fiche-page') ?? [])];
     try {
-      const { bytes, report: rep } = await exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche');
+      const { bytes, report: rep } = await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'));
       setReport(rep);
       if (!bytes) return false;
       const a = document.createElement('a');
@@ -77,10 +79,9 @@ export default function Library({ repo, db, onEdit, onRedo, onSendRefs }: Props)
   };
 
   const exporterPng = async (): Promise<boolean> => {
-    if (!sel) return false;
-    const pages = [...(preview.current?.querySelectorAll<HTMLElement>('.fiche-page') ?? [])];
+    if (!sel || !fiche) return false;
     try {
-      const blobs = await exportPng(pages);
+      const blobs = await withOffscreenPages(fiche, style, (pages) => exportPng(pages));
       if (blobs.some(isLikelyBlank)) { setMsg("L'image semble vide. Utilise l'export PDF"); return false; }
       blobs.forEach((b, n) => {
         const a = document.createElement('a');
@@ -133,6 +134,7 @@ export default function Library({ repo, db, onEdit, onRedo, onSendRefs }: Props)
             <span className="sp" />
             {onEdit && sel.kind === 'fiche' && <button className="btn ghost" onClick={() => onEdit(sel.path)}>Modifier</button>}
             {fiche && onSendRefs && <button className="btn ghost" onClick={() => onSendRefs(refFromFiche(fiche, sel.path))}>Envoyer vers Générer</button>}
+            {sel?.kind === 'cours' && cours && onRedo && <button className="btn ghost" onClick={() => onRedo(coursBrief(cours, sel))}>Fiche à partir de ce cours</button>}
             {fiche && <button className="btn ghost" disabled={!fiche.meta.brief || !onRedo} onClick={() => fiche.meta.brief && onRedo?.(fiche.meta.brief)}>Refaire à partir du brief</button>}
             {fiche && (
               <button className="btn ghost" onClick={async () => {
@@ -150,7 +152,7 @@ export default function Library({ repo, db, onEdit, onRedo, onSendRefs }: Props)
           {fiche && <PaletteQuick />}
           {fiche && onSendRefs && <BlockPicker fiche={fiche} path={sel.path} onSend={onSendRefs} />}
           {!fiche && !cours && !msg && <p className="muted">Ouverture…</p>}
-          {fiche && <div className="print-area export-root previewbox" ref={preview} />}
+          {fiche && <FitPreview innerRef={preview} />}
           {cours && <pre className="cours-text">{cours}</pre>}
         </div>
       )}

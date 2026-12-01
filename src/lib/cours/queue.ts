@@ -114,6 +114,13 @@ export class ImportQueue {
     return st.status?.[i] ?? { state: 'ok' };
   }
 
+  /** Import déjà transcrit ailleurs (tâche GitHub) : prêt à relire, sans lot à traiter. */
+  async importDone(id: string, md: string): Promise<void> {
+    await this.save(id, { lots: [{ index: 0, fromPage: 1, toPage: 1, b64: '' }], results: [md], next: 1, status: [{ state: 'ok' }] });
+    const ids = await this.ids();
+    if (!ids.includes(id)) await this.db.put(INDEX, [...ids, id]);
+  }
+
   async progress(id: string): Promise<{ done: number; total: number }> {
     const st = await this.load(id);
     return { done: st.next, total: st.lots.length };

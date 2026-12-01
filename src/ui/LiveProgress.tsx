@@ -15,7 +15,7 @@ export default function LiveProgress({ job, onResume, onCancel }: { job: Job; on
   const since = Math.max(0, Math.round((now - job.since) / 1000));
   const total = Math.max(0, Math.round((now - job.startedAt) / 1000));
   const waiting = job.state === 'waiting';
-  const unit = job.kind === 'generate' ? 'Tour' : 'Lot';
+  const unit = { generate: 'Tour', cours: 'Lot', remote: 'Étape' }[job.kind];
   const left = waiting && job.resumeAt ? Math.max(0, Math.ceil((job.resumeAt - now) / 1000)) : 0;
   return (
     <div className="liveprog" data-waiting={waiting || undefined}>
@@ -28,7 +28,7 @@ export default function LiveProgress({ job, onResume, onCancel }: { job: Job; on
       <small className="liveprog-time" aria-hidden="true">
         {job.step > 0 ? `${unit} ${job.step} sur ${job.steps} · ` : ''}étape en cours depuis {fmt(since)} · total {fmt(total)}
         {waiting ? ` · reprise dans ${fmt(left)}` : ''}
-        {!waiting && since >= 45 ? ' · Gemini met du temps à répondre, la requête est toujours en cours' : ''}
+        {!waiting && job.kind !== 'remote' && since >= 45 ? ' · Gemini met du temps à répondre, la requête est toujours en cours' : ''}
       </small>
       {waiting && (onResume || onCancel) && (
         <div className="toolbar" style={{ marginTop: 8, marginBottom: 0 }}>

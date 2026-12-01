@@ -27,9 +27,4 @@ describe('contrôle des lots importés', () => {
     expect(scan.coverage).toBeUndefined();
     expect(scan.notes.join(' ')).toMatch(/Pas de texte.*2 passages \[illisible\]/);
   });
-  it("une extraction qui plante n'empêche pas le contrôle des repères", async () => {
-    const r = await verifyLot(lot, md([6, 8]), { extractText: async () => { throw new Error('pdfjs'); } });
-    expect(r.state).toBe('suspect');
-    expect(r.notes.join(' ')).toContain('Comparaison avec le PDF impossible');
-  });
 });

@@ -4,7 +4,7 @@ import type { Problem } from '../types';
  * Tâches longues (génération d'une fiche, transcription d'un import) : leur état vit ici, hors des composants,
  * pour que la progression reste visible et exacte quand on change d'onglet. Une tâche par type.
  */
-export type JobKind = 'generate' | 'cours';
+export type JobKind = 'generate' | 'cours' | 'remote';
 /** running : en cours ; waiting : pause avant une reprise automatique ; done / error : terminée. */
 export type JobState = 'running' | 'waiting' | 'done' | 'error';
 export type Job = {
@@ -24,6 +24,8 @@ export type Job = {
   ref?: string;
   problems?: Problem[];
   dismissed?: boolean;
+  /** Onglet où cette tâche est suivie (sinon celui de son type). */
+  tab?: 'Générer' | 'Cours';
 };
 
 type Snapshot = Partial<Record<JobKind, Job>>;
@@ -42,11 +44,11 @@ export const getJob = (kind: JobKind): Job | undefined => snapshot[kind];
 export const subscribeJobs = (f: () => void): (() => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const isRunning = (kind: JobKind): boolean => snapshot[kind]?.state === 'running';
 export const isActive = (kind: JobKind): boolean => { const s = snapshot[kind]?.state; return s === 'running' || s === 'waiting'; };
-export const resetJobs = (): void => put('generate', undefined) ?? put('cours', undefined);
+export const resetJobs = (): void => { put('generate', undefined); put('cours', undefined); put('remote', undefined); };
 
-export function startJob(kind: JobKind, o: { title: string; steps: number; message: string; ref?: string }): Job {
+export function startJob(kind: JobKind, o: { title: string; steps: number; message: string; ref?: string; tab?: 'Générer' | 'Cours' }): Job {
   const t = Date.now();
-  const job: Job = { kind, title: o.title, state: 'running', step: 0, steps: o.steps, message: o.message, startedAt: t, since: t, updatedAt: t, ref: o.ref };
+  const job: Job = { kind, title: o.title, state: 'running', step: 0, steps: o.steps, message: o.message, startedAt: t, since: t, updatedAt: t, ref: o.ref, tab: o.tab };
   put(kind, job);
   return job;
 }

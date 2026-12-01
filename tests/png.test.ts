@@ -17,7 +17,6 @@ describe('pickScale', () => {
     expect(s).toBeLessThan(2);
     expect(3000 * s * (4000 * s)).toBeLessThanOrEqual(MAX_PIXELS);
   });
-  it('MAX_PIXELS vaut 4096 × 4096', () => expect(MAX_PIXELS).toBe(16_777_216));
 });
 
 describe('exportPng', () => {

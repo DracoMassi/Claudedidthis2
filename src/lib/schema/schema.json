@@ -12,7 +12,8 @@
     "schema_version": {
       "enum": [
         "1.0",
-        "1.1"
+        "1.1",
+        "1.2"
       ]
     },
     "meta": {
@@ -149,6 +150,9 @@
         },
         {
           "$ref": "#/$defs/b_figure"
+        },
+        {
+          "$ref": "#/$defs/b_graphe"
         }
       ]
     },
@@ -383,6 +387,214 @@
         },
         "legende": {
           "type": "string"
+        }
+      }
+    },
+    "b_graphe": {
+      "type": "object",
+      "required": [
+        "type",
+        "axes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "graphe"
+        },
+        "legende": {
+          "type": "string"
+        },
+        "axes": {
+          "type": "object",
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "x": {
+              "type": "object",
+              "required": [
+                "min",
+                "max"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "pas": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 20
+                }
+              }
+            },
+            "y": {
+              "type": "object",
+              "required": [
+                "min",
+                "max"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "pas": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 20
+                }
+              }
+            },
+            "grille": {
+              "type": "boolean"
+            }
+          }
+        },
+        "courbes": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "expr"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "expr": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "domaine": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "style": {
+                "enum": [
+                  "plein",
+                  "tirets",
+                  "pointilles"
+                ]
+              }
+            }
+          }
+        },
+        "points": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "marque": {
+                "enum": [
+                  "rond",
+                  "croix",
+                  "carre"
+                ]
+              }
+            }
+          }
+        },
+        "droites": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 30
+              },
+              "style": {
+                "enum": [
+                  "plein",
+                  "tirets",
+                  "pointilles"
+                ]
+              }
+            }
+          }
+        },
+        "zones": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "required": [
+              "haut",
+              "bas",
+              "de",
+              "a"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "haut": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "bas": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "de": {
+                "type": "number"
+              },
+              "a": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 30
+              }
+            }
+          }
         }
       }
     }

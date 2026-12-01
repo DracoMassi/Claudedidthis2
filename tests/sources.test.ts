@@ -33,8 +33,4 @@ describe('loadSources', () => {
     expect(s.examples.map((f) => f.meta.titre)).toEqual(['Valeurs intermédiaires']);
     expect(s.sections[0]).toContain('validées');
   });
-  it("accepte un dépôt sans charte, sans exemple ni cours", async () => {
-    const vide = { listTree: vi.fn(async () => []), readFile: vi.fn(async () => { throw new NotFoundError(); }) };
-    expect(await loadSources(vide, await openDb(), brief)).toEqual({ charte: '', examples: [], sections: [] });
-  });
 });

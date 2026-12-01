@@ -3,10 +3,11 @@ import { RequestBudget } from '../lib/gemini/budget';
 import { blockLabel, countBlocks, mergeRef, refFromJson, removeBlock, removeRef, type RefMode, type RefSet } from '../lib/generate/refs';
 import type { GithubRepo } from '../lib/github/repo';
 import { AuthError } from '../lib/errors';
-import { dismissJob, isRunning } from '../lib/jobs/store';
+import { dismissJob, isActive, isRunning } from '../lib/jobs/store';
 import { slugify } from '../lib/slug';
+import { draftFromJson } from '../lib/relire/importer';
 import { exportDraft, type Db, type Draft } from '../lib/storage/db';
-import { getSettings } from '../lib/storage/settings';
+import { getSettings, saveSettings } from '../lib/storage/settings';
 import type { Brief } from '../lib/types';
 import { AttemptLog } from './status';
 import { TextArea, SelectField, TextField } from './Field';
@@ -14,6 +15,7 @@ import { FxButton } from './fx';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
+import { cancelRemote, generateSpec, sendRemote } from './remoteJob';
 import { runGenerate } from './runGenerate';
 import { useJob } from './useJobs';
 import { Empty, Notice, Quota, Section } from './kit';
@@ -25,18 +27,19 @@ type Props = {
 };
 
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
-const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '' };
+const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto' };
 type Form = typeof EMPTY;
 
 const toBrief = (f: Form): Brief => ({
   id: slugify(f.sujet) || 'brouillon', matiere: f.matiere, niveau: f.niveau, chapitre: f.chapitre, sujet: f.sujet,
   format: f.format === 'post' ? 'post' : 'fiche', contenu_obligatoire: lines(f.contenu), pieges: lines(f.pieges),
   exemples: lines(f.exemples), nb_qcm: f.nbQcm, exclure: lines(f.exclure), ...(f.consignes ? { consignes: f.consignes } : {}),
+  schemas: f.schemas === 'oui' || f.schemas === 'non' ? f.schemas : 'auto',
 });
 const fromBrief = (b: Brief): Form => ({
   matiere: b.matiere, niveau: b.niveau, chapitre: b.chapitre, sujet: b.sujet, format: b.format ?? 'fiche',
   contenu: (b.contenu_obligatoire ?? []).join('\n'), pieges: (b.pieges ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
-  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '',
+  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
 });
 
 export function downloadText(name: string, text: string): void {
@@ -58,8 +61,15 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
 
   // La génération vit hors de ce composant : changer d'onglet ne l'interrompt pas, et son état est relu ici au retour.
   const job = useJob('generate');
-  const busy = job?.state === 'running';
-  const finished = job && (job.state === 'done' || job.state === 'error') && !job.dismissed ? job : null;
+  const localBusy = job?.state === 'running';
+  // Génération envoyée à GitHub : elle continue sans l'appli ; son état est relu ici dès qu'on revient.
+  const rjob = useJob('remote');
+  const rMine = rjob && (rjob.tab ?? 'Générer') === 'Générer' ? rjob : undefined;
+  const rActive = !!rMine && (rMine.state === 'running' || rMine.state === 'waiting');
+  const busy = localBusy || rActive;
+  const [remote, setRemote] = useState(() => getSettings().generationDistante);
+  const termine = (j?: typeof job) => (j && (j.state === 'done' || j.state === 'error') && !j.dismissed ? j : null);
+  const finished = termine(job) ?? termine(rMine);
   const problems = finished?.problems ?? [];
 
   const refresh = useCallback(async () => {
@@ -68,7 +78,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
     setUsed(`${u.day}/${u.limit}`);
   }, [db]);
-  useEffect(() => { void refresh(); }, [refresh, job?.state]);
+  useEffect(() => { void refresh(); }, [refresh, job?.state, rMine?.state]);
   useEffect(() => { if (initialBrief) setF(fromBrief(initialBrief)); }, [initialBrief]);
   useEffect(() => {
     const n = countBlocks(refs);
@@ -104,11 +114,26 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     } catch (e) { setMsg((e as Error).message); }
   };
 
+  /** Enregistre un JSON comme brouillon, valide ou non : rien n'est écrit sur GitHub tant qu'on ne valide pas. */
+  const addDraft = async (text: string) => {
+    if (!db) { setMsg('La base locale n’est pas prête'); return; }
+    const d = draftFromJson(text);
+    await db.putDraft(d);
+    await refresh();
+    setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'JSON enregistré comme brouillon incomplet : corrige-le dans Relire');
+  };
+
   const run = async () => {
     const s = getSettings();
-    if (!s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
+    if (!remote && !s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
     if (!repo || !db) { setMsg('Ajoute ton jeton GitHub, le propriétaire et le nom du dépôt dans Réglages'); return; }
     if (!f.sujet.trim() || !f.chapitre.trim()) { setMsg('Renseigne au moins le chapitre et le sujet'); return; }
+    if (remote) {
+      if (isActive('remote')) { setMsg('Une tâche GitHub est déjà en cours'); return; }
+      setMsg('');
+      void sendRemote({ repo, db, spec: generateSpec(toBrief(f), refs) });
+      return;
+    }
     if (isRunning('generate')) { setMsg('Une génération est déjà en cours'); return; }
     setMsg('');
     void runGenerate({ repo, db, brief: toBrief(f), refs });
@@ -118,7 +143,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const pret = f.sujet.trim() && f.chapitre.trim();
   const nRefs = countBlocks(refs);
   const notice = msg || finished?.message || '';
-  const noticeKind = msg ? (/aux références/.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
+  const noticeKind = msg ? (/aux références|Brouillon ajouté/.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
 
   return (
     <div>
@@ -188,7 +213,10 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
             <details className="adv">
               <summary>Coller du JSON (fiche, bloc ou liste de blocs)</summary>
               <TextArea label="JSON" rows={4} value={pasteJson} onChange={(e) => setPasteJson(e.target.value)} />
-              <button className="btn" disabled={!pasteJson.trim()} onClick={addPasted}>Ajouter aux références</button>
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <button className="btn" disabled={!pasteJson.trim()} onClick={addPasted}>Ajouter aux références</button>
+                <button disabled={!pasteJson.trim()} onClick={() => { void addDraft(pasteJson); setPasteJson(''); }}>Ouvrir comme brouillon</button>
+              </div>
             </details>
           </Section>
         </div>
@@ -196,12 +224,17 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
         <details className="adv" open={!!(f.exclure || f.consignes)}>
           <summary>Options avancées</summary>
           <TextArea label="À exclure" rows={2} hint="Notions à ne pas aborder, une par ligne." value={f.exclure} onChange={(e) => set('exclure', e.target.value)} />
+          <SelectField label="Schémas et graphes" value={f.schemas} onChange={(e) => set('schemas', e.target.value)}>
+            <option value="auto">Automatique (quand c’est utile)</option>
+            <option value="oui">Au moins un graphe si le sujet s’y prête</option>
+            <option value="non">Aucun</option>
+          </SelectField>
           <TextArea label="Consignes de style" rows={2} value={f.consignes} onChange={(e) => set('consignes', e.target.value)} />
         </details>
       </div>
 
       {notice && !busy && (
-        <Notice kind={noticeKind} action={!msg && finished ? <button onClick={() => dismissJob('generate')}>Fermer</button> : undefined}>{notice}</Notice>
+        <Notice kind={noticeKind} action={!msg && finished ? <button onClick={() => dismissJob(finished.kind)}>Fermer</button> : undefined}>{notice}</Notice>
       )}
       {problems.length > 0 && !busy && (
         <details className="adv" style={{ marginTop: -8, marginBottom: 20 }}>
@@ -210,18 +243,35 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
         </details>
       )}
 
-      <div className="modelrow"><ModelSwitch compact /></div>
+      <div className="modelrow grid2">
+        <ModelSwitch compact />
+        <SelectField label="Où générer" value={remote ? 'github' : 'local'} onChange={(e) => { const v = e.target.value === 'github'; setRemote(v); saveSettings({ generationDistante: v }); }}>
+          <option value="local">Sur cet appareil</option>
+          <option value="github">Sur GitHub (arrière-plan : tu peux quitter l’appli)</option>
+        </SelectField>
+      </div>
       <div className="actionbar">
         <div className="grow">
-          {busy && job ? <LiveProgress job={job} /> : pret ? <Quota used={used} /> : <span>Renseigne le chapitre et le sujet pour lancer la génération.</span>}
+          {localBusy && job ? <LiveProgress job={job} /> : rActive && rMine ? (
+            <>
+              <LiveProgress job={rMine} />
+              {rMine.step >= 2 && repo && <button style={{ marginTop: 8 }} onClick={() => void cancelRemote(repo)}>Annuler sur GitHub</button>}
+            </>
+          ) : pret ? <Quota used={used} /> : <span>Renseigne le chapitre et le sujet pour lancer la génération.</span>}
         </div>
         <div className="btns">
-          <FxButton fx="magnetic" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>{busy ? 'Génération en cours…' : 'Générer la fiche'}</FxButton>
+          <FxButton fx="magnetic" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>{busy ? 'Génération en cours…' : remote ? 'Envoyer à GitHub' : 'Générer la fiche'}</FxButton>
         </div>
       </div>
       <AttemptLog refreshKey={`${notice}|${job?.state}|${job?.step}`} />
 
       <h2 className="h2">Brouillons <small>{drafts.length > 0 ? `${drafts.length} à relire` : ''}</small></h2>
+      <div className="toolbar">
+        <label className="btn ghost" style={{ cursor: 'pointer' }}>
+          Importer un JSON de fiche
+          <input type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await addDraft(await f.text()); }} />
+        </label>
+      </div>
       {drafts.length === 0 && <Empty title="Aucun brouillon">Les fiches générées arrivent ici, prêtes à être relues avant d’être validées.</Empty>}
       <ul className="rows">
         {drafts.map((d) => (
