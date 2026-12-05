@@ -1,3 +1,4 @@
+import { stripRendu } from '../figures/rendu';
 import type { Db } from '../storage/db';
 import type { Block, Fiche } from '../types';
 
@@ -73,7 +74,7 @@ export function refsToPrompt(set: RefSet, maxChars = 16000): string {
   for (const r of set.items) {
     const lines: string[] = [];
     for (const b of r.blocks) {
-      const j = JSON.stringify(b.block);
+      const j = JSON.stringify(stripRendu(b.block));
       if (used + j.length > maxChars) { skipped++; continue; }
       used += j.length;
       lines.push(j);

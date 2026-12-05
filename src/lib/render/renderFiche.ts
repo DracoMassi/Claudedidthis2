@@ -3,6 +3,7 @@ import { FORMATS } from './formats';
 import { renderRich } from './rich';
 import { sanitizeSvg } from './sanitizeSvg';
 import { graphToSvg, type Graphe } from '../graph/plot';
+import { largeurPct, renduValide } from '../figures/rendu';
 import { DEFAULT_PALETTE, applyPalette, type FichePalette } from './palette';
 import { DEFAULT_STYLE, type FicheStyle } from './style';
 import { applyTypo } from './typo';
@@ -62,9 +63,19 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
           return d;
         })];
       }
-      case 'graphe': {
+      case 'graphe': case 'circuit': case 'sysml': {
         const d = el('div', 'figure');
-        d.innerHTML = sanitizeSvg(graphToSvg(b as unknown as Graphe, palette)); // SVG produit par le code, filtré quand même
+        const ru = renduValide(b);
+        if (ru) d.innerHTML = sanitizeSvg(ru.svg); // dessin matplotlib / Graphviz (figures/), filtré quand même
+        else if (b.type === 'graphe') d.innerHTML = sanitizeSvg(graphToSvg(b as unknown as Graphe, palette)); // tracé de secours de l'appli
+        else {
+          d.className = 'figure figure-absente';
+          d.setAttribute('style', 'border:1px dashed #999;padding:10px;text-align:center;font-style:italic;color:#666');
+          d.textContent = `Schéma ${b.type === 'circuit' ? 'électrique' : 'SysML'} à rendre : génère la fiche « sur GitHub » ou lance python3 -m figures render fiche.json --write`;
+        }
+        const l = largeurPct(b);
+        if (l !== null) { d.style.width = `${l}%`; d.style.marginInline = 'auto'; }
+        else if (ru?.w) { d.style.maxWidth = `${Math.round((ru.w * 4) / 3)}px`; d.style.marginInline = 'auto'; } // taille naturelle (pt → px)
         if (str(b, 'legende')) d.append(el('div', 'legende', str(b, 'legende')));
         return [d];
       }

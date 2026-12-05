@@ -11,7 +11,7 @@ const INTERDITS: [RegExp, string][] = [
 ];
 
 function* textes(o: unknown, path = ''): Generator<[string, string]> {
-  if (typeof o === 'string') yield [path, o];
+  if (typeof o === 'string') { if (!path.endsWith('/rendu/svg')) yield [path, o]; }
   else if (Array.isArray(o)) for (let i = 0; i < o.length; i++) yield* textes(o[i], `${path}/${i}`);
   else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) yield* textes(v, `${path}/${k}`);
 }

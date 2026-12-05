@@ -7,7 +7,7 @@ ajv.addSchema(schema);
 const ID: string = schema.$id;
 const validateAll = ajv.getSchema(ID) as ValidateFunction;
 
-const BLOCK_TYPES = ['definition', 'theoreme', 'demonstration', 'methode', 'formule', 'piege', 'exemple', 'qcm', 'proprietes', 'figure', 'graphe'];
+const BLOCK_TYPES = ['definition', 'theoreme', 'demonstration', 'methode', 'formule', 'piege', 'exemple', 'qcm', 'proprietes', 'figure', 'graphe', 'circuit', 'sysml'];
 const blockValidators: Record<string, ValidateFunction> = {};
 for (const t of BLOCK_TYPES) blockValidators[t] = ajv.getSchema(`${ID}#/$defs/b_${t}`) as ValidateFunction;
 

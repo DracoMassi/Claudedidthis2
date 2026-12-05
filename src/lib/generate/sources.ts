@@ -6,6 +6,9 @@ import type { Brief, Fiche, Statut } from '../types';
 import { jsonSections, type CoursJson } from '../cours/json';
 import { pickCourseSections, pickExamples } from './context';
 
+/** Mode exhaustif : on fournit (presque) tout le cours du chapitre, pas seulement les 3 sections les plus proches. */
+export const EXHAUSTIF_SECTIONS = 40;
+
 export function coursStatut(md: string): Statut {
   const fm = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   return fm?.[1].match(/^statut:\s*(\w+)/m)?.[1] === 'verifie' ? 'verifie' : 'a_verifier';
@@ -37,5 +40,5 @@ export async function loadSources(
       cours.push({ md, statut: coursStatut(md) });
     } catch { /* ignoré */ }
   }
-  return { charte, examples: pickExamples(fiches, brief, 2), sections: pickCourseSections(cours, brief, 3) };
+  return { charte, examples: pickExamples(fiches, brief, 2), sections: pickCourseSections(cours, brief, brief.exhaustif ? EXHAUSTIF_SECTIONS : 3) };
 }

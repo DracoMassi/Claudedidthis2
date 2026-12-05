@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:figures": "python3 -m unittest discover -s figures/tests -t .",
     "job": "tsx remote/run-job.ts"
   },
   "dependencies": {

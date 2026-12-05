@@ -1,5 +1,6 @@
 # À copier dans le dépôt Fiches : .github/workflows/sequentia-job.yml
 # Exécute les tâches envoyées par l'appli (branche `jobs`) : génération de fiches et transcription de PDF, sans que l'appli reste ouverte.
+# Les figures (graphes matplotlib, schémas électriques, SysML) sont dessinées ici par le paquet Python figures/ de l'appli.
 name: sequentia-job
 on:
   push:
@@ -28,6 +29,13 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
       - run: npm ci
         working-directory: app
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12', cache: pip, cache-dependency-path: app/figures/requirements.txt }
+      - name: Rendu des figures (matplotlib, schemdraw, Graphviz)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq graphviz fonts-liberation
+          pip install -r app/figures/requirements.txt
       - name: Identité pour les commits d'avancement
         run: |
           git config user.name "sequentia-bot"

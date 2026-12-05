@@ -79,6 +79,14 @@ Les tests automatiques ne couvrent ni les écrans, ni Safari. Coche chaque ligne
 - **Cours en JSON** : à l'enregistrement, chaque cours est écrit aussi en `corpus/cours-json/<matière>/<slug>.json` (sections par titre, pages, formules). La génération lit ce JSON quand il existe (sinon le Markdown). Dans Bibliothèque, « Fiche à partir de ce cours » préremplit Générer.
 - **Génération en arrière-plan** : voir `remote/README.md` (envoi unique des PDF et du brief sur la branche `jobs`, GitHub Actions fait le travail, l'appli importe le résultat à son retour).
 
+## Figures et mode exhaustif
+
+- **Figures** : graphes dessinés par matplotlib, schémas électriques (netlist + solveur de cohérence) et diagrammes SysML
+  (Graphviz). Gemini décrit, Python dessine : voir [figures/README.md](figures/README.md). Taille réglable par figure avec `largeur`.
+- **Mode exhaustif** (case dans Générer) : la fiche reprend tout le cours du chapitre (jusqu'à 8 pages, jusqu'à 40 sections de
+  cours fournies au modèle). Le code vérifie ensuite la couverture, section par section (`src/lib/generate/coverage.ts`) et renvoie
+  au modèle la liste de ce qui manque.
+
 ## Limites connues
 
 - Le site ne se recharge pas hors connexion (pas de service worker).
