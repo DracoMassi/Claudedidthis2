@@ -1,0 +1,2927 @@
+From 7dec0101060d12011ebeb8b7c77ce997cb663d64 Mon Sep 17 00:00:00 2001
+From: Claude <claude@example.invalid>
+Date: Sat, 5 Dec 2026 17:19:28 +0000
+Subject: [PATCH] Figures matplotlib / circuits / SysML, taille par graphe,
+ mode exhaustif
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- figures/ (Python) : graphes matplotlib, schémas électriques (netlist + solveur de cohérence + schemdraw),
+  SysML (Graphviz : bdd, ibd, exigences, cas d'utilisation, états ; séquence en matplotlib)
+- blocs circuit et sysml, champs largeur et rendu (cache par empreinte, identique en TypeScript)
+- rendu des figures dans la boucle de génération distante, workflow mis à jour
+- mode exhaustif : toutes les sections du cours, contrôle de couverture par le code
+---
+ .gitignore                    |   2 +
+ README.md                     |   8 +
+ figures/README.md             |  49 ++++
+ figures/__init__.py           |   0
+ figures/__main__.py           |   5 +
+ figures/circuits.py           | 401 ++++++++++++++++++++++++++++
+ figures/cli.py                |  94 +++++++
+ figures/common.py             | 222 ++++++++++++++++
+ figures/plots.py              | 174 +++++++++++++
+ figures/requirements.txt      |   3 +
+ figures/sysml.py              | 295 +++++++++++++++++++++
+ figures/tests/__init__.py     |   0
+ figures/tests/test_figures.py | 286 ++++++++++++++++++++
+ package.json                  |   1 +
+ remote/figures.ts             |  29 +++
+ remote/run-job.ts             |   9 +-
+ remote/sequentia-job.yml      |   8 +
+ src/lib/figures/rendu.ts      |  75 ++++++
+ src/lib/generate/context.ts   |  53 +++-
+ src/lib/generate/coverage.ts  |  49 ++++
+ src/lib/generate/loop.ts      |   6 +-
+ src/lib/generate/refs.ts      |   3 +-
+ src/lib/generate/sources.ts   |   5 +-
+ src/lib/render/renderFiche.ts |  15 +-
+ src/lib/schema/lint.ts        |   2 +-
+ src/lib/schema/schema.json    | 478 +++++++++++++++++++++++++++++++++-
+ src/lib/schema/validate.ts    |   2 +-
+ src/lib/types.ts              |   4 +-
+ src/ui/Generate.tsx           |  15 +-
+ src/ui/runGenerate.ts         |   5 +-
+ tests/figures.test.ts         | 180 +++++++++++++
+ 31 files changed, 2454 insertions(+), 24 deletions(-)
+ create mode 100644 figures/README.md
+ create mode 100644 figures/__init__.py
+ create mode 100644 figures/__main__.py
+ create mode 100644 figures/circuits.py
+ create mode 100644 figures/cli.py
+ create mode 100644 figures/common.py
+ create mode 100644 figures/plots.py
+ create mode 100644 figures/requirements.txt
+ create mode 100644 figures/sysml.py
+ create mode 100644 figures/tests/__init__.py
+ create mode 100644 figures/tests/test_figures.py
+ create mode 100644 remote/figures.ts
+ create mode 100644 src/lib/figures/rendu.ts
+ create mode 100644 src/lib/generate/coverage.ts
+ create mode 100644 tests/figures.test.ts
+
+diff --git a/.gitignore b/.gitignore
+index 081e1c5..62ad72d 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -2,3 +2,5 @@ node_modules/
+ dist/
+ .superpowers/
+ *.log
++__pycache__/
++*.pyc
+diff --git a/README.md b/README.md
+index 58ebacd..869df34 100644
+--- a/README.md
++++ b/README.md
+@@ -79,6 +79,14 @@ Les tests automatiques ne couvrent ni les écrans, ni Safari. Coche chaque ligne
+ - **Cours en JSON** : à l'enregistrement, chaque cours est écrit aussi en `corpus/cours-json/<matière>/<slug>.json` (sections par titre, pages, formules). La génération lit ce JSON quand il existe (sinon le Markdown). Dans Bibliothèque, « Fiche à partir de ce cours » préremplit Générer.
+ - **Génération en arrière-plan** : voir `remote/README.md` (envoi unique des PDF et du brief sur la branche `jobs`, GitHub Actions fait le travail, l'appli importe le résultat à son retour).
+ 
++## Figures et mode exhaustif
++
++- **Figures** : graphes dessinés par matplotlib, schémas électriques (netlist + solveur de cohérence) et diagrammes SysML
++  (Graphviz). Gemini décrit, Python dessine : voir [figures/README.md](figures/README.md). Taille réglable par figure avec `largeur`.
++- **Mode exhaustif** (case dans Générer) : la fiche reprend tout le cours du chapitre (jusqu'à 8 pages, jusqu'à 40 sections de
++  cours fournies au modèle). Le code vérifie ensuite la couverture, section par section (`src/lib/generate/coverage.ts`) et renvoie
++  au modèle la liste de ce qui manque.
++
+ ## Limites connues
+ 
+ - Le site ne se recharge pas hors connexion (pas de service worker).
+diff --git a/figures/README.md b/figures/README.md
+new file mode 100644
+index 0000000..1dc2bc7
+--- /dev/null
++++ b/figures/README.md
+@@ -0,0 +1,49 @@
++# Figures : graphes matplotlib, schémas électriques, SysML
++
++Principe de tout le projet : **Gemini décrit, le code dessine**. Ici, Python dessine (matplotlib, schemdraw, Graphviz) et
++l'appli affiche. Une fiche contient la *description* d'une figure ; le champ `rendu` en est le dessin SVG, mis en cache avec
++l'empreinte de la description (`hash`). Si la description change, le dessin périmé n'est jamais affiché.
++
++| Bloc | Dessiné par | Ce que décrit Gemini |
++|---|---|---|
++| `graphe` | matplotlib (`plots.py`) | axes, courbes `expr`, points, droites, zones (comme avant) |
++| `circuit` | schemdraw + solveur de contraintes (`circuits.py`) | une **netlist** : nœuds, composants, direction `a → b` |
++| `sysml` | Graphviz (`sysml.py`), matplotlib pour la séquence | nœuds et liens : bdd, ibd, exigences, cas d'utilisation, états, séquence |
++
++Tous acceptent `largeur` (30 à 100, % de la largeur de page). Sans `largeur`, la figure garde sa taille naturelle.
++
++## Pourquoi les schémas sont cohérents
++
++Aucune coordonnée ne vient du modèle.
++- **Circuits** : un solveur de contraintes déduit la position de chaque nœud des `dir` (droite, gauche, haut, bas). Il refuse
++  avant le dessin : boucle qui ne se referme pas, nœud en l'air, composants superposés ou qui se croisent sans nœud, nœud posé
++  sur un composant, masse dont un élément part vers le bas, deux parties dont la position relative est indéterminée (ajouter
++  `placement`). Chaque refus nomme les éléments fautifs ; le message repart au modèle pour correction.
++- **SysML** : Graphviz calcule la mise en page ; le code ne valide que les identifiants, les genres de nœuds et de liens.
++
++## Où ça tourne
++
++- **Génération « sur GitHub »** : la tâche appelle `python3 -m figures render` à chaque tour ; les erreurs de description
++  repartent au modèle, la fiche finale porte les dessins. Le workflow installe Python, matplotlib, schemdraw et Graphviz.
++- **Génération dans le navigateur** : pas de Python. Le prompt ne propose alors ni `circuit` ni `sysml` ; les graphes restent
++  tracés par l'appli (`src/lib/graph/plot.ts`), puis redessinés par matplotlib au prochain rendu.
++- **Sur ta machine** (fiches déjà écrites, retouches) :
++
++```bash
++pip install -r figures/requirements.txt      # + sudo apt install graphviz
++python3 -m figures render ../Fiches/corpus/json/ma-fiche.json --write    # remplit « rendu » (refait seulement ce qui a changé)
++python3 -m figures render ma-fiche.json --force --write                  # tout refaire
++```
++
++Sortie sans `--write` : `{"fiche": …, "problems": [{"path", "message"}], "rendus": N}`. Code de sortie 3 = environnement
++(Graphviz absent), pas une erreur de description.
++
++## Tests
++
++```bash
++npm run test:figures        # Python : expressions, circuits, SysML, cache, SVG
++npm test                    # TypeScript, dont un test de bout en bout Python → TypeScript (mêmes empreintes)
++```
++
++Si le dessin change, incrémente `RENDER_VERSION` dans `figures/common.py` **et** dans `src/lib/figures/rendu.ts` (un test vérifie
++qu'ils sont égaux) : tous les dessins en cache sont alors refaits.
+diff --git a/figures/__init__.py b/figures/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/figures/__main__.py b/figures/__main__.py
+new file mode 100644
+index 0000000..07819a0
+--- /dev/null
++++ b/figures/__main__.py
+@@ -0,0 +1,5 @@
++import sys
++
++from .cli import main
++
++sys.exit(main(sys.argv[1:]))
+diff --git a/figures/circuits.py b/figures/circuits.py
+new file mode 100644
+index 0000000..f71dd1f
+--- /dev/null
++++ b/figures/circuits.py
+@@ -0,0 +1,401 @@
++"""Schémas électriques : Gemini décrit une NETLIST orientée (nœuds, composants, direction), jamais des coordonnées.
++
++Pourquoi c'est cohérent :
++- un solveur de contraintes (chaque `dir` impose un alignement et un sens) calcule les coordonnées de tous les nœuds ;
++- toute incohérence (boucle qui ne se referme pas, composants superposés, croisement sans nœud, nœud posé sur un
++  composant, borne en l'air, masse qui pointe vers le bas…) est détectée AVANT le dessin et renvoyée au modèle ;
++- le dessin lui-même (schemdraw/matplotlib) est déterministe : mêmes symboles, mêmes proportions à chaque fois.
++
++Un « nœud » est un POINT du schéma. Deux points de même potentiel se relient par un composant `fil`.
++"""
++from __future__ import annotations
++
++import io
++import math
++from collections import defaultdict
++
++from matplotlib import rc_context
++
++from .common import ACCENT, ACCENT_DARK, FigureError, check_label, fmt_label
++
++DIRS = {'droite': (1, 0), 'gauche': (-1, 0), 'haut': (0, 1), 'bas': (0, -1)}
++MAX_ELEMENTS = 26
++RELATIONS = ('gauche_de', 'droite_de', 'au_dessus_de', 'au_dessous_de', 'aligne_h', 'aligne_v')
++#: Largeur / demi-hauteur de l'ampli-op de schemdraw (mesurées) : l'entrée est à gauche, la sortie à droite.
++OP_W, OP_HALF = 2.165, 0.625
++MIN_LEN = 3.0
++MIN_WIRE = 1.0
++SEP = 2.0  # écart minimal d'une contrainte « placement » : laisse la place d'une étiquette
++
++# comp → (nom de classe schemdraw, demi-épaisseur du corps, doc pour le prompt)
++COMPOSANTS = {
++    'resistance': ('ResistorIEC', 0.3), 'condensateur': ('Capacitor', 0.4), 'bobine': ('Inductor2', 0.3),
++    'source_tension': ('SourceV', 0.55), 'source_courant': ('SourceI', 0.55), 'source_alternative': ('SourceSin', 0.55),
++    'diode': ('Diode', 0.3), 'diode_zener': ('Zener', 0.3), 'led': ('LED', 0.4), 'interrupteur': ('Switch', 0.3),
++    'voltmetre': ('MeterV', 0.55), 'amperemetre': ('MeterA', 0.55), 'lampe': ('Lamp', 0.55), 'moteur': ('Motor', 0.55),
++    'fil': ('Line', 0.0),
++}
++TENSION = {'source_tension', 'source_alternative'}
++AMPLI = 'ampli_op'
++
++
++def _need(e: dict, k: str, where: str) -> str:
++    v = e.get(k)
++    if not isinstance(v, str) or not v.strip():
++        raise FigureError(f'{where} : champ « {k} » manquant')
++    return v.strip()
++
++
++class Circuit:
++    """Description validée d'un circuit + coordonnées des nœuds."""
++
++    def __init__(self, b: dict):
++        els = b.get('elements')
++        if not isinstance(els, list) or len(els) < 2:
++            raise FigureError('circuit : au moins deux éléments sont nécessaires')
++        if len(els) > MAX_ELEMENTS:
++            raise FigureError(f'circuit : {MAX_ELEMENTS} éléments au plus (découpe en deux schémas)')
++        self.b = b
++        self.els: list[dict] = []
++        self.byid: dict[str, dict] = {}
++        for i, e in enumerate(els, 1):
++            if not isinstance(e, dict):
++                raise FigureError(f'élément {i} : objet attendu')
++            eid = _need(e, 'id', f'élément {i}')
++            if eid in self.byid:
++                raise FigureError(f'élément « {eid} » : identifiant en double')
++            where = f'élément « {eid} »'
++            comp = _need(e, 'comp', where)
++            if comp == AMPLI:
++                for k in ('inv', 'noninv', 'sortie'):
++                    _need(e, k, where)
++                if len({e['inv'], e['noninv'], e['sortie']}) < 3:
++                    raise FigureError(f'{where} : « inv », « noninv » et « sortie » doivent être trois nœuds différents')
++            elif comp in COMPOSANTS:
++                a, bb = _need(e, 'a', where), _need(e, 'b', where)
++                if a == bb:
++                    raise FigureError(f'{where} : « a » et « b » doivent être deux nœuds différents')
++                if e.get('dir') not in DIRS:
++                    raise FigureError(f'{where} : « dir » doit valoir droite, gauche, haut ou bas (direction de a vers b)')
++            else:
++                raise FigureError(f'{where} : composant « {comp} » inconnu (voir la liste des composants)')
++            for k in ('label', 'valeur'):
++                if e.get(k) not in (None, ''):
++                    check_label(e[k], where)
++            self.byid[eid] = e
++            self.els.append(e)
++        self.nodes = list(dict.fromkeys(n for e in self.els for n in self._ends(e)))
++        self._check_topology()
++        self._check_extras()
++        self.pos = self._layout()
++        self._check_geometry()
++
++    # ── topologie ──
++    @staticmethod
++    def _ends(e: dict) -> list[str]:
++        return [e['inv'], e['noninv'], e['sortie']] if e['comp'] == AMPLI else [e['a'], e['b']]
++
++    def _check_topology(self) -> None:
++        deg: dict[str, int] = defaultdict(int)
++        for e in self.els:
++            for n in self._ends(e):
++                deg[n] += 1
++        bornes = set(self.b.get('bornes') or [])
++        for n, d in deg.items():
++            if d < 2 and n not in bornes:
++                raise FigureError(f'nœud « {n} » relié à un seul élément : un circuit est une boucle fermée '
++                                  f'(relie-le, ou déclare-le dans « bornes » si c\'est une borne ouverte)')
++        parent = {n: n for n in self.nodes}
++
++        def find(n):
++            while parent[n] != n:
++                parent[n] = parent[parent[n]]
++                n = parent[n]
++            return n
++        for e in self.els:
++            ends = self._ends(e)
++            for n in ends[1:]:
++                parent[find(n)] = find(ends[0])
++        if len({find(n) for n in self.nodes}) > 1:
++            raise FigureError('circuit en plusieurs morceaux non reliés : tous les nœuds doivent former un seul schéma')
++        self.deg = deg
++
++    def _check_extras(self) -> None:
++        for champ in ('masse', 'bornes'):
++            v = self.b.get(champ)
++            if v is not None and not (isinstance(v, list) and all(isinstance(n, str) for n in v)):
++                raise FigureError(f'« {champ} » : liste de noms de nœuds attendue')
++            for n in v or []:
++                if n not in self.nodes:
++                    raise FigureError(f'« {champ} » : le nœud « {n} » n\'existe dans aucun élément')
++        et = self.b.get('etiquettes')
++        if et is not None:
++            if not isinstance(et, dict):
++                raise FigureError('« etiquettes » : objet {nœud: texte} attendu')
++            for n, t in et.items():
++                if n not in self.nodes:
++                    raise FigureError(f'« etiquettes » : le nœud « {n} » n\'existe dans aucun élément')
++                check_label(t, f'étiquette du nœud « {n} »')
++        for i, p in enumerate(self.b.get('placement') or [], 1):
++            where = f'placement {i}'
++            if not isinstance(p, dict) or p.get('relation') not in RELATIONS:
++                raise FigureError(f'{where} : « relation » doit valoir {", ".join(RELATIONS)}')
++            for k in ('noeud', 'de'):
++                if p.get(k) not in self.nodes:
++                    raise FigureError(f'{where} : « {k} » doit être un nœud existant')
++            if p['noeud'] == p['de']:
++                raise FigureError(f'{where} : un nœud ne se place pas par rapport à lui-même')
++        for i, f in enumerate(self.b.get('fleches') or [], 1):
++            where = f'flèche {i}'
++            if f.get('type') not in ('tension', 'courant'):
++                raise FigureError(f'{where} : « type » doit valoir tension ou courant')
++            e = self.byid.get(f.get('element'))
++            if e is None or e['comp'] == AMPLI:
++                raise FigureError(f'{where} : « element » doit être l\'id d\'un composant à deux bornes')
++            if f.get('sens', 'a' if f['type'] == 'tension' else 'b') not in ('a', 'b'):
++                raise FigureError(f'{where} : « sens » vaut a ou b (borne vers laquelle pointe la flèche)')
++            if f.get('label'):
++                check_label(f['label'], where)
++
++    # ── solveur de contraintes ──
++    def _constraints(self):
++        cx, cy = [], []
++
++        def rigid(c, u, v, d, eid):  # pos[v] - pos[u] = d
++            c.append((u, v, d, eid))
++            c.append((v, u, -d, eid))
++        for e in self.els:
++            eid = e['id']
++            if e['comp'] == AMPLI:
++                sgn = -1 if e.get('retourne') else 1  # défaut : « − » (inv) en haut
++                rigid(cx, e['inv'], e['noninv'], 0, eid)
++                rigid(cy, e['noninv'], e['inv'], sgn * 2 * OP_HALF, eid)
++                cx.append((e['inv'], e['sortie'], OP_W, eid))  # la sortie peut être prolongée par un fil
++                rigid(cy, e['noninv'], e['sortie'], OP_HALF, eid)
++                continue
++            a, b, d = e['a'], e['b'], e['dir']
++            L = MIN_WIRE if e['comp'] == 'fil' else MIN_LEN
++            if d in ('droite', 'gauche'):
++                rigid(cy, a, b, 0, eid)
++                cx.append((a, b, L, eid) if d == 'droite' else (b, a, L, eid))
++            else:
++                rigid(cx, a, b, 0, eid)
++                cy.append((a, b, L, eid) if d == 'haut' else (b, a, L, eid))
++        for p in self.b.get('placement') or []:  # contraintes de mise en page seulement (aucun lien électrique)
++            n, rel, de = p['noeud'], p['relation'], p['de']
++            if rel == 'gauche_de':
++                cx.append((n, de, SEP, 'placement'))
++            elif rel == 'droite_de':
++                cx.append((de, n, SEP, 'placement'))
++            elif rel == 'au_dessus_de':
++                cy.append((de, n, SEP, 'placement'))
++            elif rel == 'au_dessous_de':
++                cy.append((n, de, SEP, 'placement'))
++            elif rel == 'aligne_h':
++                rigid(cy, n, de, 0, 'placement')
++            else:  # aligne_v
++                rigid(cx, n, de, 0, 'placement')
++        return cx, cy
++
++    def _solve(self, cons, axis: str) -> dict[str, float]:
++        pos = {n: 0.0 for n in self.nodes}
++        pred: dict[str, tuple[str, str, float]] = {}
++        last = None
++        for _ in range(len(self.nodes) + 2):
++            last = None
++            for u, v, w, eid in cons:
++                if pos[u] + w > pos[v] + 1e-9:
++                    pos[v] = pos[u] + w
++                    pred[v] = (u, eid, w)
++                    last = v
++            if last is None:
++                lo = min(pos.values())
++                return {n: p - lo for n, p in pos.items()}
++        # cycle positif : on le retrouve pour dire quels éléments se contredisent
++        n = last
++        for _ in range(len(self.nodes) + 1):
++            n = pred[n][0]
++        cyc, seen, cur = [], set(), n
++        while cur not in seen:
++            seen.add(cur)
++            u, eid, _w = pred[cur]
++            if eid not in cyc:
++                cyc.append(eid)
++            cur = u
++        noms = ', '.join('« placement »' if i == 'placement' else f'« {i} » ({self.byid[i].get("dir", "ampli_op")})' for i in cyc)
++        axe = 'horizontalement' if axis == 'x' else 'verticalement'
++        raise FigureError(f'géométrie impossible {axe} : les éléments {noms} se contredisent '
++                          f'(une boucle de composants doit se refermer : autant de « droite » que de « gauche », '
++                          f'autant de « haut » que de « bas »). Corrige leurs « dir » ou leurs nœuds')
++
++    def _layout(self) -> dict[str, tuple[float, float]]:
++        cx, cy = self._constraints()
++        px, py = self._solve(cx, 'x'), self._solve(cy, 'y')
++        return {n: (px[n], py[n]) for n in self.nodes}
++
++    # ── contrôles géométriques ──
++    def _segments(self):
++        out = []
++        for e in self.els:
++            if e['comp'] != AMPLI:
++                out.append((e['id'], e['a'], e['b'], self.pos[e['a']], self.pos[e['b']]))
++        return out
++
++    def _check_geometry(self) -> None:
++        eps = 1e-6
++        byxy: dict[tuple[float, float], str] = {}
++        for n, (x, y) in self.pos.items():
++            k = (round(x, 4), round(y, 4))
++            if k in byxy:
++                raise FigureError(f'les nœuds « {byxy[k]} » et « {n} » tombent au même endroit : leur position relative n\'est pas déterminée. '
++                                  f'Ajoute une entrée « placement », ex. {{"noeud":"{n}","relation":"gauche_de","de":"{byxy[k]}"}} '
++                                  f'(relations : {", ".join(RELATIONS)}), ou précise les « dir » des composants')
++            byxy[k] = n
++        segs = self._segments()
++        for e in self.els:
++            if e['comp'] != AMPLI and any(n in (self.b.get('masse') or []) for n in (e['a'], e['b'])):
++                pass
++        for n in self.b.get('masse') or []:
++            x, y = self.pos[n]
++            for sid, a, b, pa, pb in segs:
++                other = pb if a == n else pa if b == n else None
++                if other is not None and other[1] < y - eps and abs(other[0] - x) < eps:
++                    raise FigureError(f'masse « {n} » : l\'élément « {sid} » part vers le bas, là où se dessine le symbole de masse ; '
++                                      f'place la masse en bas du circuit (les éléments arrivent de gauche, de droite ou du haut)')
++        for i, (ida, a1, b1, p1, q1) in enumerate(segs):
++            for idb, a2, b2, p2, q2 in segs[i + 1:]:
++                h1, h2 = abs(p1[1] - q1[1]) < eps, abs(p2[1] - q2[1]) < eps
++                shared = {a1, b1} & {a2, b2}
++                if h1 == h2:  # parallèles
++                    same = abs((p1[1] if h1 else p1[0]) - (p2[1] if h2 else p2[0])) < eps
++                    if not same:
++                        continue
++                    i0, i1 = (0, 1) if h1 else (1, 0)
++                    lo1, hi1 = sorted((p1[i0], q1[i0]))
++                    lo2, hi2 = sorted((p2[i0], q2[i0]))
++                    if min(hi1, hi2) - max(lo1, lo2) > eps:
++                        raise FigureError(f'les éléments « {ida} » et « {idb} » se superposent sur le schéma : '
++                                          f'donne-leur des « dir » ou des positions différentes')
++                else:  # perpendiculaires : croisement au milieu des deux sans nœud commun
++                    (hp, hq), (vp, vq) = ((p1, q1), (p2, q2)) if h1 else ((p2, q2), (p1, q1))
++                    x, y = vp[0], hp[1]
++                    if (min(hp[0], hq[0]) + eps < x < max(hp[0], hq[0]) - eps and min(vp[1], vq[1]) + eps < y < max(vp[1], vq[1]) - eps):
++                        raise FigureError(f'les éléments « {ida} » et « {idb} » se croisent sans nœud commun : '
++                                          f'réorganise le schéma pour éviter le croisement')
++        for n, (x, y) in self.pos.items():
++            for sid, a, b, p, q in segs:
++                if n in (a, b):
++                    continue
++                if min(p[0], q[0]) - eps <= x <= max(p[0], q[0]) + eps and min(p[1], q[1]) - eps <= y <= max(p[1], q[1]) + eps \
++                        and (abs(p[0] - q[0]) < eps or abs(p[1] - q[1]) < eps):
++                    raise FigureError(f'le nœud « {n} » est posé sur l\'élément « {sid} » sans lui être relié : '
++                                      f'fais partir « {sid} » par un fil latéral (ex. un « fil » vers la gauche, puis le composant vers le bas) ou déplace « {n} » avec « placement »')
++
++
++# ───────────────────────── dessin ─────────────────────────
++
++def _free_side(c: Circuit, n: str):
++    """Direction libre autour d'un nœud (pour poser son étiquette) : droite, haut, gauche, bas dans cet ordre."""
++    used = set()
++    x, y = c.pos[n]
++    for e in c.els:
++        if e['comp'] == AMPLI:
++            continue
++        o = c.pos[e['b']] if e['a'] == n else c.pos[e['a']] if e['b'] == n else None
++        if o:
++            used.add((int(math.copysign(1, o[0] - x)) if abs(o[0] - x) > 1e-6 else 0, int(math.copysign(1, o[1] - y)) if abs(o[1] - y) > 1e-6 else 0))
++    for d in ((1, 0), (0, 1), (-1, 0), (0, -1)):
++        if d not in used:
++            return d
++    return (1, 0)
++
++
++def _two_terminal(elm, e: dict, pa, pb):
++    """Élément à deux bornes de a vers b. Orientation EXPLICITE (.right(), .down()…) : pour les sources, les appareils de mesure
++    et la lampe, schemdraw ignore `.to()` et les dessine toujours vers le haut (mauvaise place, mauvaise polarité)."""
++    el = getattr(elm, COMPOSANTS[e['comp']][0])().at(pa)
++    el = getattr(el, {'droite': 'right', 'gauche': 'left', 'haut': 'up', 'bas': 'down'}[e['dir']])()
++    return el.length(max(abs(pb[0] - pa[0]), abs(pb[1] - pa[1])))
++
++
++def render_circuit(b: dict, key: str) -> str:
++    import schemdraw
++    import schemdraw.elements as elm
++    c = Circuit(b)
++    with rc_context({'svg.fonttype': 'path', 'svg.hashsalt': key, 'mathtext.fontset': 'cm', 'font.family': 'DejaVu Sans'}):
++        d = schemdraw.Drawing(show=False)
++        d.config(unit=3, fontsize=13, lw=2)
++
++        def text(xy, s, side, color='black', bold=False):
++            ha, va = {(0, 1): ('center', 'bottom'), (0, -1): ('center', 'top'), (1, 0): ('left', 'center'), (-1, 0): ('right', 'center')}[side]
++            lbl = elm.Label().at(xy)
++            d.add(lbl.label(fmt_label(s), halign=ha, valign=va, color=color, fontsize=13))
++
++        for e in c.els:
++            if e['comp'] == AMPLI:
++                x, y = c.pos[e['inv']][0], (c.pos[e['inv']][1] + c.pos[e['noninv']][1]) / 2
++                op = elm.Opamp().right().at((x, y))
++                if e.get('retourne'):
++                    op = op.flip()
++                d.add(op)
++                xs = c.pos[e['sortie']][0]
++                if xs - (x + OP_W) > 1e-6:
++                    d.add(elm.Line().at((x + OP_W, y)).to((xs, y)))
++                continue
++            d.add(_two_terminal(elm, e, c.pos[e['a']], c.pos[e['b']]))
++        for e in c.els:
++            if e['comp'] in (AMPLI, 'fil') or not (e.get('label') or e.get('valeur')):
++                continue
++            (ax, ay), (bx, by) = c.pos[e['a']], c.pos[e['b']]
++            half = COMPOSANTS[e['comp']][1]
++            horiz = e['dir'] in ('droite', 'gauche')
++            side = (0, 1) if horiz else (1, 0)
++            nom = (e.get('label') or '').strip()
++            val = (e.get('valeur') or '').strip()
++            if nom and val:
++                a, v = fmt_label(nom).strip('$'), fmt_label(val).strip('$')
++                s = f'${a} = {v}$' if ('$' in fmt_label(nom) or '$' in fmt_label(val)) else f'{nom} = {val}'
++            else:
++                s = nom or val
++            off = half + 0.2
++            text(((ax + bx) / 2 + side[0] * off, (ay + by) / 2 + side[1] * off), s, side)
++        for n in c.nodes:
++            if c.deg[n] >= 3:
++                d.add(elm.Dot().at(c.pos[n]))
++        for n in c.b.get('bornes') or []:
++            d.add(elm.Dot(open=True).at(c.pos[n]))
++        for n in c.b.get('masse') or []:
++            d.add(elm.Ground().at(c.pos[n]))
++        for n, t in (c.b.get('etiquettes') or {}).items():
++            sd = _free_side(c, n)
++            x, y = c.pos[n]
++            text((x + sd[0] * 0.25, y + sd[1] * 0.25), t, sd)
++        for f in c.b.get('fleches') or []:
++            e = c.byid[f['element']]
++            (ax, ay), (bx, by) = c.pos[e['a']], c.pos[e['b']]
++            ln = math.hypot(bx - ax, by - ay)
++            ux, uy = (bx - ax) / ln, (by - ay) / ln
++            horiz = e['dir'] in ('droite', 'gauche')
++            side = (0, -1) if horiz else (-1, 0)  # côté opposé à celui du nom du composant
++            sens = f.get('sens', 'a' if f['type'] == 'tension' else 'b')
++            if f['type'] == 'tension':
++                off = COMPOSANTS[e['comp']][1] + 0.6
++                m = 0.3
++                p0 = (ax + ux * m + side[0] * off, ay + uy * m + side[1] * off)
++                p1 = (bx - ux * m + side[0] * off, by - uy * m + side[1] * off)
++                tail, tip = (p1, p0) if sens == 'a' else (p0, p1)
++                d.add(elm.Arrow().at(tail).to(tip).color(ACCENT))
++                if f.get('label'):
++                    text(((p0[0] + p1[0]) / 2 + side[0] * 0.15, (p0[1] + p1[1]) / 2 + side[1] * 0.15), f['label'], side, color=ACCENT)
++            else:
++                # flèche de courant posée sur le fil, près de la borne d'où le courant part
++                near = (ax, ay) if sens == 'b' else (bx, by)
++                sg = 1 if sens == 'b' else -1
++                cx, cy = near[0] + sg * ux * 0.55, near[1] + sg * uy * 0.55
++                tail = (cx - sg * ux * 0.3, cy - sg * uy * 0.3)
++                tip = (cx + sg * ux * 0.3, cy + sg * uy * 0.3)
++                d.add(elm.Arrow().at(tail).to(tip).color(ACCENT_DARK))
++                if f.get('label'):
++                    text((cx + side[0] * 0.25, cy + side[1] * 0.25), f['label'], side, color=ACCENT_DARK)
++        buf = d.get_imagedata('svg')
++    return buf.decode('utf-8') if isinstance(buf, bytes) else buf
+diff --git a/figures/cli.py b/figures/cli.py
+new file mode 100644
+index 0000000..d6eb917
+--- /dev/null
++++ b/figures/cli.py
+@@ -0,0 +1,94 @@
++"""Ligne de commande : remplit le champ `rendu` des blocs graphe, circuit et sysml d'une fiche.
++
++    python3 -m figures.cli render < fiche.json > resultat.json     (depuis la racine du dépôt de l'appli)
++    python3 -m figures.cli render fiche.json --write                (réécrit le fichier, pour tes propres fiches)
++
++Sortie (stdout, JSON) : {"fiche": {...}, "problems": [{"path": "/pages/0/blocks/2", "message": "…"}], "rendus": N}
++- `problems` : erreurs de DESCRIPTION (à renvoyer au modèle pour correction) ; le bloc concerné n'a pas de `rendu`.
++- Un rendu déjà à jour (même empreinte) n'est pas refait.
++- Code de sortie 3 si l'environnement est en cause (Graphviz absent…) : ce n'est pas une erreur de description.
++"""
++from __future__ import annotations
++
++import json
++import sys
++
++from .common import FIGURE_TYPES, FigureError, finalize_svg, spec_hash
++from .sysml import DotUnavailable
++
++MAX_SVG = 900_000
++NOMS = {'graphe': 'graphe', 'circuit': 'circuit électrique', 'sysml': 'diagramme SysML'}
++
++
++def build(blk: dict, key: str) -> tuple[str, float]:
++    t = blk['type']
++    if t == 'graphe':
++        from .plots import check_graphe, render_graphe
++        check_graphe(blk)
++        raw = render_graphe(blk, key)
++    elif t == 'circuit':
++        from .circuits import render_circuit
++        raw = render_circuit(blk, key)
++    else:
++        from .sysml import render_sysml
++        raw = render_sysml(blk, key)
++    return finalize_svg(raw, key)
++
++
++def process(fiche: dict, force: bool = False) -> tuple[dict, list[dict], int]:
++    problems: list[dict] = []
++    rendus = 0
++    for pi, page in enumerate(fiche.get('pages') or []):
++        for bi, blk in enumerate(page.get('blocks') or []):
++            if not isinstance(blk, dict) or blk.get('type') not in FIGURE_TYPES:
++                continue
++            path = f'/pages/{pi}/blocks/{bi}'
++            key = spec_hash(blk)
++            ru = blk.get('rendu')
++            if not force and isinstance(ru, dict) and ru.get('hash') == key and isinstance(ru.get('svg'), str):
++                continue
++            blk.pop('rendu', None)
++            try:
++                svg, w = build(blk, key)
++                if len(svg) > MAX_SVG:
++                    raise FigureError('figure trop détaillée : simplifie-la')
++            except FigureError as e:
++                problems.append({'path': path, 'message': f'{NOMS[blk["type"]]} : {e}'})
++                continue
++            except (KeyError, TypeError, ValueError, AttributeError, IndexError) as e:
++                problems.append({'path': path, 'message': f'{NOMS[blk["type"]]} : description invalide ({type(e).__name__} : {e}) ; respecte exactement le format décrit'})
++                continue
++            blk['rendu'] = {'hash': key, 'svg': svg, 'w': round(w, 1)}
++            rendus += 1
++    return fiche, problems, rendus
++
++
++def main(argv: list[str]) -> int:
++    args = [a for a in argv if not a.startswith('--')]
++    if not args or args[0] != 'render':
++        print(__doc__, file=sys.stderr)
++        return 2
++    path = args[1] if len(args) > 1 else None
++    try:
++        data = json.load(open(path, encoding='utf-8') if path else sys.stdin)
++    except (OSError, ValueError) as e:
++        print(f'JSON illisible : {e}', file=sys.stderr)
++        return 2
++    try:
++        fiche, problems, n = process(data, force='--force' in argv)
++    except DotUnavailable as e:
++        print(str(e), file=sys.stderr)
++        return 3
++    if path and '--write' in argv:
++        with open(path, 'w', encoding='utf-8') as f:
++            json.dump(fiche, f, ensure_ascii=False, indent=2)
++            f.write('\n')
++        out = {'problems': problems, 'rendus': n}
++    else:
++        out = {'fiche': fiche, 'problems': problems, 'rendus': n}
++    json.dump(out, sys.stdout, ensure_ascii=False)
++    return 0
++
++
++if __name__ == '__main__':
++    sys.exit(main(sys.argv[1:]))
+diff --git a/figures/common.py b/figures/common.py
+new file mode 100644
+index 0000000..f758f2e
+--- /dev/null
++++ b/figures/common.py
+@@ -0,0 +1,222 @@
++"""Briques communes du rendu des figures : expressions sûres, empreinte, SVG propre et thémable.
++
++Principe (comme tout le projet) : Gemini DÉCRIT la figure (données), ce code la DESSINE.
++Rien de ce que contient une fiche n'est exécuté : les expressions passent par un analyseur à liste blanche,
++les étiquettes par le parseur mathtext de matplotlib, et le texte envoyé à Graphviz est échappé.
++"""
++from __future__ import annotations
++
++import ast
++import json
++import math
++import re
++import xml.etree.ElementTree as ET
++
++import numpy as np
++
++#: À augmenter quand le dessin change : invalide tous les rendus déjà enregistrés. Même valeur côté TypeScript
++#: (src/lib/figures/rendu.ts) ; un test vérifie l'égalité.
++RENDER_VERSION = 1
++
++#: Couleurs « sentinelles » = couleurs de la charte Séquentia. Dans le SVG final elles deviennent var(--f-…, défaut),
++#: donc la palette choisie sur l'appareil s'applique sans refaire le rendu.
++ACCENT, ACCENT_DARK, ACCENT_SOFT = '#DD0033', '#B10029', '#CB8593'
++INK, GREY, LIGHT, BLUE = '#1A1A1A', '#8A8A8A', '#D9D9D9', '#0A66C2'
++THEME_VARS = {ACCENT.lower(): '--f-rouge', ACCENT_DARK.lower(): '--f-rouge-fonce', ACCENT_SOFT.lower(): '--f-rose'}
++
++FIGURE_TYPES = ('graphe', 'circuit', 'sysml')
++#: Champs qui ne changent pas le dessin (appliqués à l'affichage) : exclus de l'empreinte.
++NOT_IN_HASH = ('rendu', 'legende', 'largeur')
++
++
++class FigureError(Exception):
++    """Problème de description (message en français, renvoyé tel quel au modèle pour correction)."""
++
++
++# ───────────────────────── empreinte (identique en TypeScript) ─────────────────────────
++
++def canon(v) -> str:
++    """JSON canonique : clés triées, pas d'espaces, entiers sans « .0 » (mêmes sorties que le TypeScript)."""
++    if isinstance(v, dict):
++        return '{' + ','.join(json.dumps(k, ensure_ascii=False) + ':' + canon(v[k]) for k in sorted(v)) + '}'
++    if isinstance(v, (list, tuple)):
++        return '[' + ','.join(canon(i) for i in v) + ']'
++    if isinstance(v, float) and v.is_integer():
++        v = int(v)
++    return json.dumps(v, ensure_ascii=False)
++
++
++def cyrb53(s: str) -> int:
++    """Hachage 53 bits (cyrb53) sur les unités UTF-16, comme `charCodeAt` en JavaScript."""
++    m = 0xFFFFFFFF
++    h1, h2 = 0xDEADBEEF, 0x41C6CE57
++    b = s.encode('utf-16-le')
++    for i in range(0, len(b), 2):
++        ch = b[i] | (b[i + 1] << 8)
++        h1 = ((h1 ^ ch) * 2654435761) & m
++        h2 = ((h2 ^ ch) * 1597334677) & m
++    h1 = (((h1 ^ (h1 >> 16)) * 2246822507) & m) ^ (((h2 ^ (h2 >> 13)) * 3266489909) & m)
++    h2 = (((h2 ^ (h2 >> 16)) * 2246822507) & m) ^ (((h1 ^ (h1 >> 13)) * 3266489909) & m)
++    return 4294967296 * (2097151 & h2) + (h1 & m)
++
++
++def spec_hash(block: dict) -> str:
++    """Empreinte de la DESCRIPTION d'un bloc (sans `rendu`, `legende`, `largeur`)."""
++    spec = {k: v for k, v in block.items() if k not in NOT_IN_HASH}
++    return format(cyrb53(canon({'v': RENDER_VERSION, 'b': spec})), 'x')
++
++
++# ───────────────────────── expressions sûres (miroir de src/lib/graph/expr.ts) ─────────────────────────
++
++class ExprError(FigureError):
++    pass
++
++
++_FUNCS = {
++    'sin': np.sin, 'cos': np.cos, 'tan': np.tan, 'asin': np.arcsin, 'acos': np.arccos, 'atan': np.arctan,
++    'sinh': np.sinh, 'cosh': np.cosh, 'tanh': np.tanh, 'exp': np.exp, 'ln': np.log, 'log': np.log10,
++    'sqrt': np.sqrt, 'abs': np.abs,
++}
++_CONSTS = {'pi': math.pi, 'e': math.e}
++MAX_EXPR = 80
++
++
++def compile_expr(src):
++    """`2*x^2-1`, `sin(x)/x`… → fonction vectorisée. Analyse par liste blanche, jamais d'`eval`. `log` = décimal, `ln` = népérien."""
++    if not isinstance(src, str) or not src.strip():
++        raise ExprError('expression vide')
++    if len(src) > MAX_EXPR:
++        raise ExprError(f'expression trop longue ({MAX_EXPR} caractères au plus)')
++    if not re.fullmatch(r'[0-9A-Za-z_+\-*/^(),.\s]+', src):
++        raise ExprError(f'caractère inattendu dans « {src} »')
++    try:
++        tree = ast.parse(src.replace('^', '**').strip(), mode='eval')
++    except SyntaxError:
++        raise ExprError(f'expression invalide « {src} » (multiplication explicite : 2*x, jamais 2x)') from None
++
++    def ev(n, x):
++        if isinstance(n, ast.Expression):
++            return ev(n.body, x)
++        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
++            return np.float64(n.value)
++        if isinstance(n, ast.Name):
++            if n.id == 'x':
++                return x
++            if n.id in _CONSTS:
++                return np.float64(_CONSTS[n.id])
++            raise ExprError(f'« {n.id} » inconnu dans « {src} » (variable : x ; constantes : pi, e)')
++        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
++            v = ev(n.operand, x)
++            return -v if isinstance(n.op, ast.USub) else v
++        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)):
++            a, b = ev(n.left, x), ev(n.right, x)
++            if isinstance(n.op, ast.Add):
++                return a + b
++            if isinstance(n.op, ast.Sub):
++                return a - b
++            if isinstance(n.op, ast.Mult):
++                return a * b
++            if isinstance(n.op, ast.Div):
++                return a / b
++            return np.power(a, b)
++        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and not n.keywords and len(n.args) == 1:
++            if n.func.id not in _FUNCS:
++                raise ExprError(f'fonction « {n.func.id} » inconnue dans « {src} »')
++            return _FUNCS[n.func.id](ev(n.args[0], x))
++        raise ExprError(f'expression non prise en charge dans « {src} » (multiplication explicite : 2*x)')
++
++    with np.errstate(all='ignore'):
++        ev(tree, np.float64(0.5))  # fait échouer tout de suite une expression invalide
++
++    def f(x):
++        with np.errstate(all='ignore'):
++            return np.broadcast_to(np.asarray(ev(tree, np.asarray(x, dtype=float)), dtype=float), np.shape(x)).copy()
++    return f
++
++
++# ───────────────────────── étiquettes (mathtext) ─────────────────────────
++
++_MATH_HINT = re.compile(r'[\\_^]|^[A-Za-zα-ωΑ-Ω]$|^[A-Za-zα-ωΑ-Ω]\(.{1,8}\)$|^[A-Za-zα-ωΑ-Ω]\'+$')
++
++
++def fmt_label(s) -> str:
++    """Texte → texte matplotlib : « R_1 », « u_C », « e(t) » deviennent des maths ; « Entrée » reste du texte."""
++    s = str(s).strip()
++    if '$' in s or not s:
++        return s
++    return f'${s}$' if _MATH_HINT.search(s) else s
++
++
++def check_label(s, where: str) -> None:
++    """Refuse une étiquette que mathtext ne sait pas lire (message utile pour la correction)."""
++    from matplotlib.mathtext import MathTextParser
++    t = fmt_label(s)
++    if '$' not in t:
++        return
++    try:
++        MathTextParser('path').parse(t, dpi=72)
++    except Exception as e:  # noqa: BLE001 : mathtext lève ValueError ou ParseFatalException
++        raise FigureError(f'{where} : étiquette « {s} » illisible ({str(e).splitlines()[0][:80]}) ; écris du LaTeX simple, sans commande exotique') from None
++
++
++# ───────────────────────── SVG propre, thémable, sans collision d'identifiants ─────────────────────────
++
++_SVG, _XLINK = 'http://www.w3.org/2000/svg', 'http://www.w3.org/1999/xlink'
++ET.register_namespace('', _SVG)
++ET.register_namespace('xlink', _XLINK)
++_COLOR_ATTRS = ('fill', 'stroke', 'stop-color')
++_STYLE_COLOR = re.compile(r'(fill|stroke|stop-color)\s*:\s*(#[0-9a-fA-F]{6})\b')
++_URL = re.compile(r'url\(#([^)]+)\)')
++
++
++def _var(hex_color: str) -> str | None:
++    v = THEME_VARS.get(hex_color.lower())
++    return f'var({v}, {hex_color.lower()})' if v else None
++
++
++def finalize_svg(svg: str, key: str) -> tuple[str, float]:
++    """Prépare un SVG produit par matplotlib ou Graphviz pour être collé dans une page :
++    prologue, métadonnées et titres retirés ; taille fluide (viewBox + 100 %) ; identifiants préfixés (plusieurs figures
++    sur la même page) ; couleurs de la charte remplacées par les variables CSS de la palette.
++    Renvoie (svg, largeur naturelle en points) : l'appli affiche la figure à sa taille naturelle, sauf `largeur` demandée."""
++    svg = re.sub(r'<\?xml[^>]*\?>', '', svg)
++    svg = re.sub(r'<!DOCTYPE[^>]*>', '', svg, flags=re.S)
++    root = ET.fromstring(svg.strip())
++    pre = f'f{key}-'
++    drop = {f'{{{_SVG}}}metadata', f'{{{_SVG}}}title', f'{{{_SVG}}}style', 'metadata', 'title', 'style'}
++    for parent in list(root.iter()):
++        for child in list(parent):
++            if child.tag in drop:
++                parent.remove(child)
++    for parent in list(root.iter()):  # fond blanc plein de la figure (schemdraw) : on le retire, la page fournit le fond
++        for g in list(parent):
++            if g.get('id', '').endswith('patch_1') and 'fill: #ffffff' in ' '.join(p.get('style', '') for p in g.iter()):
++                parent.remove(g)
++    for el in root.iter():
++        for a, v in list(el.attrib.items()):
++            if a == 'id':
++                el.set(a, pre + v)
++            elif a in ('href', f'{{{_XLINK}}}href') and v.startswith('#'):
++                el.set(a, '#' + pre + v[1:])
++            elif _URL.search(v):
++                el.set(a, _URL.sub(lambda m: f'url(#{pre}{m.group(1)})', v))
++            if a in _COLOR_ATTRS and _var(v):
++                css = el.attrib.pop(a)
++                style = el.get('style', '')
++                el.set('style', f'{style};{a}:{_var(css)}'.lstrip(';'))
++        st = el.get('style')
++        if st:
++            st = _URL.sub(lambda m: f'url(#{pre}{m.group(1)})', st)
++            st = _STYLE_COLOR.sub(lambda m: f'{m.group(1)}: {_var(m.group(2)) or m.group(2)}', st)
++            el.set('style', st)
++    vb = root.get('viewBox')
++    if not vb:
++        w, h = (float(re.sub(r'[a-z]+', '', root.get(k, '0')) or 0) for k in ('width', 'height'))
++        root.set('viewBox', f'0 0 {w:g} {h:g}')
++        vb = root.get('viewBox')
++    natural = float(vb.replace(',', ' ').split()[2])
++    root.attrib.pop('height', None)
++    root.set('width', '100%')
++    root.set('preserveAspectRatio', 'xMidYMid meet')
++    root.set('role', 'img')
++    return ET.tostring(root, encoding='unicode'), natural
+diff --git a/figures/plots.py b/figures/plots.py
+new file mode 100644
+index 0000000..07793d2
+--- /dev/null
++++ b/figures/plots.py
+@@ -0,0 +1,174 @@
++"""Graphes de fonctions dessinés avec matplotlib (même description JSON que le tracé SVG de secours de l'appli)."""
++from __future__ import annotations
++
++import io
++import math
++
++import numpy as np
++from matplotlib import rc_context
++from matplotlib.backends.backend_svg import FigureCanvasSVG
++from matplotlib.figure import Figure
++from matplotlib.ticker import FuncFormatter
++
++from .common import ACCENT, BLUE, GREY, INK, LIGHT, ExprError, FigureError, check_label, compile_expr, fmt_label
++
++NEUTRES = [INK, BLUE, '#555555', GREY]
++STYLES = {'plein': '-', 'tirets': (0, (5, 3)), 'pointilles': (0, (1, 3))}
++MAX_TICKS = 30
++
++
++def _num(v) -> float | None:
++    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
++
++
++def _fr(v: float, _pos=None) -> str:
++    """Nombre à la française : virgule, vrai signe moins."""
++    v = 0 if abs(v) < 1e-9 else round(v, 6)
++    return f'{v:g}'.replace('.', ',').replace('-', '−')
++
++
++def nice_step(rng: float, cible: int = 8) -> float:
++    raw = rng / cible
++    mag = 10 ** math.floor(math.log10(raw))
++    r = raw / mag
++    return (1 if r <= 1 else 2 if r <= 2 else 5 if r <= 5 else 10) * mag
++
++
++def check_graphe(b: dict) -> None:
++    """Lève FigureError au premier problème (message pour le modèle)."""
++    ax = b.get('axes') or {}
++    x, y = ax.get('x') or {}, ax.get('y') or {}
++    for nom, a in (('x', x), ('y', y)):
++        if _num(a.get('min')) is None or _num(a.get('max')) is None or not a['min'] < a['max']:
++            raise FigureError('axes : « min » doit être inférieur à « max » pour x et pour y')
++        pas = a.get('pas')
++        if pas is not None and (_num(pas) is None or pas <= 0 or (a['max'] - a['min']) / pas > MAX_TICKS):
++            raise FigureError(f'axe {nom} : « pas » invalide (au plus {MAX_TICKS} graduations)')
++        if a.get('label'):
++            check_label(a['label'], f'axe {nom}')
++    if not any(b.get(k) for k in ('courbes', 'points', 'droites', 'zones')):
++        raise FigureError('graphe vide : ajoute au moins une courbe, un point, une droite ou une zone')
++    for i, c in enumerate(b.get('courbes') or [], 1):
++        try:
++            f = compile_expr(c.get('expr'))
++        except ExprError as e:
++            raise FigureError(f'courbe {i} : {e}') from None
++        d0, d1 = c.get('domaine') or (x['min'], x['max'])
++        v = f(np.linspace(d0, d1, 61))
++        fin = np.isfinite(v)
++        if not fin.any():
++            raise FigureError(f'courbe {i} : aucune valeur réelle sur le domaine')
++        if not ((v[fin] >= y['min']) & (v[fin] <= y['max'])).any():
++            raise FigureError(f'courbe {i} : entièrement hors de la fenêtre des axes (ajuste les bornes de y)')
++        if c.get('label'):
++            check_label(c['label'], f'courbe {i}')
++    for i, z in enumerate(b.get('zones') or [], 1):
++        for k in ('haut', 'bas'):
++            try:
++                compile_expr(z.get(k))
++            except ExprError as e:
++                raise FigureError(f'zone {i} ({k}) : {e}') from None
++    for i, d in enumerate(b.get('droites') or [], 1):
++        if (d.get('x') is None) == (d.get('y') is None):
++            raise FigureError(f'droite {i} : indique exactement « x » ou « y »')
++    for coll, nom in (('points', 'point'), ('droites', 'droite')):
++        for i, p in enumerate(b.get(coll) or [], 1):
++            if p.get('label'):
++                check_label(p['label'], f'{nom} {i}')
++
++
++def _couleur(i: int) -> str:
++    return ACCENT if i == 0 else NEUTRES[(i - 1) % len(NEUTRES)]
++
++
++def _cut_asymptotes(x, y, hauteur):
++    """Coupe le tracé aux discontinuités (saut de signe de plus de 70 % de la hauteur), comme le tracé de secours."""
++    y = y.copy()
++    y[~np.isfinite(y)] = np.nan
++    with np.errstate(invalid='ignore'):
++        saut = (np.abs(np.diff(y)) > 0.7 * hauteur) & (np.sign(y[1:]) != np.sign(y[:-1]))
++    y[1:][saut] = np.nan
++    return y
++
++
++def render_graphe(b: dict, key: str) -> str:
++    """SVG brut (matplotlib) d'un graphe décrit par `b` ; `key` sert de sel aux identifiants."""
++    ax_x, ax_y = b['axes']['x'], b['axes']['y']
++    xmin, xmax, ymin, ymax = ax_x['min'], ax_x['max'], ax_y['min'], ax_y['max']
++    with rc_context({'svg.fonttype': 'path', 'svg.hashsalt': key, 'mathtext.fontset': 'cm', 'font.family': 'DejaVu Sans',
++                     'axes.unicode_minus': True}):
++        fig = Figure(figsize=(8.0, 4.7))
++        FigureCanvasSVG(fig)
++        ax = fig.add_subplot(111)
++        ax.set_xlim(xmin, xmax)
++        ax.set_ylim(ymin, ymax)
++        for lim, pas, setter in ((ax_x, ax_x.get('pas') or nice_step(xmax - xmin), ax.set_xticks),
++                                 (ax_y, ax_y.get('pas') or nice_step(ymax - ymin), ax.set_yticks)):
++            t0 = math.ceil(lim['min'] / pas - 1e-9)
++            setter(np.arange(t0, math.floor(lim['max'] / pas + 1e-9) + 1) * pas)
++        ax.xaxis.set_major_formatter(FuncFormatter(_fr))
++        ax.yaxis.set_major_formatter(FuncFormatter(_fr))
++        ax.tick_params(labelsize=11, length=4, color=GREY, labelcolor='#333333')
++        if b['axes'].get('grille') is not False:
++            ax.grid(True, color=LIGHT, lw=0.8)
++            ax.set_axisbelow(True)
++        for s in ax.spines.values():
++            s.set_color('#999999')
++            s.set_linewidth(0.9)
++        if xmin <= 0 <= xmax:
++            ax.axvline(0, color='black', lw=1.8, zorder=2)
++        if ymin <= 0 <= ymax:
++            ax.axhline(0, color='black', lw=1.8, zorder=2)
++        if ax_x.get('label'):
++            ax.set_xlabel(fmt_label(ax_x['label']) if '$' in ax_x['label'] else f"${ax_x['label']}$" if len(ax_x['label']) <= 3 else ax_x['label'], loc='right', fontsize=13)
++        if ax_y.get('label'):
++            ax.set_ylabel(fmt_label(ax_y['label']) if '$' in ax_y['label'] else f"${ax_y['label']}$" if len(ax_y['label']) <= 3 else ax_y['label'], loc='top', rotation=0, fontsize=13, labelpad=-4)
++        for i, z in enumerate(b.get('zones') or []):
++            xs = np.linspace(z['de'], z['a'], 300)
++            hi, lo = compile_expr(z['haut'])(xs), compile_expr(z['bas'])(xs)
++            ok = np.isfinite(hi) & np.isfinite(lo)
++            ax.fill_between(xs[ok], np.clip(lo[ok], ymin, ymax), np.clip(hi[ok], ymin, ymax), color=_couleur(i), alpha=0.18, lw=0, zorder=1)
++            if z.get('label'):
++                m = len(xs[ok]) // 2
++                if m:
++                    ax.text(xs[ok][m], (np.clip(lo[ok], ymin, ymax)[m] + np.clip(hi[ok], ymin, ymax)[m]) / 2, fmt_label(z['label']), ha='center', va='center', fontsize=12, color=_couleur(i))
++        for d in b.get('droites') or []:
++            ls = STYLES.get(d.get('style') or 'tirets', STYLES['tirets'])
++            if d.get('x') is not None and xmin <= d['x'] <= xmax:
++                ax.axvline(d['x'], color='#666666', lw=1.5, ls=ls, zorder=2)
++                if d.get('label'):
++                    ax.text(d['x'], ymax, ' ' + fmt_label(d['label']), ha='left', va='top', fontsize=12, color='#333333')
++            if d.get('y') is not None and ymin <= d['y'] <= ymax:
++                ax.axhline(d['y'], color='#666666', lw=1.5, ls=ls, zorder=2)
++                if d.get('label'):
++                    ax.text(xmin, d['y'], ' ' + fmt_label(d['label']), ha='left', va='bottom', fontsize=12, color='#333333')
++        dernier = None
++        for i, c in enumerate(b.get('courbes') or []):
++            f = compile_expr(c['expr'])
++            d0, d1 = c.get('domaine') or (xmin, xmax)
++            d0, d1 = max(d0, xmin), min(d1, xmax)
++            xs = np.linspace(d0, d1, 2400)
++            ys = _cut_asymptotes(xs, f(xs), ymax - ymin)
++            ax.plot(xs, ys, color=_couleur(i), lw=2.4, ls=STYLES.get(c.get('style') or 'plein', '-'), solid_capstyle='round', zorder=3)
++            if c.get('label'):
++                ye = f(np.array([d1]))[0]
++                if not (np.isfinite(ye) and ymin <= ye <= ymax):
++                    xm = (d0 + d1) / 2
++                    ye = f(np.array([xm]))[0]
++                if np.isfinite(ye):
++                    ly = min(ymax - 0.04 * (ymax - ymin), max(ymin + 0.04 * (ymax - ymin), ye + 0.05 * (ymax - ymin)))
++                    if dernier is not None and abs(ly - dernier) < 0.07 * (ymax - ymin):
++                        ly = dernier + 0.07 * (ymax - ymin)
++                    dernier = ly
++                    ax.text(xmax - 0.01 * (xmax - xmin), ly, fmt_label(c['label']), ha='right', va='bottom', fontsize=13, fontweight='bold', color=_couleur(i), zorder=5)
++        for p in b.get('points') or []:
++            if not (xmin <= p['x'] <= xmax and ymin <= p['y'] <= ymax):
++                continue
++            marque = {'croix': 'x', 'carre': 's'}.get(p.get('marque'), 'o')
++            ax.plot([p['x']], [p['y']], marker=marque, color='black', ms=7 if marque == 'o' else 8, mew=2 if marque == 'x' else 0.8, zorder=6, clip_on=True)
++            if p.get('label'):
++                ax.annotate(fmt_label(p['label']), (p['x'], p['y']), xytext=(6, 6), textcoords='offset points', fontsize=13, fontweight='bold', zorder=7)
++        fig.subplots_adjust(left=0.1, right=0.98, top=0.95, bottom=0.12)
++        buf = io.StringIO()
++        fig.savefig(buf, format='svg', bbox_inches='tight', pad_inches=0.06, transparent=True)
++    return buf.getvalue()
+diff --git a/figures/requirements.txt b/figures/requirements.txt
+new file mode 100644
+index 0000000..e0b4852
+--- /dev/null
++++ b/figures/requirements.txt
+@@ -0,0 +1,3 @@
++matplotlib>=3.8
++numpy>=1.26
++schemdraw>=0.19
+diff --git a/figures/sysml.py b/figures/sysml.py
+new file mode 100644
+index 0000000..f3e719c
+--- /dev/null
++++ b/figures/sysml.py
+@@ -0,0 +1,295 @@
++"""Diagrammes SysML : Gemini décrit des NŒUDS et des LIENS (jamais des positions) ; Graphviz calcule la mise en page,
++donc le résultat est toujours lisible et cohérent. Le diagramme de séquence, que Graphviz ne sait pas faire, est dessiné
++avec matplotlib (une colonne par participant, une ligne par message, dans l'ordre).
++
++Diagrammes : bdd (définition de blocs), ibd (blocs internes), exigences, cas_utilisation, etats, sequence.
++"""
++from __future__ import annotations
++
++import html
++import io
++import subprocess
++import textwrap
++
++from matplotlib import rc_context
++from matplotlib.backends.backend_svg import FigureCanvasSVG
++from matplotlib.figure import Figure
++from matplotlib.patches import FancyBboxPatch
++
++from .common import ACCENT, ACCENT_DARK, INK, FigureError, check_label, fmt_label
++
++DIAGRAMMES = ('bdd', 'ibd', 'exigences', 'cas_utilisation', 'etats', 'sequence')
++MAX_NOEUDS, MAX_LIENS, MAX_PARTICIPANTS, MAX_MESSAGES = 14, 26, 6, 16
++GENRES_NOEUD = {
++    'bdd': {'bloc', 'acteur'}, 'ibd': {'partie'}, 'exigences': {'exigence', 'bloc', 'test'},
++    'cas_utilisation': {'acteur', 'cas'}, 'etats': {'initial', 'final', 'etat'},
++}
++GENRES_LIEN = {
++    'bdd': {'composition', 'agregation', 'association', 'generalisation', 'dependance'},
++    'ibd': {'connecteur'}, 'exigences': {'contient', 'derive', 'satisfait', 'raffine', 'verifie'},
++    'cas_utilisation': {'association', 'inclusion', 'extension', 'generalisation'}, 'etats': {'transition'},
++}
++STEREO_EXIGENCE = {'derive': 'deriveReqt', 'satisfait': 'satisfy', 'raffine': 'refine', 'verifie': 'verify'}
++FONT = 'Helvetica'
++HEADER_FILL = f'{ACCENT}1F'  # sentinelle + transparence : le SVG final garde la transparence et prend la couleur de la palette
++
++
++class DotUnavailable(RuntimeError):
++    """Graphviz absent ou en panne : problème d'installation, pas de description."""
++
++
++def _s(v) -> str:
++    return v.strip() if isinstance(v, str) else ''
++
++
++def _nom(n: dict, i: int) -> str:
++    nom = _s(n.get('nom'))
++    if not nom:
++        raise FigureError(f'nœud {i} : « nom » manquant')
++    return nom
++
++
++def check_sysml(b: dict) -> None:
++    dg = b.get('diagramme')
++    if dg not in DIAGRAMMES:
++        raise FigureError(f'« diagramme » doit valoir {", ".join(DIAGRAMMES)}')
++    if dg == 'sequence':
++        return _check_sequence(b)
++    noeuds, liens = b.get('noeuds'), b.get('liens') or []
++    if not isinstance(noeuds, list) or not noeuds:
++        raise FigureError('« noeuds » : au moins un nœud est nécessaire')
++    if len(noeuds) > MAX_NOEUDS or len(liens) > MAX_LIENS:
++        raise FigureError(f'diagramme trop chargé ({MAX_NOEUDS} nœuds et {MAX_LIENS} liens au plus) : découpe en deux diagrammes')
++    ids: set[str] = set()
++    for i, n in enumerate(noeuds, 1):
++        nid = _s(n.get('id'))
++        if not nid or nid in ids:
++            raise FigureError(f'nœud {i} : « id » manquant ou en double')
++        ids.add(nid)
++        if n.get('genre') not in GENRES_NOEUD[dg]:
++            raise FigureError(f'nœud « {nid} » : « genre » doit valoir {", ".join(sorted(GENRES_NOEUD[dg]))} dans un diagramme {dg}')
++        if n['genre'] not in ('initial', 'final'):
++            check_label(_nom(n, i), f'nœud « {nid} »')
++        if n['genre'] == 'exigence' and not _s(n.get('texte')):
++            raise FigureError(f'exigence « {nid} » : « texte » manquant')
++        for comp in n.get('compartiments') or []:
++            if not isinstance(comp, dict) or not isinstance(comp.get('lignes', []), list):
++                raise FigureError(f'nœud « {nid} » : compartiments = [{{"titre": …, "lignes": […]}}]')
++    for i, l in enumerate(liens, 1):
++        if _s(l.get('de')) not in ids or _s(l.get('vers')) not in ids:
++            raise FigureError(f'lien {i} : « de » et « vers » doivent être des « id » de nœuds existants')
++        if l.get('genre') not in GENRES_LIEN[dg]:
++            raise FigureError(f'lien {i} : « genre » doit valoir {", ".join(sorted(GENRES_LIEN[dg]))} dans un diagramme {dg}')
++        if l['de'] == l['vers'] and dg != 'etats':
++            raise FigureError(f'lien {i} : un lien ne peut pas relier un nœud à lui-même')
++    if dg == 'etats' and not any(n['genre'] == 'etat' for n in noeuds):
++        raise FigureError('diagramme d\'états : ajoute au moins un nœud de genre « etat »')
++
++
++def _check_sequence(b: dict) -> None:
++    ps, ms = b.get('participants'), b.get('messages')
++    if not isinstance(ps, list) or not 2 <= len(ps) <= MAX_PARTICIPANTS:
++        raise FigureError(f'séquence : entre 2 et {MAX_PARTICIPANTS} participants')
++    if not isinstance(ms, list) or not 1 <= len(ms) <= MAX_MESSAGES:
++        raise FigureError(f'séquence : entre 1 et {MAX_MESSAGES} messages, dans l\'ordre chronologique')
++    ids = set()
++    for i, p in enumerate(ps, 1):
++        pid = _s(p.get('id'))
++        if not pid or pid in ids or not _s(p.get('nom')):
++            raise FigureError(f'participant {i} : « id » (unique) et « nom » obligatoires')
++        ids.add(pid)
++        check_label(p['nom'], f'participant « {pid} »')
++    for i, m in enumerate(ms, 1):
++        if _s(m.get('de')) not in ids or _s(m.get('vers')) not in ids:
++            raise FigureError(f'message {i} : « de » et « vers » doivent être des « id » de participants')
++        if m.get('genre', 'synchrone') not in ('synchrone', 'asynchrone', 'retour'):
++            raise FigureError(f'message {i} : « genre » vaut synchrone, asynchrone ou retour')
++        if not _s(m.get('texte')):
++            raise FigureError(f'message {i} : « texte » manquant')
++        check_label(m['texte'], f'message {i}')
++
++
++# ───────────────────────── Graphviz ─────────────────────────
++
++def _q(s: str) -> str:
++    return '"' + str(s).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
++
++
++def _h(s: str) -> str:
++    return html.escape(str(s), quote=True)
++
++
++def _wrap(s: str, w: int = 34) -> list[str]:
++    return textwrap.wrap(s, w) or ['']
++
++
++def _plain(s: str) -> str:
++    """Graphviz n'a pas de mathtext : on retire les $…$ et on garde le texte (lisible en pratique)."""
++    return str(s).replace('$', '')
++
++
++def _table(n: dict, entete: list[str], compartiments: list[tuple[str, list[str]]], gras_sur: int = 0, arrondi: bool = False) -> str:
++    rows = [f'<tr><td bgcolor="{HEADER_FILL}" cellpadding="6">' + '<br/>'.join(entete) + '</td></tr>']
++    for titre, lignes in compartiments:
++        if not lignes:
++            continue
++        cell = (f'<font point-size="9" color="#555555"><i>{_h(titre)}</i></font><br align="left"/>' if titre else '') \
++            + ''.join(f'{_h(_plain(x))}<br align="left"/>' for x in lignes)
++        rows.append(f'<hr/><tr><td align="left" balign="left" cellpadding="5">{cell}</td></tr>')
++    style = ' style="rounded"' if arrondi else ''
++    return f'<<table border="1" cellborder="0" cellspacing="0"{style} color="{INK}">{"".join(rows)}</table>>'
++
++
++def build_dot(b: dict) -> str:
++    dg = b['diagramme']
++    noeuds, liens = b['noeuds'], b.get('liens') or []
++    rankdir = {'bdd': 'TB', 'exigences': 'TB', 'ibd': 'LR', 'cas_utilisation': 'LR', 'etats': 'LR'}[dg]
++    if b.get('orientation') in ('vertical', 'horizontal'):
++        rankdir = 'TB' if b['orientation'] == 'vertical' else 'LR'
++    ident = {n['id']: f'n{i}' for i, n in enumerate(noeuds)}
++    out = [
++        'digraph G {',
++        f'  rankdir={rankdir}; bgcolor="transparent"; pad=0.12; nodesep=0.55; ranksep=0.7; splines=true;',
++        f'  graph [fontname="{FONT}", fontsize=12]; node [fontname="{FONT}", fontsize=11, color="{INK}", penwidth=1.3];',
++        f'  edge [fontname="{FONT}", fontsize=10, color="{INK}", penwidth=1.2, arrowsize=0.8];',
++    ]
++    inner: list[str] = []
++    for i, n in enumerate(noeuds, 1):
++        nid, g = ident[n['id']], n['genre']
++        nom = _s(n.get('nom'))
++        comps = [(_s(c.get('titre')), [_s(x) for x in c.get('lignes', []) if _s(x)]) for c in (n.get('compartiments') or [])]
++        if dg == 'bdd' and g == 'bloc':
++            st = _s(n.get('stereotype')) or 'block'
++            inner.append(f'  {nid} [shape=plain, label={_table(n, [f"<font point-size=\"9\"><i>«{_h(st)}»</i></font>", f"<b>{_h(_plain(nom))}</b>"], comps)}];')
++        elif g == 'acteur':
++            inner.append(f'  {nid} [shape=plain, label={_table(n, [f"<font point-size=\"9\"><i>«actor»</i></font>", f"<b>{_h(_plain(nom))}</b>"], [])}];')
++        elif g == 'partie':
++            typ = _s(n.get('stereotype'))
++            head = ([f'<font point-size="9"><i>«{_h(typ)}»</i></font>'] if typ else []) + [f'<b>{_h(_plain(nom))}</b>']
++            inner.append(f'  {nid} [shape=plain, label={_table(n, head, comps)}];')
++        elif g == 'exigence':
++            ref = _s(n.get('ref'))
++            texte = ''.join(f'{_h(_plain(x))}<br align="left"/>' for x in _wrap(_s(n.get('texte'))))
++            rows = ['<tr><td bgcolor="' + HEADER_FILL + '" cellpadding="6"><font point-size="9"><i>«requirement»</i></font><br/>' + f'<b>{_h(_plain(nom))}</b></td></tr>',
++                    f'<hr/><tr><td align="left" balign="left" cellpadding="5"><font color="#555555">id = {_h(ref or n["id"])}</font><br align="left"/>{texte}</td></tr>']
++            inner.append(f'  {nid} [shape=plain, label=<<table border="1" cellborder="0" cellspacing="0" color="{INK}">{"".join(rows)}</table>>];')
++        elif g == 'bloc':
++            inner.append(f'  {nid} [shape=plain, label={_table(n, ["<font point-size=\"9\"><i>«block»</i></font>", f"<b>{_h(_plain(nom))}</b>"], comps)}];')
++        elif g == 'test':
++            inner.append(f'  {nid} [shape=plain, label={_table(n, ["<font point-size=\"9\"><i>«testCase»</i></font>", f"<b>{_h(_plain(nom))}</b>"], [])}];')
++        elif g == 'cas':
++            inner.append(f'  {nid} [shape=ellipse, style=filled, fillcolor="{HEADER_FILL}", label={_q(_plain(nom))}, margin="0.2,0.1"];')
++        elif g == 'initial':
++            inner.append(f'  {nid} [shape=circle, style=filled, fillcolor="{INK}", label="", width=0.22, fixedsize=true];')
++        elif g == 'final':
++            inner.append(f'  {nid} [shape=doublecircle, style=filled, fillcolor="{INK}", label="", width=0.2, fixedsize=true];')
++        elif g == 'etat':
++            lignes = [x for _t, ls in comps for x in ls]
++            head = f'<b>{_h(_plain(nom))}</b>'
++            rows = [f'<tr><td bgcolor="{HEADER_FILL}" cellpadding="6">{head}</td></tr>']
++            if lignes:
++                rows.append('<hr/><tr><td align="left" balign="left" cellpadding="5">' + ''.join(f'{_h(_plain(x))}<br align="left"/>' for x in lignes) + '</td></tr>')
++            inner.append(f'  {nid} [shape=plain, label=<<table border="1" cellborder="0" cellspacing="0" style="rounded" color="{INK}">{"".join(rows)}</table>>];')
++    cadre = _s(b.get('cadre'))
++    if dg in ('ibd', 'cas_utilisation') and cadre:
++        titre = f'«block» {_plain(cadre)}' if dg == 'ibd' else _plain(cadre)
++        sub = [n for n in noeuds if dg == 'ibd' or n['genre'] == 'cas']
++        out.append(f'  subgraph cluster_cadre {{ label={_q(titre)}; labeljust=l; style="rounded"; color="{INK}"; penwidth=1.3; fontsize=12; margin=14;')
++        keep = {ident[n['id']] for n in sub}
++        out += [x for x in inner if x.split()[0] in keep]
++        out.append('  }')
++        out += [x for x in inner if x.split()[0] not in keep]
++    else:
++        out += inner
++    for l in liens:
++        a, z = ident[l['de']], ident[l['vers']]
++        g = l['genre']
++        lab = _plain(_s(l.get('nom')))
++        at = [f'label={_q(lab)}'] if lab else []
++        if _s(l.get('mult_de')):
++            at.append(f'taillabel={_q(l["mult_de"])}')
++        if _s(l.get('mult_vers')):
++            at.append(f'headlabel={_q(l["mult_vers"])}')
++        if g == 'composition':
++            out.append(f'  {a} -> {z} [{", ".join(at + ["dir=both", "arrowtail=diamond", "arrowhead=none", "arrowsize=1"])}];')
++        elif g == 'agregation':
++            out.append(f'  {a} -> {z} [{", ".join(at + ["dir=both", "arrowtail=odiamond", "arrowhead=none", "arrowsize=1"])}];')
++        elif g == 'generalisation':  # de = spécifique, vers = général (le général est dessiné au-dessus)
++            out.append(f'  {z} -> {a} [{", ".join(at + ["dir=back", "arrowtail=empty", "arrowsize=1"])}];')
++        elif g == 'association':
++            out.append(f'  {a} -> {z} [{", ".join(at + ["arrowhead=none"])}];')
++        elif g == 'dependance':
++            out.append(f'  {a} -> {z} [{", ".join(at + ["style=dashed", "arrowhead=vee"])}];')
++        elif g == 'connecteur':
++            fleche = 'arrowhead=normal' if l.get('fleche') else 'arrowhead=none'
++            out.append(f'  {a} -> {z} [{", ".join(at + [fleche])}];')
++        elif g == 'contient':
++            out.append(f'  {a} -> {z} [{", ".join(at + ["dir=both", "arrowtail=odot", "arrowhead=none", "arrowsize=1.2"])}];')
++        elif g in STEREO_EXIGENCE:  # la flèche part de l'élément qui satisfait/dérive/raffine/vérifie ; l'exigence reste en haut
++            at = [f'label={_q("«" + STEREO_EXIGENCE[g] + "»")}'] + at[1:] if not lab else at
++            out.append(f'  {z} -> {a} [{", ".join(at + ["dir=back", "style=dashed", "arrowtail=vee"])}];')
++        elif g == 'inclusion':
++            out.append(f'  {a} -> {z} [{", ".join(["label=" + _q("«include»")] + at[1:] if not lab else at)}, style=dashed, arrowhead=vee];')
++        elif g == 'extension':
++            out.append(f'  {a} -> {z} [{", ".join(["label=" + _q("«extend»")] + at[1:] if not lab else at)}, style=dashed, arrowhead=vee];')
++        elif g == 'transition':
++            out.append(f'  {a} -> {z} [{", ".join(at + ["arrowhead=vee"])}];')
++    out.append('}')
++    return '\n'.join(out)
++
++
++def run_dot(dot: str) -> str:
++    try:
++        p = subprocess.run(['dot', '-Tsvg'], input=dot.encode('utf-8'), capture_output=True, timeout=30, check=False)
++    except FileNotFoundError:
++        raise DotUnavailable("Graphviz (commande « dot ») n'est pas installé : apt install graphviz") from None
++    except subprocess.TimeoutExpired:
++        raise FigureError('diagramme trop complexe pour être mis en page : simplifie-le') from None
++    if p.returncode != 0:
++        raise FigureError('le diagramme n\'a pas pu être mis en page : ' + p.stderr.decode('utf-8', 'replace').strip().splitlines()[-1][:160])
++    return p.stdout.decode('utf-8')
++
++
++# ───────────────────────── diagramme de séquence (matplotlib) ─────────────────────────
++
++def render_sequence(b: dict, key: str) -> str:
++    ps, ms = b['participants'], b['messages']
++    n, k = len(ps), len(ms)
++    col = {p['id']: i * 3.0 for i, p in enumerate(ps)}
++    with rc_context({'svg.fonttype': 'path', 'svg.hashsalt': key, 'mathtext.fontset': 'cm', 'font.family': 'DejaVu Sans'}):
++        fig = Figure(figsize=(max(4.2, 2.3 * n), 1.3 + 0.52 * k))
++        FigureCanvasSVG(fig)
++        ax = fig.add_axes([0, 0, 1, 1])
++        ax.axis('off')
++        bas = -(k + 1) * 1.0
++        ax.set_xlim(-1.7, (n - 1) * 3.0 + 1.7)
++        ax.set_ylim(bas - 0.3, 1.0)
++        for p in ps:
++            x = col[p['id']]
++            ax.add_patch(FancyBboxPatch((x - 1.2, 0.05), 2.4, 0.7, boxstyle='round,pad=0.02,rounding_size=0.08', fc=ACCENT, ec='none', alpha=0.12, zorder=1))
++            ax.add_patch(FancyBboxPatch((x - 1.2, 0.05), 2.4, 0.7, boxstyle='round,pad=0.02,rounding_size=0.08', fc='none', ec=INK, lw=1.3, zorder=2))
++            ax.text(x, 0.4, fmt_label(p['nom']), ha='center', va='center', fontsize=11, fontweight='bold', zorder=3)
++            ax.plot([x, x], [0.05, bas], color='#777777', lw=1.1, ls=(0, (5, 3)), zorder=0)
++        for i, m in enumerate(ms, 1):
++            y = -i * 1.0
++            x1, x2 = col[m['de']], col[m['vers']]
++            genre = m.get('genre', 'synchrone')
++            ls = (0, (4, 3)) if genre == 'retour' else '-'
++            style = '-|>' if genre == 'synchrone' else '->'
++            if x1 == x2:  # message à soi-même : petite boucle
++                ax.plot([x1, x1 + 0.9, x1 + 0.9], [y + 0.18, y + 0.18, y - 0.18], color=INK, lw=1.3, ls=ls, zorder=2)
++                ax.annotate('', xy=(x1 + 0.02, y - 0.18), xytext=(x1 + 0.9, y - 0.18), arrowprops=dict(arrowstyle=style, color=INK, lw=1.3, ls=ls, shrinkA=0, shrinkB=0, mutation_scale=11))
++                ax.text(x1 + 1.0, y, fmt_label(m['texte']), ha='left', va='center', fontsize=10)
++            else:
++                ax.annotate('', xy=(x2, y), xytext=(x1, y), arrowprops=dict(arrowstyle=style, color=INK, lw=1.3, ls=ls, shrinkA=0, shrinkB=0, mutation_scale=11), zorder=2)
++                ax.text((x1 + x2) / 2, y + 0.12, fmt_label(m['texte']), ha='center', va='bottom', fontsize=10)
++        buf = io.StringIO()
++        fig.savefig(buf, format='svg', bbox_inches='tight', pad_inches=0.05, transparent=True)
++    return buf.getvalue()
++
++
++def render_sysml(b: dict, key: str) -> str:
++    check_sysml(b)
++    if b['diagramme'] == 'sequence':
++        return render_sequence(b, key)
++    return run_dot(build_dot(b))
+diff --git a/figures/tests/__init__.py b/figures/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/figures/tests/test_figures.py b/figures/tests/test_figures.py
+new file mode 100644
+index 0000000..fda7e21
+--- /dev/null
++++ b/figures/tests/test_figures.py
+@@ -0,0 +1,286 @@
++"""Tests du rendu des figures : python3 -m unittest discover -s figures/tests -t ."""
++import json
++import re
++import unittest
++
++import numpy as np
++
++from figures.circuits import Circuit
++from figures.cli import process
++from figures.common import ExprError, FigureError, canon, compile_expr, cyrb53, finalize_svg, spec_hash
++from figures.plots import check_graphe
++from figures.sysml import check_sysml
++
++RC = {'type': 'circuit', 'elements': [
++    {'id': 'e', 'comp': 'source_tension', 'a': 'M1', 'b': 'A', 'dir': 'haut', 'label': 'e(t)'},
++    {'id': 'R', 'comp': 'resistance', 'a': 'A', 'b': 'B', 'dir': 'droite', 'label': 'R'},
++    {'id': 'C', 'comp': 'condensateur', 'a': 'B', 'b': 'M2', 'dir': 'bas', 'label': 'C'},
++    {'id': 'w', 'comp': 'fil', 'a': 'M2', 'b': 'M1', 'dir': 'gauche'}], 'masse': ['M1']}
++
++
++def with_(b, **kw):
++    return {**json.loads(json.dumps(b)), **kw}
++
++
++class Expressions(unittest.TestCase):
++    def test_valeurs(self):
++        f = compile_expr('2*x^2-1')
++        self.assertTrue(np.allclose(f(np.array([0.0, 2.0])), [-1, 7]))
++        self.assertTrue(np.allclose(compile_expr('-x^2')(np.array([3.0])), [-9]))
++        self.assertTrue(np.allclose(compile_expr('log(100)+ln(e)')(np.array([0.0])), [3]))
++
++    def test_refus(self):
++        for bad in ['2x', 'x(2)', '__import__(1)', 'x.real', 'y', 'a b', 'sin', '', 'x' * 90, 'x;1', 'lambda: 1', '"a"']:
++            with self.assertRaises(ExprError, msg=bad):
++                compile_expr(bad)
++
++    def test_puissance_enorme_sans_blocage(self):
++        self.assertTrue(np.isinf(compile_expr('10^999999')(np.array([1.0]))[0]))
++
++
++class Empreinte(unittest.TestCase):
++    # Ces valeurs sont recopiées dans tests/figures.test.ts : TypeScript et Python doivent donner les mêmes empreintes.
++    def test_vecteurs(self):
++        self.assertEqual(cyrb53('abc é 😀'), 5831270850211704)
++        self.assertEqual(canon({'b': [1.0, 2.5, 'é'], 'a': True, 'c': None}), '{"a":true,"b":[1,2.5,"é"],"c":null}')
++        self.assertEqual(spec_hash({'type': 'graphe', 'axes': {'x': {'min': -3, 'max': 3.0}}, 'legende': 'a'}), '5379c00b0d26e')
++
++    def test_exclusions(self):
++        b = {'type': 'graphe', 'axes': {'x': {'min': 0, 'max': 1}}}
++        self.assertEqual(spec_hash(b), spec_hash({**b, 'legende': 'x', 'largeur': 50, 'rendu': {'hash': 'z', 'svg': ''}}))
++        self.assertNotEqual(spec_hash(b), spec_hash({**b, 'axes': {'x': {'min': 0, 'max': 2}}}))
++
++
++class Circuits(unittest.TestCase):
++    def test_rc_ok_et_coordonnees(self):
++        c = Circuit(RC)
++        self.assertEqual(c.pos['A'][1] - c.pos['M1'][1], 3)
++        self.assertEqual(c.pos['B'][0] - c.pos['A'][0], 3)
++        self.assertEqual(c.pos['M2'][0], c.pos['B'][0])
++
++    def _refuse(self, b, motif):
++        with self.assertRaisesRegex(FigureError, motif):
++            Circuit(b)
++
++    def test_boucle_qui_ne_se_ferme_pas(self):
++        b = with_(RC)
++        b['elements'][2]['dir'] = 'haut'
++        self._refuse(b, 'se contredisent')
++
++    def test_noeud_en_l_air(self):
++        b = with_(RC)
++        b['elements'].pop()
++        self._refuse(b, 'un seul élément')
++
++    def test_borne_ouverte_declaree(self):
++        b = with_(RC, bornes=['M1', 'M2'])
++        b['elements'].pop()
++        Circuit(b)  # accepté : M2 est une borne
++
++    def test_morceaux_non_relies(self):
++        b = with_(RC)
++        b['elements'] += [{'id': 'r2', 'comp': 'resistance', 'a': 'P', 'b': 'Q', 'dir': 'droite'}, {'id': 'r3', 'comp': 'resistance', 'a': 'Q', 'b': 'P', 'dir': 'gauche'}]
++        self._refuse(b, 'plusieurs morceaux')
++
++    def test_masse_qui_pointe_vers_le_bas(self):
++        self._refuse(with_(RC, masse=['A']), 'part vers le bas|masse')  # A est en haut : un élément arrive du haut ? non : e arrive du bas
++        b = with_(RC, masse=['A'])
++        b['elements'][0].update(a='A', b='M1', dir='bas')  # e va de A vers M1 en descendant : M1 sous A
++        b['elements'][1].update(a='A')
++        self._refuse(with_(b, masse=['A']), 'masse')
++
++    def test_composants_inconnus_et_champs(self):
++        b = with_(RC)
++        b['elements'][1]['comp'] = 'trucmuche'
++        self._refuse(b, 'inconnu')
++        b = with_(RC)
++        del b['elements'][1]['dir']
++        self._refuse(b, 'dir')
++        b = with_(RC)
++        b['elements'][1]['id'] = 'e'
++        self._refuse(b, 'en double')
++
++    def test_croisement_sans_noeud(self):
++        b = {'type': 'circuit', 'elements': [
++            {'id': 'h1', 'comp': 'resistance', 'a': 'A', 'b': 'B', 'dir': 'droite'},
++            {'id': 'v1', 'comp': 'fil', 'a': 'B', 'b': 'C', 'dir': 'bas'},
++            {'id': 'h2', 'comp': 'fil', 'a': 'C', 'b': 'D', 'dir': 'gauche'},
++            {'id': 'v2', 'comp': 'fil', 'a': 'D', 'b': 'A', 'dir': 'haut'}]}
++        Circuit(b)  # rectangle simple : OK
++        b2 = {'type': 'circuit', 'elements': [
++            {'id': 'h', 'comp': 'resistance', 'a': 'A', 'b': 'B', 'dir': 'droite'},
++            {'id': 'v', 'comp': 'resistance', 'a': 'C', 'b': 'D', 'dir': 'bas'},
++            {'id': 'p1', 'comp': 'fil', 'a': 'B', 'b': 'C', 'dir': 'gauche'},
++            {'id': 'p2', 'comp': 'fil', 'a': 'D', 'b': 'A', 'dir': 'gauche'}]}
++        with self.assertRaises(FigureError):
++            Circuit(b2)
++
++    def test_ampli_op_valide(self):
++        b = {'type': 'circuit', 'elements': [
++            {'id': 'AO', 'comp': 'ampli_op', 'inv': 'I', 'noninv': 'P', 'sortie': 'S'},
++            {'id': 'wi', 'comp': 'fil', 'a': 'I', 'b': 'J', 'dir': 'haut'},
++            {'id': 'Rf', 'comp': 'resistance', 'a': 'J', 'b': 'K', 'dir': 'droite'},
++            {'id': 'ws', 'comp': 'fil', 'a': 'S', 'b': 'K', 'dir': 'haut'},
++            {'id': 'wp', 'comp': 'fil', 'a': 'P', 'b': 'M', 'dir': 'bas'},
++            {'id': 'Ri', 'comp': 'resistance', 'a': 'E', 'b': 'I', 'dir': 'droite'},
++            {'id': 'we', 'comp': 'fil', 'a': 'E', 'b': 'M2', 'dir': 'bas'},
++            {'id': 'wm', 'comp': 'fil', 'a': 'M2', 'b': 'M', 'dir': 'droite'}], 'masse': ['M']}
++        c = Circuit(b)
++        self.assertGreater(c.pos['I'][1], c.pos['P'][1])  # « − » en haut
++        self.assertGreaterEqual(c.pos['S'][0] - c.pos['I'][0], 2.165 - 1e-6)
++
++
++def el(i, c, a=None, b=None, d=None, **k):
++    return {'id': i, 'comp': c, **({'a': a} if a else {}), **({'b': b} if b else {}), **({'dir': d} if d else {}), **k}
++
++
++class Orientation(unittest.TestCase):
++    def test_chaque_composant_atteint_les_extremites_demandees(self):
++        # Régression : schemdraw ignore `.to()` pour les sources, appareils de mesure et lampe (toujours dessinés vers le haut).
++        import schemdraw
++        import schemdraw.elements as elm
++        from figures.circuits import COMPOSANTS, _two_terminal
++        cibles = {'droite': (3.7, 0), 'gauche': (-3.7, 0), 'haut': (0, 3.7), 'bas': (0, -3.7)}
++        for comp in COMPOSANTS:
++            for d, t in cibles.items():
++                e = schemdraw.Drawing(show=False).add(_two_terminal(elm, {'comp': comp, 'dir': d}, (0, 0), t))
++                fin = e.absanchors['end']
++                self.assertTrue(abs(fin[0] - t[0]) < 1e-6 and abs(fin[1] - t[1]) < 1e-6, (comp, d))
++
++
++class MontagesClassiques(unittest.TestCase):
++    def rendre(self, b):
++        f, pb, n = process({'pages': [{'blocks': [b]}]})
++        self.assertEqual((pb, n), ([], 1))
++
++    def test_pont_de_wheatstone_avec_source_exterieure(self):
++        W = lambda i, a, b, d: el(i, 'fil', a, b, d)
++        b = {'type': 'circuit', 'elements': [
++            W('a1', 'TL', 'A', 'droite'), W('a2', 'A', 'TR', 'droite'),
++            el('R1', 'resistance', 'TL', 'B', 'bas', label='R_1'), el('R3', 'resistance', 'B', 'BL', 'bas', label='R_3'),
++            el('R2', 'resistance', 'TR', 'C', 'bas', label='R_2'), el('R4', 'resistance', 'C', 'BR', 'bas', label='R_4'),
++            el('G', 'amperemetre', 'B', 'C', 'droite'), W('b1', 'BL', 'D', 'droite'), W('b2', 'D', 'BR', 'droite'),
++            W('u', 'A', 'U1', 'haut'), W('l', 'U1', 'ST', 'gauche'), el('E', 'source_tension', 'SB', 'ST', 'haut', label='E'),
++            W('d', 'SB', 'X', 'bas'), W('x', 'X', 'Y', 'droite'), W('y', 'Y', 'D', 'haut')],
++            'masse': ['X'], 'placement': [{'noeud': 'ST', 'relation': 'gauche_de', 'de': 'TL'}]}
++        self.rendre(b)
++        sans = json.loads(json.dumps(b))
++        del sans['placement']
++        with self.assertRaisesRegex(FigureError, 'placement'):  # sans indication, la place de la source est indéterminée
++            Circuit(sans)
++
++    def test_non_inverseur_exige_retourne(self):
++        W = lambda i, a, b, d: el(i, 'fil', a, b, d)
++        b = {'type': 'circuit', 'elements': [
++            el('Ve', 'source_tension', 'M1', 'E', 'haut', label='e'), W('we', 'E', 'P', 'droite'),
++            el('AO', 'ampli_op', inv='I', noninv='P', sortie='S', retourne=True),
++            W('wi', 'I', 'J', 'bas'), el('Rf', 'resistance', 'J', 'K', 'droite', label='R_2'), W('ws', 'S', 'K', 'bas'),
++            W('wl', 'I', 'IL', 'gauche'), el('R1', 'resistance', 'IL', 'M2', 'bas', label='R_1'), W('wm', 'M2', 'M1', 'gauche')],
++            'masse': ['M1'], 'bornes': ['S'], 'etiquettes': {'S': 's'}}
++        self.rendre(b)
++        b['elements'][2].pop('retourne')  # « + » en bas : la résistance de masse croise le fil de la source
++        with self.assertRaisesRegex(FigureError, 'croisent'):
++            Circuit(b)
++
++    def test_placement_invalide(self):
++        b = with_(RC, placement=[{'noeud': 'Z', 'relation': 'gauche_de', 'de': 'A'}])
++        with self.assertRaisesRegex(FigureError, 'nœud existant'):
++            Circuit(b)
++        b = with_(RC, placement=[{'noeud': 'A', 'relation': 'devant', 'de': 'B'}])
++        with self.assertRaisesRegex(FigureError, 'relation'):
++            Circuit(b)
++
++
++class Sysml(unittest.TestCase):
++    def test_refus(self):
++        base = {'type': 'sysml', 'diagramme': 'bdd', 'noeuds': [{'id': 'a', 'genre': 'bloc', 'nom': 'A'}, {'id': 'b', 'genre': 'bloc', 'nom': 'B'}],
++                'liens': [{'de': 'a', 'vers': 'b', 'genre': 'composition'}]}
++        check_sysml(base)
++        for mod, motif in [
++            (lambda b: b['liens'][0].update(vers='zz'), 'id'),
++            (lambda b: b['liens'][0].update(genre='transition'), 'genre'),
++            (lambda b: b['noeuds'][0].update(genre='etat'), 'genre'),
++            (lambda b: b['noeuds'][1].update(id='a'), 'double'),
++            (lambda b: b.update(diagramme='gantt'), 'diagramme'),
++            (lambda b: b['liens'][0].update(vers='a'), 'lui-même'),
++            (lambda b: b.update(noeuds=b['noeuds'] * 8), 'trop chargé'),
++        ]:
++            b = json.loads(json.dumps(base))
++            mod(b)
++            with self.assertRaisesRegex(FigureError, motif):
++                check_sysml(b)
++
++    def test_sequence(self):
++        s = {'diagramme': 'sequence', 'participants': [{'id': 'u', 'nom': 'U'}, {'id': 'c', 'nom': 'C'}], 'messages': [{'de': 'u', 'vers': 'c', 'texte': 'go'}]}
++        check_sysml(s)
++        s['messages'][0]['vers'] = 'x'
++        with self.assertRaises(FigureError):
++            check_sysml(s)
++
++
++class Graphe(unittest.TestCase):
++    def test_validation(self):
++        ok = {'axes': {'x': {'min': -1, 'max': 1}, 'y': {'min': -1, 'max': 1}}, 'courbes': [{'expr': 'x^2'}]}
++        check_graphe(ok)
++        for mod, motif in [
++            (lambda b: b['axes']['x'].update(min=2), 'min'),
++            (lambda b: b['courbes'][0].update(expr='2x'), 'multiplication'),
++            (lambda b: b['courbes'][0].update(expr='x+10'), 'hors de la fenêtre'),
++            (lambda b: b['courbes'][0].update(expr='sqrt(-1-x^2)'), 'aucune valeur'),
++            (lambda b: b.update(courbes=[]), 'vide'),
++            (lambda b: b['axes']['x'].update(pas=0.001), 'pas'),
++        ]:
++            b = json.loads(json.dumps(ok))
++            mod(b)
++            with self.assertRaisesRegex(FigureError, motif):
++                check_graphe(b)
++
++
++class Pipeline(unittest.TestCase):
++    def fiche(self, *blocks):
++        return {'schema_version': '1.3', 'meta': {}, 'pages': [{'blocks': list(blocks)}]}
++
++    def test_rendu_cache_et_svg_sur(self):
++        rc = with_(RC, fleches=[{'type': 'tension', 'element': 'C', 'label': 'u_C'}])
++        f, pb, n = process(self.fiche(rc))
++        self.assertEqual((pb, n), ([], 1))
++        ru = f['pages'][0]['blocks'][0]['rendu']
++        self.assertEqual(ru['hash'], spec_hash(rc))
++        svg = ru['svg']
++        self.assertTrue(svg.startswith('<svg'))
++        self.assertIsNone(re.search(r'<script|onload|foreignObject|<style', svg))
++        self.assertTrue('var(--f-rouge' in svg)  # flèches aux couleurs de la palette
++        self.assertTrue(f'id="f{ru["hash"]}-' in svg)
++        self.assertFalse('fill: #ffffff' in svg)  # pas de fond blanc plein
++        _, _, n2 = process(f)
++        self.assertEqual(n2, 0)  # déjà à jour : pas refait
++        f['pages'][0]['blocks'][0]['elements'][1]['label'] = 'R_1'
++        _, _, n3 = process(f)
++        self.assertEqual(n3, 1)  # description modifiée : refait
++
++    def test_erreur_retire_le_rendu_perime(self):
++        f, _, _ = process(self.fiche(json.loads(json.dumps(RC))))
++        f['pages'][0]['blocks'][0]['elements'][2]['dir'] = 'haut'
++        f, pb, n = process(f)
++        self.assertEqual(n, 0)
++        self.assertNotIn('rendu', f['pages'][0]['blocks'][0])
++        self.assertEqual(pb[0]['path'], '/pages/0/blocks/0')
++
++    def test_champ_de_mauvais_type_ne_plante_pas(self):
++        b = {'type': 'sysml', 'diagramme': 'bdd', 'noeuds': 'oops'}
++        _, pb, _ = process(self.fiche(b))
++        self.assertEqual(len(pb), 1)
++
++    def test_finalize_ids_distincts(self):
++        s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><defs><clipPath id="c"><rect width="1" height="1"/></clipPath></defs><g clip-path="url(#c)" style="fill: #dd0033"/></svg>'
++        a, wa = finalize_svg(s, 'aaa')
++        b, _ = finalize_svg(s, 'bbb')
++        self.assertIn('id="faaa-c"', a)
++        self.assertIn('url(#faaa-c)', a)
++        self.assertNotEqual(a, b)
++        self.assertEqual(wa, 10)
++        self.assertIn('var(--f-rouge, #dd0033)', a)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/package.json b/package.json
+index 0e6d762..9dfdb77 100644
+--- a/package.json
++++ b/package.json
+@@ -8,6 +8,7 @@
+     "build": "tsc -b && vite build",
+     "preview": "vite preview",
+     "test": "vitest run",
++    "test:figures": "python3 -m unittest discover -s figures/tests -t .",
+     "job": "tsx remote/run-job.ts"
+   },
+   "dependencies": {
+diff --git a/remote/figures.ts b/remote/figures.ts
+new file mode 100644
+index 0000000..061165c
+--- /dev/null
++++ b/remote/figures.ts
+@@ -0,0 +1,29 @@
++/**
++ * Rendu des figures (graphes matplotlib, schémas électriques, SysML) pendant une tâche GitHub : appelle le paquet Python
++ * `figures/` de l'appli. La fiche passe par l'entrée standard (jamais par une ligne de commande ni un shell), le résultat
++ * revient en JSON. Les erreurs de DESCRIPTION repartent au modèle ; une panne d'environnement (Python, Graphviz) fait
++ * échouer la tâche avec un message clair plutôt que de boucler.
++ */
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import { isFigure } from '../src/lib/figures/rendu';
++import type { Fiche, Problem } from '../src/lib/types';
++
++/** Racine de l'appli (là où se trouve le dossier figures/) : variable FIGURES_ROOT, sinon d'après ce fichier, sinon le dossier courant. */
++function appRoot(): string {
++  if (process.env.FIGURES_ROOT) return process.env.FIGURES_ROOT;
++  try { return fileURLToPath(new URL('..', import.meta.url)); } catch { return process.cwd(); }
++}
++
++export function renderFigures(f: Fiche, opts: { appRoot?: string; python?: string } = {}): { problems: Problem[]; fiche: Fiche } {
++  if (!f.pages.some((p) => p.blocks.some(isFigure))) return { problems: [], fiche: f };
++  const r = spawnSync(opts.python ?? process.env.PYTHON ?? 'python3', ['-m', 'figures', 'render'], {
++    cwd: opts.appRoot ?? appRoot(), input: JSON.stringify(f), encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 180_000,
++  });
++  if (r.error || r.status !== 0) {
++    const detail = r.error?.message ?? (r.stderr || '').trim().split('\n').pop() ?? `code ${r.status}`;
++    throw new Error(`rendu des figures impossible : ${detail} (Python, matplotlib, schemdraw et Graphviz doivent être installés : voir figures/requirements.txt)`);
++  }
++  const out = JSON.parse(r.stdout) as { fiche: Fiche; problems: { path: string; message: string }[] };
++  return { fiche: out.fiche, problems: out.problems.map((p): Problem => ({ code: 'lint', path: p.path, message: p.message })) };
++}
+diff --git a/remote/run-job.ts b/remote/run-job.ts
+index 370db14..2d4db1a 100644
+--- a/remote/run-job.ts
++++ b/remote/run-job.ts
+@@ -20,6 +20,7 @@ import { buildBody } from '../src/lib/gemini/client';
+ import { robustPost, type RobustCfg } from '../src/lib/gemini/robust';
+ import type { RetryOpts } from '../src/lib/gemini/retry';
+ import { buildPrompt } from '../src/lib/generate/context';
++import { withCoverage } from '../src/lib/generate/coverage';
+ import { MAX_TOURS, generateFiche } from '../src/lib/generate/loop';
+ import { loadSources } from '../src/lib/generate/sources';
+ import type { GithubRepo } from '../src/lib/github/repo';
+@@ -30,6 +31,7 @@ import schema from '../src/lib/schema/schema.json';
+ import { validateFiche } from '../src/lib/schema/validate';
+ import type { Db, Draft } from '../src/lib/storage/db';
+ import { putDraftFrom } from '../src/ui/draftFrom';
++import { renderFigures } from './figures';
+ 
+ class Cancelled extends Error {}
+ 
+@@ -90,10 +92,10 @@ export async function runJob(o: RunOpts): Promise<JobStatus> {
+       if (!brief) throw new Error('job.json : brief manquant');
+       status({ etat: 'en_cours', etape: 'Lecture du dépôt : charte, exemples et cours…', step: 1, steps: 3 });
+       const src = await loadSources(new FsRepo(o.contentDir) as unknown as GithubRepo, memDb(), brief);
+-      const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief, refs: spec.refs });
++      const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief, refs: spec.refs, figures: true });
+       let tour = 0;
+       let annule = false; // generateFiche garde toute erreur du modèle comme résultat : on mémorise l'annulation à part
+-      const result = await generateFiche(brief, prompt, {
++      const result = await generateFiche(brief, prompt, withCoverage({
+         llm: async (messages) => {
+           if (cancelled()) { annule = true; throw new Cancelled(); }
+           status({ etat: 'en_cours', etape: `Tour ${++tour} sur ${MAX_TOURS} : envoi à Gemini (${models[0]})`, step: 2, steps: 3 });
+@@ -102,7 +104,8 @@ export async function runJob(o: RunOpts): Promise<JobStatus> {
+         validate: validateFiche,
+         lint: lintLatex,
+         render: (f) => ({ katexErrors: renderFiche(document.createElement('div'), f).katexErrors, overflow: [] }),
+-      }, Math.min(MAX_TOURS, spec.options?.tours || MAX_TOURS));
++        figures: (f) => { status({ etat: 'en_cours', etape: 'Rendu des figures (matplotlib, Graphviz)…', step: 2, steps: 3 }); return renderFigures(f); },
++      }, brief, src.sections), Math.min(MAX_TOURS, spec.options?.tours || MAX_TOURS));
+       if (annule) throw new Cancelled();
+       let draft: Draft | undefined;
+       await putDraftFrom({ putDraft: async (d: Draft) => { draft = d; } } as unknown as Db, brief, result);
+diff --git a/remote/sequentia-job.yml b/remote/sequentia-job.yml
+index 85d6dd7..03f87bd 100644
+--- a/remote/sequentia-job.yml
++++ b/remote/sequentia-job.yml
+@@ -1,5 +1,6 @@
+ # À copier dans le dépôt Fiches : .github/workflows/sequentia-job.yml
+ # Exécute les tâches envoyées par l'appli (branche `jobs`) : génération de fiches et transcription de PDF, sans que l'appli reste ouverte.
++# Les figures (graphes matplotlib, schémas électriques, SysML) sont dessinées ici par le paquet Python figures/ de l'appli.
+ name: sequentia-job
+ on:
+   push:
+@@ -28,6 +29,13 @@ jobs:
+         with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+       - run: npm ci
+         working-directory: app
++      - uses: actions/setup-python@v5
++        with: { python-version: '3.12', cache: pip, cache-dependency-path: app/figures/requirements.txt }
++      - name: Rendu des figures (matplotlib, schemdraw, Graphviz)
++        run: |
++          sudo apt-get update -qq
++          sudo apt-get install -y -qq graphviz fonts-liberation
++          pip install -r app/figures/requirements.txt
+       - name: Identité pour les commits d'avancement
+         run: |
+           git config user.name "sequentia-bot"
+diff --git a/src/lib/figures/rendu.ts b/src/lib/figures/rendu.ts
+new file mode 100644
+index 0000000..7c63db4
+--- /dev/null
++++ b/src/lib/figures/rendu.ts
+@@ -0,0 +1,75 @@
++import type { Block, Fiche } from '../types';
++
++/**
++ * Figures rendues par matplotlib / Graphviz (dossier figures/ en Python).
++ * Un bloc `graphe`, `circuit` ou `sysml` DÉCRIT la figure ; le champ `rendu` en est le dessin (SVG), mis en cache avec
++ * l'empreinte de la description. Si la description change, l'empreinte ne correspond plus : le dessin périmé n'est jamais
++ * affiché (le graphe retombe sur le tracé de secours de l'appli, un circuit sur un message « à rendre »).
++ */
++export const RENDER_VERSION = 1; // même valeur que figures/common.py (un test vérifie l'égalité)
++export const FIGURE_TYPES = ['graphe', 'circuit', 'sysml'] as const;
++export type Rendu = { hash: string; svg: string; w?: number };
++const NOT_IN_HASH = new Set(['rendu', 'legende', 'largeur']);
++
++/** JSON canonique : clés triées, sans espaces (mêmes sorties que `canon` en Python). */
++export function canon(v: unknown): string {
++  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
++  if (v && typeof v === 'object') {
++    const o = v as Record<string, unknown>;
++    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(',')}}`;
++  }
++  return JSON.stringify(v);
++}
++
++/** Hachage 53 bits (cyrb53), identique à `cyrb53` en Python. */
++export function cyrb53(s: string): number {
++  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
++  for (let i = 0; i < s.length; i++) {
++    const ch = s.charCodeAt(i);
++    h1 = Math.imul(h1 ^ ch, 2654435761);
++    h2 = Math.imul(h2 ^ ch, 1597334677);
++  }
++  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
++  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
++  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
++}
++
++export function specHash(b: Block): string {
++  const spec: Record<string, unknown> = {};
++  for (const [k, v] of Object.entries(b)) if (!NOT_IN_HASH.has(k)) spec[k] = v;
++  return cyrb53(canon({ v: RENDER_VERSION, b: spec })).toString(16);
++}
++
++/** Largeur demandée (30 à 100 % de la page) ou null pour la taille par défaut. */
++export function largeurPct(b: Block): number | null {
++  const n = b.largeur;
++  return typeof n === 'number' && Number.isFinite(n) ? Math.min(100, Math.max(30, Math.round(n))) : null;
++}
++
++export const isFigure = (b: Block): boolean => (FIGURE_TYPES as readonly string[]).includes(b.type);
++
++/** Le dessin du bloc s'il correspond à sa description actuelle, sinon null. */
++export function renduValide(b: Block): Rendu | null {
++  const r = b.rendu as Partial<Rendu> | undefined;
++  return r && typeof r.svg === 'string' && r.hash === specHash(b) ? (r as Rendu) : null;
++}
++
++/** Copie de la fiche sans les dessins (lourds, inutiles pour un modèle de langage). */
++export function stripRendu<T>(x: T): T {
++  if (Array.isArray(x)) return x.map(stripRendu) as unknown as T;
++  if (x && typeof x === 'object') {
++    const o: Record<string, unknown> = {};
++    for (const [k, v] of Object.entries(x as Record<string, unknown>)) if (k !== 'rendu') o[k] = stripRendu(v);
++    return o as T;
++  }
++  return x;
++}
++
++/** Blocs figure dont le dessin manque ou est périmé : [chemin, type]. Un graphe sans dessin reste affiché (tracé de secours). */
++export function figuresARendre(f: Fiche): { path: string; type: string }[] {
++  const out: { path: string; type: string }[] = [];
++  f.pages.forEach((pg, i) => pg.blocks.forEach((b, j) => {
++    if (isFigure(b) && !renduValide(b)) out.push({ path: `/pages/${i}/blocks/${j}`, type: b.type });
++  }));
++  return out;
++}
+diff --git a/src/lib/generate/context.ts b/src/lib/generate/context.ts
+index 1d03972..192d0f9 100644
+--- a/src/lib/generate/context.ts
++++ b/src/lib/generate/context.ts
+@@ -1,4 +1,5 @@
+ import type { Brief, Fiche, Statut } from '../types';
++import { stripRendu } from '../figures/rendu';
+ import { refsToPrompt, type RefSet } from './refs';
+ import { splitSections } from './sections';
+ 
+@@ -33,17 +34,53 @@ export function pickCourseSections(cours: { md?: string; sections?: { titre: str
+ 
+ const GRAPH_EXEMPLE = '{"type":"graphe","legende":"Courbe de f(x)=x²−1 et sa tangente en 1","axes":{"x":{"min":-3,"max":3,"label":"x"},"y":{"min":-2,"max":8,"label":"y"}},"courbes":[{"expr":"x^2-1","label":"f"},{"expr":"2*x-2","label":"tangente","style":"tirets"}],"points":[{"x":1,"y":0,"label":"A","marque":"croix"}]}';
+ 
+-/** Consignes sur les graphes : Gemini DÉCRIT le graphe (données), l'appli le dessine. */
+-export function graphRules(mode: 'auto' | 'oui' | 'non' | undefined): string {
+-  if (mode === 'non') return "\n- N'ajoute aucun bloc « graphe » ni « figure »";
++export const CIRCUIT_EXEMPLE = '{"type":"circuit","legende":"Circuit RC série","elements":[{"id":"e","comp":"source_tension","a":"M1","b":"A","dir":"haut","label":"e(t)"},{"id":"R","comp":"resistance","a":"A","b":"B","dir":"droite","label":"R"},{"id":"C","comp":"condensateur","a":"B","b":"M2","dir":"bas","label":"C"},{"id":"w","comp":"fil","a":"M2","b":"M1","dir":"gauche"}],"masse":["M1"],"fleches":[{"type":"tension","element":"C","label":"u_C"},{"type":"courant","element":"R","label":"i"}]}';
++export const SYSML_EXEMPLE = '{"type":"sysml","diagramme":"bdd","legende":"Décomposition du portail","noeuds":[{"id":"sys","genre":"bloc","nom":"Portail","compartiments":[{"titre":"values","lignes":["masse : kg"]}]},{"id":"mot","genre":"bloc","nom":"Motoréducteur"},{"id":"cmd","genre":"bloc","nom":"Commande"}],"liens":[{"de":"sys","vers":"mot","genre":"composition","mult_vers":"1"},{"de":"sys","vers":"cmd","genre":"composition","mult_vers":"1"}]}';
++
++/** Schémas électriques et SysML : Gemini DÉCRIT (netlist, nœuds et liens), le code calcule la mise en page et refuse l'incohérent. */
++const FIGURES_RULES = `
++- Schémas électriques : bloc "circuit". Tu décris une NETLIST orientée, jamais des coordonnées : le code calcule la mise en page et refuse toute incohérence.
++  Un « nœud » est un POINT du schéma (un coin, une jonction) ; deux points de même potentiel se relient par un composant "fil". Un circuit est une boucle fermée : chaque nœud touche au moins 2 éléments (sauf les « bornes » ouvertes).
++  elements : [{id (unique), comp, a, b, dir, label?, valeur?}] ; dir = direction de a vers b : droite, gauche, haut ou bas. Toute boucle doit se refermer (autant de droite que de gauche, autant de haut que de bas) ; une branche en dérivation = un fil vertical qui descend, un composant, un fil qui revient.
++  comp : resistance, condensateur, bobine, source_tension (la borne + est b), source_courant (la flèche va de a vers b), source_alternative, diode (anode a, cathode b), diode_zener, led, interrupteur, voltmetre, amperemetre, lampe, moteur, fil.
++  Ampli-op : {id, comp:"ampli_op", inv, noninv, sortie} (entrées à gauche, « − » en haut, sortie à droite ; "retourne":true échange « + » et « − »). Les nœuds inv et noninv sont à l'entrée : pour brancher un fil qui monte ou descend, ajoute un "fil" vertical.
++  label = nom en LaTeX simple SANS $ (R_1, C, e(t), u_C) ; valeur = valeur avec unité (10\\\\,k\\\\Omega).
++  Recettes (le code refuse un schéma qui se croise, se superpose ou ne se referme pas) :
++  · dérivation : nœud haut, fil vers la droite, composant vers le bas, fil de retour vers la gauche jusqu'au rail du bas ; relie le nœud du bas au rail par un "fil".
++  · un composant ne doit jamais passer sur un nœud non relié (ex. une entrée d'ampli-op) : fais partir le composant par un "fil" latéral, puis vers le bas.
++  · ampli-op inverseur : "−" en haut (défaut) ; non inverseur : "retourne":true (« + » en haut) pour que la source et la masse ne se croisent pas. Contre-réaction : fil depuis inv vers le haut (ou le bas si retourne), résistance horizontale, fil vers la sortie.
++  · pour écarter deux parties qui ne sont pas reliées (ex. source à l'extérieur d'un pont), "placement":[{noeud, relation, de}] avec relation = gauche_de | droite_de | au_dessus_de | au_dessous_de | aligne_h | aligne_v : aucun lien électrique, mise en page seulement.
++  masse : [nœuds à la masse] (en bas du circuit : aucun élément ne doit en partir vers le bas) ; bornes : [nœuds ouverts, ex. la sortie] ; etiquettes : {nœud: texte}.
++  fleches : [{type:"tension"|"courant", element:id, label, sens?}] : tension : flèche pointant vers la borne a (convention récepteur) ou "sens":"b" ; courant : de a vers b par défaut.
++  Au plus 26 éléments ; une légende toujours renseignée. Exemple : ${CIRCUIT_EXEMPLE}
++- Schémas SysML : bloc "sysml", champ diagramme = bdd | ibd | exigences | cas_utilisation | etats | sequence. Tu décris noeuds et liens, jamais de positions : la mise en page est automatique.
++  noeuds [{id, genre, nom, …}] : bdd → "bloc" (compartiments:[{titre:"values"|"operations"|"parts", lignes:[…]}], stereotype? ) ou "acteur" ; ibd → "partie" (nom « moteur : MoteurCC ») + cadre:"bloc englobant" ; exigences → "exigence" (nom, ref, texte), "bloc", "test" ; cas_utilisation → "acteur", "cas" + cadre:"système" ; etats → "initial", "etat" (compartiments lignes « entry / … »), "final".
++  liens [{de, vers, genre, nom?, mult_de?, mult_vers?}] : bdd → composition (de = le tout), agregation, association, generalisation (de = spécifique, vers = général), dependance ; ibd → connecteur (fleche:true pour un flux, nom = le flux) ; exigences → contient, derive (de la dérivée vers la source), satisfait (du bloc vers l'exigence), raffine, verifie (du test vers l'exigence) ; cas_utilisation → association, inclusion, extension, generalisation ; etats → transition (nom = « événement [garde] / action »).
++  sequence : participants [{id, nom}] et messages [{de, vers, texte, genre?: synchrone|asynchrone|retour}] dans l'ordre chronologique (de = vers pour un message à soi-même).
++  Reste sobre : 14 nœuds, 26 liens, 6 participants, 16 messages au plus ; une légende toujours renseignée. Exemple : ${SYSML_EXEMPLE}
++- Tous les blocs de figure acceptent "largeur" (30 à 100, en % de la largeur de la page ; par défaut la taille naturelle). N'écris JAMAIS le champ "rendu" : il est produit par le code.`;
++
++/** Consignes sur les figures : Gemini DÉCRIT (données), le code dessine. `figures` : le rendu Python (matplotlib, Graphviz) est disponible. */
++export function graphRules(mode: 'auto' | 'oui' | 'non' | undefined, figures = false): string {
++  if (mode === 'non') return "\n- N'ajoute aucun bloc « graphe », « circuit », « sysml » ni « figure »";
+   return `
+ - Graphes : quand un repère aide (fonctions, suites, tangentes, aires, comparaison de courbes), ajoute un bloc "graphe". Tu DÉCRIS le graphe, tu ne le dessines pas : axes {x:{min,max,pas?,label?}, y:{…}}, courbes [{expr, domaine?, label?, style?}], points, droites ({x:…} ou {y:…} pour une asymptote), zones {haut, bas, de, a}.
+   expr : variable x seule ; opérateurs + - * / ^ ; multiplication TOUJOURS explicite (2*x, jamais 2x) ; fonctions sin cos tan asin acos atan sinh cosh tanh exp ln log sqrt abs ; constantes pi et e.
+   Choisis des bornes qui montrent tous les éléments importants, 1 à 3 courbes, une légende toujours renseignée.${mode === 'oui' ? '\n  Ajoute au moins un graphe dès que le sujet s’y prête.' : ''}
+-  Exemple : ${GRAPH_EXEMPLE}`;
++  Exemple : ${GRAPH_EXEMPLE}${figures ? FIGURES_RULES : ''}`;
+ }
+ 
+-export function buildPrompt(i: { charte: string; schema: object; examples: Fiche[]; sections: string[]; brief: Brief; refs?: RefSet }): { system: string; user: string } {
++/** Règles du mode exhaustif : couvrir TOUT le cours fourni, sans rien inventer. Vérifié par le code (coverage.ts). */
++export const EXHAUSTIF_RULES = `
++MODE EXHAUSTIF (demandé) :
++- La fiche couvre TOUT le contenu des extraits de cours : chaque définition, théorème, propriété, formule, méthode, exemple et piège qui s'y trouve a son bloc. N'omets rien et ne réduis pas à une phrase une notion que le cours détaille.
++- Tu disposes de 8 pages au plus : une idée directrice par page, autant de blocs que nécessaire ; ne condense pas pour tenir sur une seule page.
++- Chaque théorème dont le cours donne la démonstration est suivi d'un bloc "demonstration" ; chaque méthode du cours a son bloc "methode" ; garde les exemples du cours.
++- Exhaustif ne veut pas dire inventé : tout ce qui n'est pas dans les extraits reste hors de la fiche.
++- Le code contrôle la couverture : chaque section des extraits doit se retrouver dans la fiche. Quand il signale des sections manquantes, AJOUTE les blocs correspondants et conserve tout le reste.
++`;
++
++export function buildPrompt(i: { charte: string; schema: object; examples: Fiche[]; sections: string[]; brief: Brief; refs?: RefSet; figures?: boolean }): { system: string; user: string } {
+   const format = i.brief.format ?? 'fiche';
+   const system = `Tu es l'auteur des fiches Séquentia, niveau ${i.brief.niveau} (classes préparatoires et lycée).
+ Tu réponds UNIQUEMENT par un objet JSON conforme au schéma ci-dessous. Aucun texte autour.
+@@ -54,8 +91,8 @@ RÈGLES
+ - LaTeX entre $...$ ou $$...$$ dans les textes. Dans le JSON, échappe chaque backslash : "\\\\frac{a}{b}".
+ - formule.latex : LaTeX BRUT, jamais de $ autour.
+ - Utilise les macros de la charte (\\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card…). Pas de \\usepackage, pas de TikZ, pas de \\textbf dans les formules ; équations multilignes en aligned uniquement.
+-- schema_version = "1.1" (ou "1.2" si la fiche contient un bloc graphe) ; meta.statut = "a_verifier" ; meta.format = "${format}".${graphRules(i.brief.schemas)}
+-- Format « fiche » (A4) : une page dense par idée directrice. Format « post » : pages courtes de 1080×1350.
++- schema_version = "1.1" ("1.2" si la fiche contient un bloc graphe, "1.3" si elle contient un bloc circuit ou sysml) ; meta.statut = "a_verifier" ; meta.format = "${format}".${graphRules(i.brief.schemas, i.figures)}
++- ${i.brief.exhaustif ? 'Format « fiche » (A4) : pages denses, voir le mode exhaustif ci-dessous. Format « post » : pages courtes de 1080×1350, aussi nombreuses que nécessaire.' : 'Format « fiche » (A4) : une page dense par idée directrice. Format « post » : pages courtes de 1080×1350.'}${i.brief.exhaustif ? EXHAUSTIF_RULES : ''}
+ 
+ CHARTE ÉDITORIALE
+ ${i.charte}
+@@ -63,7 +100,7 @@ ${i.charte}
+ SCHÉMA
+ ${JSON.stringify(i.schema)}
+ `;
+-  const ex = i.examples.length ? i.examples.map((f) => JSON.stringify(f)).join('\n---\n') : '(aucun exemple disponible)';
++  const ex = i.examples.length ? i.examples.map((f) => JSON.stringify(stripRendu(f))).join('\n---\n') : '(aucun exemple disponible)';
+   const cs = i.sections.length ? i.sections.join('\n---\n') : '(aucun extrait de cours disponible)';
+   const refs = i.refs ? refsToPrompt(i.refs) : '';
+   const user = `EXEMPLES DE FICHES (style à imiter) :\n${ex}\n\n${refs ? `${refs}\n\n` : ''}EXTRAITS DE COURS (source de vérité) :\n${cs}\n\nBRIEF :\n${JSON.stringify(i.brief)}`;
+diff --git a/src/lib/generate/coverage.ts b/src/lib/generate/coverage.ts
+new file mode 100644
+index 0000000..f6558ea
+--- /dev/null
++++ b/src/lib/generate/coverage.ts
+@@ -0,0 +1,49 @@
++import { stripRendu } from '../figures/rendu';
++import type { Brief, Fiche, Problem } from '../types';
++import type { GenerateDeps } from './loop';
++
++/**
++ * Mode exhaustif : le CODE vérifie qu'aucune notion du cours ne manque, comme il vérifie le schéma ou le LaTeX.
++ * Une section du cours est « couverte » si son titre se retrouve dans la fiche (tous ses mots-clés, ou 70 % d'un titre
++ * de 3 mots ou plus), ou si au moins la moitié de ses formules y figurent. Les sections très courtes sont ignorées.
++ */
++const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
++const VIDES = new Set(['cours', 'notion', 'notions', 'rappel', 'rappels', 'introduction', 'definition', 'definitions', 'exemple', 'exemples', 'dans', 'pour', 'avec', 'sans', 'entre', 'leur', 'leurs', 'cette', 'ainsi', 'chapitre', 'partie']);
++const motsCles = (s: string) => [...new Set(norm(s).match(/[a-z0-9]{4,}/g) ?? [])].filter((w) => !VIDES.has(w));
++/** Compare des formules sans tenir compte des espaces, \left/\right, \, et accolades. */
++const flat = (s: string) => norm(s).replace(/\\(?:left|right|,|;|!|quad|qquad)/g, '').replace(/[\s{}]/g, '');
++const MIN_SECTION = 80;
++const MAX_LISTE = 8;
++
++export function coverageProblems(f: Fiche, sections: string[]): Problem[] {
++  const texte = norm(JSON.stringify(stripRendu(f.pages)));
++  const plat = flat(JSON.stringify(stripRendu(f.pages)).replace(/\\\\/g, '\\'));
++  const manquantes: string[] = [];
++  for (const s of sections) {
++    const m = s.match(/^##\s+(.*)\n?([\s\S]*)$/);
++    const titre = (m?.[1] ?? s.split('\n')[0]).trim();
++    const corps = m?.[2] ?? '';
++    if (corps.trim().length < MIN_SECTION) continue;
++    const mots = motsCles(titre);
++    const presents = mots.filter((w) => texte.includes(w)).length;
++    const titreOk = mots.length > 0 && (presents === mots.length || (mots.length >= 3 && presents / mots.length >= 0.7));
++    if (titreOk) continue;
++    const formules = [...corps.matchAll(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g)].map((x) => flat(x[1] ?? x[2])).filter((x) => x.length >= 4);
++    const formulesOk = formules.length >= 2 && formules.filter((x) => plat.includes(x)).length / formules.length >= 0.5;
++    if (!formulesOk) manquantes.push(titre);
++  }
++  if (!manquantes.length) return [];
++  const liste = manquantes.slice(0, MAX_LISTE).map((t) => `« ${t} »`).join(', ');
++  const reste = manquantes.length > MAX_LISTE ? ` et ${manquantes.length - MAX_LISTE} autre(s)` : '';
++  return [{
++    code: 'lint',
++    message: `couverture (mode exhaustif) : ${manquantes.length} section(s) du cours absente(s) de la fiche : ${liste}${reste}. `
++      + 'Ajoute les blocs correspondants (définition, propriété, théorème, méthode, exemple, piège) et conserve tout le reste.',
++  }];
++}
++
++/** Dépendances de la boucle + contrôle de couverture quand le brief est exhaustif (sinon inchangées). */
++export function withCoverage(deps: GenerateDeps, brief: Brief, sections: string[]): GenerateDeps {
++  if (!brief.exhaustif || !sections.length) return deps;
++  return { ...deps, lint: (f) => [...deps.lint(f), ...coverageProblems(f, sections)] };
++}
+diff --git a/src/lib/generate/loop.ts b/src/lib/generate/loop.ts
+index 7b845e6..c1c19a7 100644
+--- a/src/lib/generate/loop.ts
++++ b/src/lib/generate/loop.ts
+@@ -7,6 +7,9 @@ export type GenerateDeps = {
+   validate(d: unknown): Problem[];
+   lint(f: Fiche): Problem[];
+   render(f: Fiche): { katexErrors: string[]; overflow: number[] };
++  /** Rendu des figures (matplotlib / Graphviz, en Python) : renvoie les erreurs de DESCRIPTION et la fiche avec ses dessins.
++   *  Absent dans le navigateur (pas de Python) : les graphes se tracent alors avec le tracé de secours de l'appli. */
++  figures?(f: Fiche): { problems: Problem[]; fiche: Fiche };
+ };
+ /** Nombre maximal de tours de génération et de correction. */
+ export const MAX_TOURS = 4;
+@@ -37,11 +40,12 @@ export async function generateFiche(
+     try { data = extractJson(raw); } catch (e) { problems.push({ code: 'json', message: (e as Error).message }); }
+     if (problems.length === 0) problems.push(...deps.validate(data));
+     if (problems.length === 0) {
+-      const f = data as Fiche;
++      let f = data as Fiche;
+       problems.push(...deps.lint(f));
+       const r = deps.render(f);
+       problems.push(...r.katexErrors.map((message): Problem => ({ code: 'katex', message })));
+       problems.push(...r.overflow.map((p): Problem => ({ code: 'overflow', message: `débordement page ${p} : raccourcis ou découpe en deux pages` })));
++      if (deps.figures) { const r2 = deps.figures(f); problems.push(...r2.problems); f = r2.fiche; }
+       if (problems.length === 0) return { ok: true, tours: tour, fiche: f, last: raw, problems: [] };
+     }
+     messages.push({
+diff --git a/src/lib/generate/refs.ts b/src/lib/generate/refs.ts
+index 4a71879..e2fe506 100644
+--- a/src/lib/generate/refs.ts
++++ b/src/lib/generate/refs.ts
+@@ -1,3 +1,4 @@
++import { stripRendu } from '../figures/rendu';
+ import type { Db } from '../storage/db';
+ import type { Block, Fiche } from '../types';
+ 
+@@ -73,7 +74,7 @@ export function refsToPrompt(set: RefSet, maxChars = 16000): string {
+   for (const r of set.items) {
+     const lines: string[] = [];
+     for (const b of r.blocks) {
+-      const j = JSON.stringify(b.block);
++      const j = JSON.stringify(stripRendu(b.block));
+       if (used + j.length > maxChars) { skipped++; continue; }
+       used += j.length;
+       lines.push(j);
+diff --git a/src/lib/generate/sources.ts b/src/lib/generate/sources.ts
+index 55f1a5c..05f889c 100644
+--- a/src/lib/generate/sources.ts
++++ b/src/lib/generate/sources.ts
+@@ -6,6 +6,9 @@ import type { Brief, Fiche, Statut } from '../types';
+ import { jsonSections, type CoursJson } from '../cours/json';
+ import { pickCourseSections, pickExamples } from './context';
+ 
++/** Mode exhaustif : on fournit (presque) tout le cours du chapitre, pas seulement les 3 sections les plus proches. */
++export const EXHAUSTIF_SECTIONS = 40;
++
+ export function coursStatut(md: string): Statut {
+   const fm = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+   return fm?.[1].match(/^statut:\s*(\w+)/m)?.[1] === 'verifie' ? 'verifie' : 'a_verifier';
+@@ -37,5 +40,5 @@ export async function loadSources(
+       cours.push({ md, statut: coursStatut(md) });
+     } catch { /* ignoré */ }
+   }
+-  return { charte, examples: pickExamples(fiches, brief, 2), sections: pickCourseSections(cours, brief, 3) };
++  return { charte, examples: pickExamples(fiches, brief, 2), sections: pickCourseSections(cours, brief, brief.exhaustif ? EXHAUSTIF_SECTIONS : 3) };
+ }
+diff --git a/src/lib/render/renderFiche.ts b/src/lib/render/renderFiche.ts
+index d4e6c99..b74a6d1 100644
+--- a/src/lib/render/renderFiche.ts
++++ b/src/lib/render/renderFiche.ts
+@@ -3,6 +3,7 @@ import { FORMATS } from './formats';
+ import { renderRich } from './rich';
+ import { sanitizeSvg } from './sanitizeSvg';
+ import { graphToSvg, type Graphe } from '../graph/plot';
++import { largeurPct, renduValide } from '../figures/rendu';
+ import { DEFAULT_PALETTE, applyPalette, type FichePalette } from './palette';
+ import { DEFAULT_STYLE, type FicheStyle } from './style';
+ import { applyTypo } from './typo';
+@@ -62,9 +63,19 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
+           return d;
+         })];
+       }
+-      case 'graphe': {
++      case 'graphe': case 'circuit': case 'sysml': {
+         const d = el('div', 'figure');
+-        d.innerHTML = sanitizeSvg(graphToSvg(b as unknown as Graphe, palette)); // SVG produit par le code, filtré quand même
++        const ru = renduValide(b);
++        if (ru) d.innerHTML = sanitizeSvg(ru.svg); // dessin matplotlib / Graphviz (figures/), filtré quand même
++        else if (b.type === 'graphe') d.innerHTML = sanitizeSvg(graphToSvg(b as unknown as Graphe, palette)); // tracé de secours de l'appli
++        else {
++          d.className = 'figure figure-absente';
++          d.setAttribute('style', 'border:1px dashed #999;padding:10px;text-align:center;font-style:italic;color:#666');
++          d.textContent = `Schéma ${b.type === 'circuit' ? 'électrique' : 'SysML'} à rendre : génère la fiche « sur GitHub » ou lance python3 -m figures render fiche.json --write`;
++        }
++        const l = largeurPct(b);
++        if (l !== null) { d.style.width = `${l}%`; d.style.marginInline = 'auto'; }
++        else if (ru?.w) { d.style.maxWidth = `${Math.round((ru.w * 4) / 3)}px`; d.style.marginInline = 'auto'; } // taille naturelle (pt → px)
+         if (str(b, 'legende')) d.append(el('div', 'legende', str(b, 'legende')));
+         return [d];
+       }
+diff --git a/src/lib/schema/lint.ts b/src/lib/schema/lint.ts
+index 1822c50..cdb8932 100644
+--- a/src/lib/schema/lint.ts
++++ b/src/lib/schema/lint.ts
+@@ -11,7 +11,7 @@ const INTERDITS: [RegExp, string][] = [
+ ];
+ 
+ function* textes(o: unknown, path = ''): Generator<[string, string]> {
+-  if (typeof o === 'string') yield [path, o];
++  if (typeof o === 'string') { if (!path.endsWith('/rendu/svg')) yield [path, o]; }
+   else if (Array.isArray(o)) for (let i = 0; i < o.length; i++) yield* textes(o[i], `${path}/${i}`);
+   else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) yield* textes(v, `${path}/${k}`);
+ }
+diff --git a/src/lib/schema/schema.json b/src/lib/schema/schema.json
+index e522a89..39b0136 100644
+--- a/src/lib/schema/schema.json
++++ b/src/lib/schema/schema.json
+@@ -13,7 +13,8 @@
+       "enum": [
+         "1.0",
+         "1.1",
+-        "1.2"
++        "1.2",
++        "1.3"
+       ]
+     },
+     "meta": {
+@@ -153,6 +154,12 @@
+         },
+         {
+           "$ref": "#/$defs/b_graphe"
++        },
++        {
++          "$ref": "#/$defs/b_circuit"
++        },
++        {
++          "$ref": "#/$defs/b_sysml"
+         }
+       ]
+     },
+@@ -595,6 +602,475 @@
+               }
+             }
+           }
++        },
++        "largeur": {
++          "type": "number",
++          "minimum": 30,
++          "maximum": 100
++        },
++        "rendu": {
++          "$ref": "#/$defs/rendu"
++        }
++      }
++    },
++    "rendu": {
++      "type": "object",
++      "required": [
++        "hash",
++        "svg"
++      ],
++      "additionalProperties": false,
++      "properties": {
++        "hash": {
++          "type": "string",
++          "maxLength": 20
++        },
++        "svg": {
++          "type": "string",
++          "maxLength": 900000
++        },
++        "w": {
++          "type": "number"
++        }
++      }
++    },
++    "b_circuit": {
++      "type": "object",
++      "required": [
++        "type",
++        "elements"
++      ],
++      "additionalProperties": false,
++      "properties": {
++        "type": {
++          "const": "circuit"
++        },
++        "legende": {
++          "type": "string"
++        },
++        "largeur": {
++          "type": "number",
++          "minimum": 30,
++          "maximum": 100
++        },
++        "elements": {
++          "type": "array",
++          "minItems": 2,
++          "maxItems": 26,
++          "items": {
++            "type": "object",
++            "required": [
++              "id",
++              "comp"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "id": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "comp": {
++                "enum": [
++                  "resistance",
++                  "condensateur",
++                  "bobine",
++                  "source_tension",
++                  "source_courant",
++                  "source_alternative",
++                  "diode",
++                  "diode_zener",
++                  "led",
++                  "interrupteur",
++                  "voltmetre",
++                  "amperemetre",
++                  "lampe",
++                  "moteur",
++                  "fil",
++                  "ampli_op"
++                ]
++              },
++              "a": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "b": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "dir": {
++                "enum": [
++                  "droite",
++                  "gauche",
++                  "haut",
++                  "bas"
++                ]
++              },
++              "inv": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "noninv": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "sortie": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "retourne": {
++                "type": "boolean"
++              },
++              "label": {
++                "type": "string",
++                "maxLength": 30
++              },
++              "valeur": {
++                "type": "string",
++                "maxLength": 30
++              }
++            }
++          }
++        },
++        "masse": {
++          "type": "array",
++          "maxItems": 3,
++          "items": {
++            "type": "string",
++            "minLength": 1,
++            "maxLength": 12
++          }
++        },
++        "bornes": {
++          "type": "array",
++          "maxItems": 6,
++          "items": {
++            "type": "string",
++            "minLength": 1,
++            "maxLength": 12
++          }
++        },
++        "etiquettes": {
++          "type": "object",
++          "maxProperties": 8,
++          "additionalProperties": {
++            "type": "string",
++            "maxLength": 20
++          }
++        },
++        "fleches": {
++          "type": "array",
++          "maxItems": 10,
++          "items": {
++            "type": "object",
++            "required": [
++              "type",
++              "element"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "type": {
++                "enum": [
++                  "tension",
++                  "courant"
++                ]
++              },
++              "element": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "label": {
++                "type": "string",
++                "maxLength": 20
++              },
++              "sens": {
++                "enum": [
++                  "a",
++                  "b"
++                ]
++              }
++            }
++          }
++        },
++        "rendu": {
++          "$ref": "#/$defs/rendu"
++        },
++        "placement": {
++          "type": "array",
++          "maxItems": 12,
++          "items": {
++            "type": "object",
++            "required": [
++              "noeud",
++              "relation",
++              "de"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "noeud": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "relation": {
++                "enum": [
++                  "gauche_de",
++                  "droite_de",
++                  "au_dessus_de",
++                  "au_dessous_de",
++                  "aligne_h",
++                  "aligne_v"
++                ]
++              },
++              "de": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              }
++            }
++          }
++        }
++      }
++    },
++    "b_sysml": {
++      "type": "object",
++      "required": [
++        "type",
++        "diagramme"
++      ],
++      "additionalProperties": false,
++      "properties": {
++        "type": {
++          "const": "sysml"
++        },
++        "legende": {
++          "type": "string"
++        },
++        "largeur": {
++          "type": "number",
++          "minimum": 30,
++          "maximum": 100
++        },
++        "diagramme": {
++          "enum": [
++            "bdd",
++            "ibd",
++            "exigences",
++            "cas_utilisation",
++            "etats",
++            "sequence"
++          ]
++        },
++        "orientation": {
++          "enum": [
++            "vertical",
++            "horizontal"
++          ]
++        },
++        "cadre": {
++          "type": "string",
++          "maxLength": 60
++        },
++        "noeuds": {
++          "type": "array",
++          "maxItems": 14,
++          "items": {
++            "type": "object",
++            "required": [
++              "id",
++              "genre"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "id": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "genre": {
++                "enum": [
++                  "bloc",
++                  "acteur",
++                  "partie",
++                  "exigence",
++                  "test",
++                  "cas",
++                  "initial",
++                  "final",
++                  "etat"
++                ]
++              },
++              "nom": {
++                "type": "string",
++                "maxLength": 60
++              },
++              "stereotype": {
++                "type": "string",
++                "maxLength": 30
++              },
++              "ref": {
++                "type": "string",
++                "maxLength": 20
++              },
++              "texte": {
++                "type": "string",
++                "maxLength": 200
++              },
++              "compartiments": {
++                "type": "array",
++                "maxItems": 4,
++                "items": {
++                  "type": "object",
++                  "required": [
++                    "lignes"
++                  ],
++                  "additionalProperties": false,
++                  "properties": {
++                    "titre": {
++                      "type": "string",
++                      "maxLength": 30
++                    },
++                    "lignes": {
++                      "type": "array",
++                      "maxItems": 8,
++                      "items": {
++                        "type": "string",
++                        "maxLength": 60
++                      }
++                    }
++                  }
++                }
++              }
++            }
++          }
++        },
++        "liens": {
++          "type": "array",
++          "maxItems": 26,
++          "items": {
++            "type": "object",
++            "required": [
++              "de",
++              "vers",
++              "genre"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "de": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "vers": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "genre": {
++                "enum": [
++                  "composition",
++                  "agregation",
++                  "association",
++                  "generalisation",
++                  "dependance",
++                  "connecteur",
++                  "contient",
++                  "derive",
++                  "satisfait",
++                  "raffine",
++                  "verifie",
++                  "inclusion",
++                  "extension",
++                  "transition"
++                ]
++              },
++              "nom": {
++                "type": "string",
++                "maxLength": 50
++              },
++              "mult_de": {
++                "type": "string",
++                "maxLength": 8
++              },
++              "mult_vers": {
++                "type": "string",
++                "maxLength": 8
++              },
++              "fleche": {
++                "type": "boolean"
++              }
++            }
++          }
++        },
++        "participants": {
++          "type": "array",
++          "maxItems": 6,
++          "items": {
++            "type": "object",
++            "required": [
++              "id",
++              "nom"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "id": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "nom": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 40
++              }
++            }
++          }
++        },
++        "messages": {
++          "type": "array",
++          "maxItems": 16,
++          "items": {
++            "type": "object",
++            "required": [
++              "de",
++              "vers",
++              "texte"
++            ],
++            "additionalProperties": false,
++            "properties": {
++              "de": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "vers": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 12
++              },
++              "texte": {
++                "type": "string",
++                "minLength": 1,
++                "maxLength": 60
++              },
++              "genre": {
++                "enum": [
++                  "synchrone",
++                  "asynchrone",
++                  "retour"
++                ]
++              }
++            }
++          }
++        },
++        "rendu": {
++          "$ref": "#/$defs/rendu"
+         }
+       }
+     }
+diff --git a/src/lib/schema/validate.ts b/src/lib/schema/validate.ts
+index 1e63c70..5296b52 100644
+--- a/src/lib/schema/validate.ts
++++ b/src/lib/schema/validate.ts
+@@ -7,7 +7,7 @@ ajv.addSchema(schema);
+ const ID: string = schema.$id;
+ const validateAll = ajv.getSchema(ID) as ValidateFunction;
+ 
+-const BLOCK_TYPES = ['definition', 'theoreme', 'demonstration', 'methode', 'formule', 'piege', 'exemple', 'qcm', 'proprietes', 'figure', 'graphe'];
++const BLOCK_TYPES = ['definition', 'theoreme', 'demonstration', 'methode', 'formule', 'piege', 'exemple', 'qcm', 'proprietes', 'figure', 'graphe', 'circuit', 'sysml'];
+ const blockValidators: Record<string, ValidateFunction> = {};
+ for (const t of BLOCK_TYPES) blockValidators[t] = ajv.getSchema(`${ID}#/$defs/b_${t}`) as ValidateFunction;
+ 
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 03fafce..7cced33 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -11,10 +11,12 @@ export type Brief = {
+   nb_qcm?: number; themes_qcm?: string[]; exclure?: string[]; consignes?: string;
+   /** Schémas : `auto` (défaut, quand c'est utile), `oui` (au moins un graphe), `non`. */
+   schemas?: 'auto' | 'oui' | 'non';
++  /** Mode exhaustif : aucune notion du cours ne doit manquer (fiche longue, plusieurs pages, couverture vérifiée par le code). */
++  exhaustif?: boolean;
+ };
+ export type Block = { type: string; [k: string]: unknown };
+ export type Fiche = {
+-  schema_version: '1.0' | '1.1' | '1.2';
++  schema_version: '1.0' | '1.1' | '1.2' | '1.3';
+   meta: {
+     titre: string; matiere: string; niveau: string; chapitre: string; statut: Statut;
+     format?: Format; exemple?: boolean; brief?: Brief; tags?: string[]; sources?: string[];
+diff --git a/src/ui/Generate.tsx b/src/ui/Generate.tsx
+index f9a394a..79b2907 100644
+--- a/src/ui/Generate.tsx
++++ b/src/ui/Generate.tsx
+@@ -27,7 +27,7 @@ type Props = {
+ };
+ 
+ const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
+-const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto' };
++const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto', exhaustif: false };
+ type Form = typeof EMPTY;
+ 
+ const toBrief = (f: Form): Brief => ({
+@@ -35,11 +35,12 @@ const toBrief = (f: Form): Brief => ({
+   format: f.format === 'post' ? 'post' : 'fiche', contenu_obligatoire: lines(f.contenu), pieges: lines(f.pieges),
+   exemples: lines(f.exemples), nb_qcm: f.nbQcm, exclure: lines(f.exclure), ...(f.consignes ? { consignes: f.consignes } : {}),
+   schemas: f.schemas === 'oui' || f.schemas === 'non' ? f.schemas : 'auto',
++  ...(f.exhaustif ? { exhaustif: true } : {}),
+ });
+ const fromBrief = (b: Brief): Form => ({
+   matiere: b.matiere, niveau: b.niveau, chapitre: b.chapitre, sujet: b.sujet, format: b.format ?? 'fiche',
+   contenu: (b.contenu_obligatoire ?? []).join('\n'), pieges: (b.pieges ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
+-  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
++  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto', exhaustif: b.exhaustif === true,
+ });
+ 
+ export function downloadText(name: string, text: string): void {
+@@ -221,6 +222,16 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
+           </Section>
+         </div>
+ 
++        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', margin: '14px 0 6px', cursor: 'pointer' }}>
++          <input type="checkbox" style={{ marginTop: 4 }} checked={f.exhaustif} onChange={(e) => set('exhaustif', e.target.checked)} />
++          <span>
++            <strong>Mode exhaustif</strong>
++            <span style={{ display: 'block', fontSize: '0.85em', opacity: 0.75 }}>
++              La fiche reprend tout le cours du chapitre (jusqu’à 8 pages), sans condenser. Le code vérifie qu’aucune section du cours ne manque ; la génération est plus longue.
++            </span>
++          </span>
++        </label>
++
+         <details className="adv" open={!!(f.exclure || f.consignes)}>
+           <summary>Options avancées</summary>
+           <TextArea label="À exclure" rows={2} hint="Notions à ne pas aborder, une par ligne." value={f.exclure} onChange={(e) => set('exclure', e.target.value)} />
+diff --git a/src/ui/runGenerate.ts b/src/ui/runGenerate.ts
+index f704731..de85f3a 100644
+--- a/src/ui/runGenerate.ts
++++ b/src/ui/runGenerate.ts
+@@ -1,4 +1,5 @@
+ import { buildPrompt } from '../lib/generate/context';
++import { withCoverage } from '../lib/generate/coverage';
+ import { MAX_TOURS, generateFiche } from '../lib/generate/loop';
+ import type { RefSet } from '../lib/generate/refs';
+ import { loadSources } from '../lib/generate/sources';
+@@ -27,12 +28,12 @@ export async function runGenerate(o: { repo: GithubRepo; db: Db; brief: Brief; r
+     catch (e) { finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e, { source: 'github' }) }); return true; }
+     const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief: o.brief, refs: o.refs });
+     updateJob('generate', { step: 1, message: 'Préparation de la requête…' });
+-    const result = await generateFiche(o.brief, prompt, makeGenerateDeps(
++    const result = await generateFiche(o.brief, prompt, withCoverage(makeGenerateDeps(
+       s, prompt.system,
+       (n) => updateJob('generate', { step: n }),
+       (e) => updateJob('generate', { message: e.message }),
+       (m) => updateJob('generate', { message: m }),
+-    ));
++    ), o.brief, src.sections));
+     await putDraftFrom(o.db, o.brief, result);
+     const message = result.error ? messageFor(result.error)
+       : !result.ok ? "La fiche n'a pas passé tous les contrôles. Le dernier essai est gardé dans les brouillons"
+diff --git a/tests/figures.test.ts b/tests/figures.test.ts
+new file mode 100644
+index 0000000..c4b082a
+--- /dev/null
++++ b/tests/figures.test.ts
+@@ -0,0 +1,180 @@
++import { spawnSync } from 'node:child_process';
++import { readFileSync } from 'node:fs';
++import { describe, expect, it } from 'vitest';
++import { renderFigures } from '../remote/figures';
++import { canon, cyrb53, figuresARendre, largeurPct, renduValide, RENDER_VERSION, specHash, stripRendu } from '../src/lib/figures/rendu';
++import { buildPrompt, CIRCUIT_EXEMPLE, SYSML_EXEMPLE } from '../src/lib/generate/context';
++import { coverageProblems, withCoverage } from '../src/lib/generate/coverage';
++import { generateFiche, type GenerateDeps } from '../src/lib/generate/loop';
++import { renderFiche } from '../src/lib/render/renderFiche';
++import schema from '../src/lib/schema/schema.json';
++import { validateFiche } from '../src/lib/schema/validate';
++import type { Block, Brief, Fiche } from '../src/lib/types';
++
++const fiche = (...blocks: Block[]): Fiche => ({
++  schema_version: '1.3', meta: { titre: 't', matiere: 'si', niveau: 'mpsi', chapitre: 'c', statut: 'a_verifier' }, pages: [{ blocks }],
++});
++const circuit = JSON.parse(CIRCUIT_EXEMPLE) as Block;
++const sysml = JSON.parse(SYSML_EXEMPLE) as Block;
++const graphe: Block = { type: 'graphe', legende: 'g', axes: { x: { min: -3, max: 3 }, y: { min: -2, max: 8 } }, courbes: [{ expr: 'x^2-1' }] };
++const brief: Brief = { id: 'b', matiere: 'si', niveau: 'mpsi', chapitre: 'c', sujet: 's' };
++const SVG = (m: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5" width="100%"><title>x</title><circle id="${m}" r="1"/></svg>`;
++const html = (f: Fiche) => { const root = document.createElement('div'); renderFiche(root, f); return root; };
++const python = spawnSync(process.env.PYTHON ?? 'python3', ['-c', 'import matplotlib, schemdraw']).status === 0;
++
++describe('empreinte : mêmes valeurs que Python (figures/tests/test_figures.py)', () => {
++  it('cyrb53, canon et specHash', () => {
++    expect(cyrb53('abc é 😀')).toBe(5831270850211704);
++    expect(canon({ b: [1.0, 2.5, 'é'], a: true, c: null })).toBe('{"a":true,"b":[1,2.5,"é"],"c":null}');
++    expect(specHash({ type: 'graphe', axes: { x: { min: -3, max: 3.0 } }, legende: 'a' })).toBe('5379c00b0d26e');
++  });
++  it('RENDER_VERSION identique à figures/common.py', () => {
++    const py = readFileSync('figures/common.py', 'utf8').match(/^RENDER_VERSION = (\d+)/m)?.[1];
++    expect(String(RENDER_VERSION)).toBe(py);
++  });
++  it('legende, largeur et rendu ne changent pas l\'empreinte ; le reste oui', () => {
++    const h = specHash(graphe);
++    expect(specHash({ ...graphe, legende: 'autre', largeur: 50, rendu: { hash: 'x', svg: '' } })).toBe(h);
++    expect(specHash({ ...graphe, courbes: [{ expr: 'x' }] })).not.toBe(h);
++  });
++});
++
++describe('rendu en cache', () => {
++  it('renduValide : valide, périmé ou absent', () => {
++    const ok = { ...graphe, rendu: { hash: specHash(graphe), svg: SVG('a') } };
++    expect(renduValide(ok)).not.toBeNull();
++    expect(renduValide({ ...ok, courbes: [{ expr: 'x' }] })).toBeNull(); // description modifiée : le dessin périmé n'est jamais montré
++    expect(renduValide(graphe)).toBeNull();
++  });
++  it('figuresARendre liste les blocs sans dessin valide', () => {
++    expect(figuresARendre(fiche(graphe, circuit)).map((x) => x.type)).toEqual(['graphe', 'circuit']);
++  });
++  it('stripRendu retire les dessins, en profondeur, sans toucher l\'original', () => {
++    const f = fiche({ ...graphe, rendu: { hash: 'h', svg: 'S' } });
++    expect(JSON.stringify(stripRendu(f))).not.toContain('"rendu"');
++    expect(JSON.stringify(f)).toContain('"rendu"');
++  });
++  it('largeurPct : bornée à 30-100, sinon null', () => {
++    expect([largeurPct({ type: 'graphe' }), largeurPct({ type: 'graphe', largeur: 10 }), largeurPct({ type: 'graphe', largeur: 70.4 }), largeurPct({ type: 'graphe', largeur: 500 })]).toEqual([null, 30, 70, 100]);
++  });
++});
++
++describe('affichage', () => {
++  it('un dessin valide remplace le tracé de secours, à sa taille naturelle (pt → px)', () => {
++    const r = html(fiche({ ...graphe, rendu: { hash: specHash(graphe), svg: SVG('matplotlib'), w: 300 } }));
++    expect(r.querySelector('#matplotlib')).not.toBeNull();
++    expect((r.querySelector('.figure') as HTMLElement).style.maxWidth).toBe('400px');
++  });
++  it('largeur demandée : % de la page, prioritaire sur la taille naturelle', () => {
++    const b = { ...circuit, largeur: 60 };
++    const el = html(fiche({ ...b, rendu: { hash: specHash(b), svg: SVG('c'), w: 300 } })).querySelector('.figure') as HTMLElement;
++    expect([el.style.width, el.style.maxWidth]).toEqual(['60%', '']);
++  });
++  it('dessin périmé : un graphe retombe sur le tracé de l\'appli, un circuit affiche « à rendre »', () => {
++    const r = html(fiche({ ...graphe, rendu: { hash: 'périmé', svg: SVG('vieux') } }, circuit, sysml));
++    expect(r.querySelector('#vieux')).toBeNull();
++    expect(r.querySelectorAll('.figure svg').length).toBe(1); // le graphe, tracé par l'appli
++    expect([...r.querySelectorAll('.figure-absente')].map((e) => e.textContent)).toEqual([expect.stringContaining('électrique'), expect.stringContaining('SysML')]);
++  });
++});
++
++describe('schéma 1.3', () => {
++  it('accepte circuit, sysml, largeur et rendu', () => {
++    expect(validateFiche(fiche(circuit, sysml, { ...graphe, largeur: 80, rendu: { hash: 'h', svg: SVG('x') } }))).toEqual([]);
++  });
++  it('refuse un composant inconnu, un diagramme inconnu et une largeur hors bornes', () => {
++    const bad = JSON.parse(CIRCUIT_EXEMPLE);
++    bad.elements[1].comp = 'trucmuche';
++    expect(validateFiche(fiche(bad)).length).toBeGreaterThan(0);
++    expect(validateFiche(fiche({ ...sysml, diagramme: 'gantt' })).length).toBeGreaterThan(0);
++    expect(validateFiche(fiche({ ...circuit, largeur: 5 })).length).toBeGreaterThan(0);
++    expect(typeof (schema as { $defs: object }).$defs).toBe('object');
++  });
++});
++
++describe('boucle de génération avec rendu des figures', () => {
++  const deps = (replies: string[], figures: GenerateDeps['figures']): GenerateDeps & { sent: number } => {
++    let i = 0;
++    const d = {
++      sent: 0, llm: async () => { d.sent++; return replies[i++]; }, validate: validateFiche, lint: () => [],
++      render: () => ({ katexErrors: [], overflow: [] }), figures,
++    };
++    return d;
++  };
++  it('les erreurs de figure repartent au modèle ; la fiche finale porte les dessins', async () => {
++    const bad = JSON.stringify(fiche(circuit)), good = JSON.stringify(fiche(sysml));
++    let n = 0;
++    const d = deps([bad, good], (f) => (++n === 1
++      ? { problems: [{ code: 'lint', path: '/pages/0/blocks/0', message: 'circuit électrique : géométrie impossible' }], fiche: f }
++      : { problems: [], fiche: { ...f, pages: [{ blocks: [{ ...f.pages[0].blocks[0], rendu: { hash: 'h', svg: SVG('z') } }] }] } }));
++    const r = await generateFiche(brief, { system: 's', user: 'u' }, d);
++    expect(r.ok).toBe(true);
++    expect(r.tours).toBe(2);
++    expect(JSON.stringify(r.fiche)).toContain('"rendu"');
++  });
++});
++
++describe('mode exhaustif', () => {
++  const sections = [
++    '## Limite d\'une suite\nUne suite converge vers $\\ell$ si pour tout $\\varepsilon>0$ il existe $N$ tel que $|u_n-\\ell|<\\varepsilon$ pour $n\\geq N$.',
++    '## Théorème de la limite monotone\nToute suite croissante majorée converge. La limite vaut $\\sup_n u_n$ et $u_n \\leq \\sup_n u_n$ pour tout entier.',
++    '## Notes\ncourt',
++  ];
++  it('signale les sections absentes, pas celles présentes ni les trop courtes', () => {
++    const f = fiche({ type: 'definition', titre: 'Limite d\'une suite', enonce: 'x' });
++    const p = coverageProblems(f, sections);
++    expect(p).toHaveLength(1);
++    expect(p[0].message).toContain('limite monotone');
++    expect(p[0].message).not.toContain('Limite d\'une suite');
++    expect(p[0].message).not.toContain('Notes');
++  });
++  it('une section est couverte par ses formules même si le titre est reformulé', () => {
++    const f = fiche({ type: 'theoreme', titre: 'Convergence', enonce: 'Si $u_n \\leq \\sup_n u_n$ alors la limite vaut $\\sup_n u_n$' }, { type: 'definition', titre: 'Limite d\'une suite', enonce: 'x' });
++    expect(coverageProblems(f, sections)).toEqual([]);
++  });
++  it('withCoverage n\'agit que si le brief est exhaustif', () => {
++    const base = { llm: async () => '', validate: () => [], lint: () => [], render: () => ({ katexErrors: [], overflow: [] }) } as GenerateDeps;
++    const f = fiche({ type: 'definition', titre: 'x', enonce: 'y' });
++    expect(withCoverage(base, brief, sections).lint(f)).toEqual([]);
++    expect(withCoverage(base, { ...brief, exhaustif: true }, sections).lint(f)).toHaveLength(1);
++  });
++  it('le prompt change : règles exhaustives, schémas Python et exemples sans dessin', () => {
++    const ex = fiche({ ...graphe, rendu: { hash: 'h', svg: 'GROS_SVG' } });
++    const args = { charte: '', schema: {}, examples: [ex], sections: [], refs: undefined };
++    const normal = buildPrompt({ ...args, brief });
++    const exh = buildPrompt({ ...args, brief: { ...brief, exhaustif: true }, figures: true });
++    expect(normal.system).not.toContain('MODE EXHAUSTIF');
++    expect(normal.system).not.toContain('"circuit"');
++    expect(exh.system).toContain('MODE EXHAUSTIF');
++    expect(exh.system).toContain('"circuit"');
++    expect(exh.system).toContain('"sysml"');
++    expect(normal.user + exh.user).not.toContain('GROS_SVG');
++    expect(buildPrompt({ ...args, brief: { ...brief, schemas: 'non' }, figures: true }).system).toContain("N'ajoute aucun bloc");
++  });
++});
++
++describe.skipIf(!python)('rendu réel par Python (matplotlib, schemdraw, Graphviz)', () => {
++  it('un circuit, un SysML et un graphe reviennent avec un dessin que le TypeScript reconnaît (même empreinte)', () => {
++    const { fiche: out, problems } = renderFigures(fiche(circuit, sysml, graphe));
++    expect(problems).toEqual([]);
++    for (const b of out.pages[0].blocks) {
++      expect(renduValide(b), b.type).not.toBeNull();
++      expect((b.rendu as { svg: string }).svg.startsWith('<svg')).toBe(true);
++    }
++    expect(figuresARendre(out)).toEqual([]);
++    expect(html(out).querySelectorAll('.figure svg').length).toBe(3);
++  });
++  it('une incohérence de géométrie est renvoyée comme problème, sans dessin', () => {
++    const bad = JSON.parse(CIRCUIT_EXEMPLE);
++    bad.elements[2].dir = 'haut'; // le condensateur remonte au lieu de descendre : la boucle ne se ferme plus
++    const { fiche: out, problems } = renderFigures(fiche(bad));
++    expect(problems).toHaveLength(1);
++    expect(problems[0].path).toBe('/pages/0/blocks/0');
++    expect(problems[0].message).toContain('se contredisent');
++    expect(out.pages[0].blocks[0].rendu).toBeUndefined();
++  });
++  it('sans figure, Python n\'est même pas lancé', () => {
++    const f = fiche({ type: 'definition', titre: 'x', enonce: 'y' });
++    expect(renderFigures(f, { python: '/nexiste/pas' }).fiche).toBe(f);
++  });
++});
+-- 
+2.43.0
+
