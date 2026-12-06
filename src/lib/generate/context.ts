@@ -52,7 +52,7 @@ RÈGLES
 - Rigueur : hypothèses explicites, quantificateurs corrects, aucune affirmation non justifiée.
 - Ne contredis jamais les extraits de cours fournis ; si une information manque, omets-la.
 - LaTeX entre $...$ ou $$...$$ dans les textes. Dans le JSON, échappe chaque backslash : "\\\\frac{a}{b}".
-- formule.latex : LaTeX BRUT, jamais de $ autour.
+- formule.latex : LaTeX BRUT, jamais de $ autour. N'ajoute PAS de champ "legende" sur les blocs "formule" (réserve "legende" uniquement aux blocs "graphe" et "figure").
 - Utilise les macros de la charte (\\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card…). Pas de \\usepackage, pas de TikZ, pas de \\textbf dans les formules ; équations multilignes en aligned uniquement.
 - schema_version = "1.1" (ou "1.2" si la fiche contient un bloc graphe) ; meta.statut = "a_verifier" ; meta.format = "${format}".${graphRules(i.brief.schemas)}
 - Format « fiche » (A4) : une page dense par idée directrice. Format « post » : pages courtes de 1080×1350.

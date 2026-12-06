@@ -16,12 +16,15 @@ import { getSettings } from '../lib/storage/settings';
 import type { Problem } from '../lib/types';
 import { TextArea, SelectField, TextField } from './Field';
 import { FxButton } from './fx';
+import { useCorpus } from './hooks';
 import { dismissJob } from '../lib/jobs/store';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
+import DrivePickerPanel from './DrivePickerPanel';
 import { cancelRemote, coursSpec, sendRemote } from './remoteJob';
 import { cancelAuto, rerunCoursLot, resumeNow, startCoursRun } from './runCours';
+import { useDriveAuth } from './useDriveAuth';
 import { useJob } from './useJobs';
 import { Empty, Notice, Quota, Section } from './kit';
 import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
@@ -42,6 +45,8 @@ async function renderPdfPage(canvas: HTMLCanvasElement, data: Uint8Array, pageNu
 }
 
 export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | null }) {
+  const corpus = useCorpus(db, repo);
+  const canRemote = getSettings().modeAvance && !!repo;
   const [meta, setMeta] = useState<Meta>({ matiere: 'maths', niveau: 'mpsi', chapitre: '', source: '' });
   const [rows, setRows] = useState<Row[]>([]);
   const [msg, setMsg] = useState('');
@@ -56,6 +61,8 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const [imgUrl, setImgUrl] = useState('');
+  const [showDrive, setShowDrive] = useState(false);
+  const drive = useDriveAuth();
   // La transcription vit hors de ce composant : elle continue quand on change d'onglet, et son état est relu ici au retour.
   const job = useJob('cours');
   const jobBusy = job?.state === 'running';
@@ -81,7 +88,7 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
   // Les lots changent à chaque étape : on relit la liste quand la tâche avance ou change d'état (pas à chaque message).
   useEffect(() => { void refresh(); }, [refresh, job?.step, job?.state, rMine?.state]);
 
-  const onFiles = async (files: FileList | null) => {
+  const onFiles = async (files: FileList | File[] | null) => {
     if (!files?.length || !db) return;
     const s = getSettings();
     setBusy(true); setMsg('');
@@ -164,16 +171,16 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
   }, [lotOf, page]);
 
   const save = async (statut: 'a_verifier' | 'verifie', force = false) => {
-    if (!repo || !view) return;
+    if (!corpus || !view) return;
     setBusy(true); setMsg('');
     try {
-      const path = await saveCours(repo, { ...view.meta, statut }, view.md, { force });
+      await saveCours(corpus, { ...view.meta, statut }, view.md, { force });
       if (view.id && db) { await queue().remove(view.id); await refresh(); }
       setConflict(null);
-      setMsg(`Cours enregistré : ${path} (${statut === 'verifie' ? 'vérifié' : 'à vérifier'})`);
+      setMsg(`Cours enregistré dans ta bibliothèque (${statut === 'verifie' ? 'vérifié' : 'à vérifier'})`);
     } catch (e) {
       if (e instanceof ConflictError) setConflict(statut);
-      setMsg(e instanceof ConflictError ? 'Ce cours existe déjà. Écraser ou annuler' : messageFor(e, { source: 'github', offline: !navigator.onLine }));
+      setMsg(e instanceof ConflictError ? 'Ce cours existe déjà. Écraser ou annuler' : messageFor(e, { source: repo ? 'github' : 'gemini', offline: !navigator.onLine }));
     } finally { setBusy(false); }
   };
 
@@ -198,19 +205,18 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
           </div>
           <div className="pane card">
             <h3 className="page-title" style={{ marginTop: 0 }}>Rendu</h3>
-            <div ref={preview} style={{ maxHeight: 420, overflow: 'auto' }} />
+            <div ref={preview} className="md-preview" style={{ maxHeight: 420, overflow: 'auto' }} />
           </div>
         </div>
         <div className="card">
           <TextArea label="Texte du cours (Markdown)" rows={12} value={view.md} onChange={(e) => setView({ ...view, md: e.target.value })} />
           <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
-            <FxButton fx="shine" className="btn" disabled={busy || !repo || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
-            <button className="btn ghost" disabled={busy || !repo || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
+            <FxButton fx="shine" className="btn" disabled={busy || !corpus || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
+            <button className="btn ghost" disabled={busy || !corpus || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
             <span className="sp" />
             {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
             <button onClick={() => { setView(null); setLots([]); }}>Fermer</button>
           </div>
-          {!repo && <Notice>Ajoute ton jeton GitHub dans Réglages pour enregistrer.</Notice>}
           {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') ? 'ok' : 'info'}>{msg}</Notice>}
         </div>
       </div>
@@ -240,10 +246,24 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
               <input type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} />
             </label>
           </div>
-          <label className="drop" style={{ marginBottom: 12 }}>
-            <div><b>Transcrire des PDF sur GitHub</b><span>Envoi unique, puis tu peux quitter l’appli : le résultat apparaît dans « Imports en cours »</span></div>
-            <input type="file" multiple accept="application/pdf" onChange={(e) => { void sendPdfs(e.target.files); e.target.value = ''; }} />
-          </label>
+          <div className="toolbar" style={{ marginBottom: 12 }}>
+            <button type="button" className="btn ghost" onClick={() => setShowDrive((v) => !v)}>
+              {showDrive ? 'Masquer Google Drive' : 'Importer depuis Google Drive'}
+            </button>
+          </div>
+          {showDrive && (
+            <DrivePickerPanel
+              drive={drive}
+              onImport={async (imported) => { await onFiles(imported); }}
+              onClose={() => setShowDrive(false)}
+            />
+          )}
+          {canRemote && (
+            <label className="drop" style={{ marginBottom: 12 }}>
+              <div><b>Transcrire des PDF sur GitHub</b><span>Envoi unique, puis tu peux quitter l’appli : le résultat apparaît dans « Imports en cours »</span></div>
+              <input type="file" multiple accept="application/pdf" onChange={(e) => { void sendPdfs(e.target.files); e.target.value = ''; }} />
+            </label>
+          )}
           <TextArea label="Ou coller du texte" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)} />
           <div className="toolbar" style={{ marginBottom: 0 }}>
             <button className="btn" disabled={!pasted.trim()} onClick={() => { setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || 'Cours collé', source: 'texte collé' }, md: pasted }); setLots([]); }}>Utiliser ce texte</button>

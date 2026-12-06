@@ -54,8 +54,8 @@
 
 L'application repose sur trois principes structurants :
 
-1. **Zéro serveur applicatif propriétaire** : le navigateur exécute directement toute la logique métier, le rendu typographique (KaTeX + SVG), la validation de schéma et la fabrication des exports PDF/PNG. Les seuls appels réseau sortants partent vers l'API REST de **GitHub** (`api.github.com`) et l'API **Gemini** (`generativelanguage.googleapis.com`), avec les identifiants fournis par l'utilisateur et stockés uniquement sur son appareil.
-2. **Séparation stricte entre le code et le contenu** : le dépôt applicatif ne contient ni cours, ni fiches, ni polices propriétaires. Toutes les ressources pédagogiques vivent dans un dépôt GitHub **privé** dédié (généralement nommé `Fiches`).
+1. **Zéro serveur applicatif propriétaire** : le navigateur exécute directement toute la logique métier, le rendu typographique (KaTeX + SVG), la validation de schéma et la fabrication des exports PDF/PNG. Les appels réseau sortants partent vers l'API REST de **GitHub** (`api.github.com`), l'API **Gemini** (`generativelanguage.googleapis.com`) et, de manière optionnelle en mode hybride, vers **Firebase Auth / Google Drive** (`www.googleapis.com`), avec les identifiants fournis par l'utilisateur.
+2. **Séparation stricte entre le code et le contenu** : le dépôt applicatif ne contient ni cours, ni fiches, ni polices propriétaires. Toutes les ressources pédagogiques vivent dans un dépôt GitHub **privé** dédié (généralement nommé `Fiches`), complété au besoin par Google Drive pour importer des cours ou archiver les PDF exportés.
 3. **Fiabilité orientée terrain (mobile / iPad)** : persistance locale automatique des brouillons et des files d'import dans IndexedDB, tolérance aux coupures réseau, gestion des quotas gratuits Gemini et délégation optionnelle des tâches longues à GitHub Actions.
 
 ---
@@ -166,6 +166,7 @@ L'interface s'articule autour de cinq onglets principaux : **Générer**, **Reli
   - **Tester GitHub** vérifie successivement l'accès aux métadonnées du dépôt *puis* la lecture de l'arborescence (`Contents`), ce qui permet de diagnostiquer un jeton fine-grained mal configuré (`403`) ou l'absence de `corpus/`.
   - **Tester Gemini** interroge la liste des modèles pour confirmer la validité de la clé.
   - **Effacer mes clés** supprime immédiatement `geminiKey` et `githubToken` du stockage local.
+- **Google Drive (optionnel · mode hybride)** : connexion via le bouton officiel Google (`Se connecter avec Google`) avec jeton OAuth conservé **uniquement en mémoire vive** (jamais dans `localStorage` ni `sessionStorage`) et déconnexion en un clic.
 - **Modèle** :
   - **Modèle Gemini** (défaut : `gemini-3.8-flash`) et **Modèle de secours** (optionnel).
   - Un sélecteur **Principal / Secours** (également accessible directement depuis **Générer** et **Cours**) permet d'inverser à chaud le modèle utilisé en premier dès la requête suivante.
@@ -227,6 +228,7 @@ L'interface s'articule autour de cinq onglets principaux : **Générer**, **Reli
 - **Indexation et filtres** : liste toutes les fiches (`corpus/json/`) et cours (`corpus/cours/`) du dépôt en un seul appel d'arbre Git (`listTree`), mis en cache dans IndexedDB pour consultation hors connexion. Filtrage par **matière** et recherche textuelle insensible aux accents.
 - **Actions sur une fiche** :
   - **Exporter en PDF** (PDF vérifié page par page).
+  - **Enregistrer sur Drive (PDF)** : fabrique le PDF vérifié, prépare le dossier `Séquentia` sur Google Drive et demande une confirmation explicite avant de créer ou remplacer le fichier.
   - **Exporter en PNG** (une image par page).
   - **Imprimer** (boîte d'impression vectorielle aux dimensions exactes du format).
   - **Modifier** (ouvre la fiche dans **Relire** avec son `sha` d'origine).
@@ -234,7 +236,7 @@ L'interface s'articule autour de cinq onglets principaux : **Générer**, **Reli
   - **Refaire à partir du brief** (si `meta.brief` est présent dans la fiche).
   - **Utiliser comme exemple de style** / *Retirer des exemples de style* (bascule `meta.exemple` dans le dépôt).
 - **Actions sur un cours** :
-  - Lecture du Markdown brut et bouton **Fiche à partir de ce cours** qui préremplit **Générer** avec la matière, le niveau, le chapitre et un brief initialisé.
+  - Affichage enrichi par défaut (**Rendu** Markdown + KaTeX + encadrés + tableaux + marqueurs de pages) avec bascule **Rendu / Source brute**, et bouton **Fiche à partir de ce cours** qui préremplit **Générer** avec la matière, le niveau, le chapitre et un brief initialisé.
 
 ---
 
@@ -242,13 +244,14 @@ L'interface s'articule autour de cinq onglets principaux : **Générer**, **Reli
 
 - **Sources acceptées** :
   - **PDF** (découpés automatiquement en lots de *N* pages selon le réglage `lotPages`), **images / appareil photo iPad** (un lot par image), ou **fichiers texte** (`.md`, `.tex`, `.txt` et texte collé, ouverts directement en relecture sans appel Gemini).
-  - **Transcrire des PDF sur GitHub** : envoie les PDF en un commit sur la branche `jobs` pour traitement asynchrone.
+  - **Importer depuis Google Drive** : panneau de recherche et sélection multiple (PDF, images, `.md`, `.tex`, `.txt`) depuis Google Drive pour alimenter la file d'import locale.
+  - **Transcrire des PDF sur GitHub** : envoie les PDF en un commit sur la branche `jobs` pour traitement asynchrone (optionnel).
 - **File d'import reprenable** :
   - Chaque lot dispose d'un statut (`En attente`, `Vérifié`, `À contrôler`, `Échec`) représenté dans une barre segmentée.
   - En cas d'erreur réseau ou de quota court (`≤ 120 s`), l'import se met en pause et programme jusqu'à **3 reprises automatiques** (avec boutons *Reprendre maintenant* et *Annuler la reprise*).
   - Chaque lot marqué *À contrôler* ou *Échec* peut être relancé individuellement (**Relancer ce lot**).
 - **Relecture côte à côte et double enregistrement** :
-  - Affiche la **Page source** (rendue via `pdfjs-dist` ou balise `<img>`) à gauche et le **Rendu** Markdown/KaTeX à droite, avec éditeur Markdown en dessous.
+  - Affiche la **Page source** (rendue via `pdfjs-dist` ou balise `<img>`) à gauche et le **Rendu** Markdown enrichi/KaTeX à droite, avec éditeur Markdown en dessous.
   - Contrôles automatiques (`checkMarkdown`) : syntaxe KaTeX, présence d'un titre `#`, détection de pages vides (`< 10` caractères), comptage des marqueurs `[illisible]` et `[lot non transcrit]`.
   - L'enregistrement écrit simultanément deux fichiers dans le dépôt (`saveCours`) :
     1. `corpus/cours/<matiere>/<slug>.md` (Markdown avec front matter YAML `matiere`, `niveau`, `chapitre`, `source`, `statut`).
@@ -323,6 +326,7 @@ L'interface s'articule autour de cinq onglets principaux : **Générer**, **Reli
 | **Rendu & Graphes** | `src/lib/render/`, `src/lib/graph/` | Construction DOM sécurisée (`renderFiche.ts`), rendu KaTeX + macros (`rich.ts`, `macros.ts`), assainissement SVG (`sanitizeSvg.ts`), parseur mathématique sans `eval` (`expr.ts`) et générateur SVG (`plot.ts`). |
 | **Cours** | `src/lib/cours/` | Découpage PDF par `pdf-lib` (`chunk.ts`), prompt et appels Gemini (`transcribe.ts`), file d'import reprenable (`queue.ts`), vérification lexicale contre `pdfjs-dist` (`verify.ts`), structuration JSON (`json.ts`) et double commit GitHub (`save.ts`). |
 | **GitHub & Jobs distants** | `src/lib/github/`, `src/lib/remote/`, `remote/` | Client REST GitHub (`repo.ts`), diagnostic fine-grained (`diagnose.ts`), chargeur de polices (`fonts.ts`), boîte d'envoi hors ligne (`upload.ts`), suivi/annulation (`status.ts`) et runner CLI (`remote/run-job.ts`). |
+| **Google Drive (hybride)** | `src/lib/drive/`, `src/ui/GoogleSignInButton.tsx`, `src/ui/DrivePickerPanel.tsx`, `src/ui/DriveConfirmModal.tsx` | Authentification OAuth via Firebase Auth avec jeton conservé uniquement en mémoire (`auth.ts`), client REST Drive v3 (`client.ts`), navigateur d'import et modale de confirmation avant écriture. |
 | **Exports** | `src/lib/export/` | Rendu hors écran à taille réelle (`offscreen.ts`), capture PNG adaptée à Safari (`png.ts`), assemblage et vérification PDF (`pdfBuild.ts`), impression `@page` (`pdf.ts`). |
 | **Stockage & État** | `src/lib/storage/`, `src/lib/jobs/` | Couche IndexedDB/mémoire (`db.ts`), préférences `localStorage` (`settings.ts`), store réactif des tâches (`store.ts`). |
 
@@ -663,11 +667,11 @@ Séquentia propose trois modes de sortie depuis **Bibliothèque** :
 
 ### 8.1 Modèle de sécurité et politique CSP
 
-- **Content-Security-Policy (`index.html`)** : restreint explicitement `connect-src` aux deux seules origines autorisées :
-  `https://api.github.com` et `https://generativelanguage.googleapis.com`.
-- **Aucune télémétrie ni backend tiers** : aucune donnée d'usage, aucun cookie analytique, aucun stockage distant hors du dépôt GitHub choisi par l'utilisateur.
+- **Content-Security-Policy (`index.html`)** : restreint explicitement `connect-src` aux origines autorisées (`https://api.github.com`, `https://generativelanguage.googleapis.com`, `https://www.googleapis.com`, `https://identitytoolkit.googleapis.com`, `https://securetoken.googleapis.com` et le domaine d'authentification Firebase du projet).
+- **Aucune télémétrie ni backend tiers** : aucune donnée d'usage, aucun cookie analytique, aucun stockage distant hors du dépôt GitHub et (sur action explicite) du Google Drive de l'utilisateur.
+- **Protection des jetons et mutations Drive** : le jeton OAuth Google Drive est conservé uniquement en mémoire vive (jamais dans `localStorage` ou `sessionStorage`) avec scopes minimaux (`drive.readonly` et `drive.file`), et toute écriture ou remplacement de fichier sur Google Drive exige une confirmation explicite via modale.
 - **Protection contre l'injection** :
-  - Tout texte de fiche est inséré via des nœuds texte DOM (jamais `innerHTML`), à l'exception des formules KaTeX et des SVG filtrés par `sanitizeSvg()`.
+  - Tout texte de fiche ou de cours Markdown est inséré via des nœuds texte DOM (jamais `innerHTML`), à l'exception des formules KaTeX et des SVG filtrés par `sanitizeSvg()`. Les liens Markdown n'acceptent que les schémas `http://` et `https://`.
   - Le parseur d'expressions de graphes (`expr.ts`) n'exécute aucune chaîne arbitraire (`eval` proscrit).
   - Le runner distant (`remote/run-job.ts`) lit `job.json` exclusivement comme structure de données sans jamais l'interpoler dans une commande shell (`execFileSync('git', [...])` avec arguments séparés).
 

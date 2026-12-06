@@ -5,6 +5,17 @@ import { buildPrompt } from '../lib/generate/context';
 import { loadSources } from '../lib/generate/sources';
 import type { GithubRepo } from '../lib/github/repo';
 import { canValidate, parseChecklist } from '../lib/relire/checklist';
+import {
+  BLOCK_CATALOG,
+  appendPage,
+  createBlockTemplate,
+  duplicateBlock,
+  insertBlockAt,
+  moveBlock,
+  removeBlockAt,
+  removePageAt,
+  type EditableBlockType,
+} from '../lib/relire/blockTemplates';
 import { correctFiche, ficheSavePath, validerFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import schema from '../lib/schema/schema.json';
@@ -14,8 +25,9 @@ import type { Db, Draft } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Block, Brief, Fiche, Problem } from '../lib/types';
 import AsyncButton from './AsyncButton';
-import { TextArea, TextField } from './Field';
+import { SelectField, TextArea, TextField } from './Field';
 import { makeGenerateDeps, renderOffscreen } from './geminiDeps';
+import { useCorpus } from './hooks';
 import { messageFor } from './messages';
 import PaletteQuick from './PaletteQuick';
 import FitPreview from './FitPreview';
@@ -41,6 +53,7 @@ function FieldEditor({ label, value, onChange }: { label: string; value: unknown
 }
 
 export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onGenerateFrom }: Props) {
+  const corpus = useCorpus(db, repo);
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [baseSha, setBaseSha] = useState<string | undefined>();
   const [items, setItems] = useState<string[]>(parseChecklist(''));
@@ -61,9 +74,9 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
 
   useEffect(() => { setChecked(items.map(() => false)); }, [items]);
   useEffect(() => {
-    if (!repo) return;
-    repo.readFile('charte.md').then((r) => setItems(parseChecklist(r.content)), () => setItems(parseChecklist('')));
-  }, [repo]);
+    if (!corpus) return;
+    corpus.readFile('charte.md').then((r) => setItems(parseChecklist(r.content)), () => setItems(parseChecklist('')));
+  }, [corpus]);
 
   useEffect(() => {
     setMsg(''); setConflict(null); setBaseSha(undefined);
@@ -74,10 +87,10 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       return;
     }
     setLoaded(null);
-    if (path && repo) {
-      repo.readFile(path).then((r) => { setFiche(JSON.parse(r.content) as Fiche); setBaseSha(r.sha); }, (e) => setMsg(messageFor(e, { source: 'github' })));
+    if (path && corpus) {
+      corpus.readFile(path).then((r) => { setFiche(JSON.parse(r.content) as Fiche); setBaseSha(r.sha); }, (e) => setMsg(messageFor(e, { source: repo ? 'github' : 'gemini' })));
     } else setFiche(null);
-  }, [draft?.id, path, repo]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [draft?.id, path, corpus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const persist = async (): Promise<void> => {
     if (!draft || !db || loaded !== draft.id) return;
@@ -105,39 +118,45 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const style = useFicheStyle();
   useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, style); }, [fiche, style]);
 
+  const [dragFrom, setDragFrom] = useState<{ page: number; index: number } | null>(null);
+  const [newBlockType, setNewBlockType] = useState<Record<number, EditableBlockType>>({});
+
   const updateBlock = (i: number, j: number, key: string, value: unknown) =>
     setFiche((f) => f && { ...f, pages: f.pages.map((p, pi) => (pi !== i ? p : { ...p, blocks: p.blocks.map((b, bj) => (bj !== j ? b : { ...b, [key]: value })) })) });
 
+  const mutatePages = (fn: (pages: Fiche['pages']) => Fiche['pages']) =>
+    setFiche((f) => (f ? { ...f, pages: fn(f.pages) } : f));
+
   const bloquants = checks.schema.length + checks.lint.length + checks.katex.length;
-  const peutValider = !!repo && !!fiche && canValidate(checked) && bloquants === 0;
+  const peutValider = !!corpus && !!fiche && canValidate(checked) && bloquants === 0;
 
   const valider = async (force = false): Promise<boolean> => {
-    if (!repo || !fiche) return false;
+    if (!corpus || !fiche) return false;
     setBusy(true); setMsg('');
     try {
-      const saved = await validerFiche(repo, fiche, { baseSha, force });
+      const savedPath = await validerFiche(corpus, fiche, { baseSha, force });
       if (draft && db) await db.deleteDraft(draft.id);
-      setBaseSha((await repo.readFile(saved)).sha);
+      setBaseSha((await corpus.readFile(savedPath)).sha);
       setConflict(null);
-      setMsg(`Fiche validée : ${saved}`);
+      setMsg(`Fiche validée et enregistrée dans ta bibliothèque`);
       return true;
     } catch (e) {
       if (e instanceof ConflictError) {
-        try { setConflict((await repo.readFile(ficheSavePath(fiche))).content); } catch { setConflict('(version distante introuvable)'); }
+        try { setConflict((await corpus.readFile(ficheSavePath(fiche))).content); } catch { setConflict('(version existante introuvable)'); }
         setMsg(messageFor(e));
-      } else setMsg(messageFor(e, { source: 'github', offline: !navigator.onLine }));
+      } else setMsg(messageFor(e, { source: repo ? 'github' : 'gemini', offline: !navigator.onLine }));
       return false;
     } finally { setBusy(false); }
   };
 
   const corriger = async () => {
     const s = getSettings();
-    if (!fiche || !repo || !db || !instruction.trim()) return;
+    if (!fiche || !corpus || !db || !instruction.trim()) return;
     if (!s.geminiKey) { setMsg('Ajoute ta clé Gemini dans Réglages'); return; }
     setBusy(true); setMsg('');
     try {
       const brief: Brief = fiche.meta.brief ?? { id: 'correction', matiere: fiche.meta.matiere, niveau: fiche.meta.niveau, chapitre: fiche.meta.chapitre, sujet: fiche.meta.titre };
-      const src = await loadSources(repo, db, brief);
+      const src = await loadSources(corpus, db, brief);
       const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief });
       const r = await correctFiche(fiche, instruction, prompt, makeGenerateDeps(s, prompt.system, () => undefined));
       if (r.ok && r.fiche) {
@@ -202,18 +221,109 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       </div>
       <div className="review">
         <div className={`pane card${tab === 'edit' ? '' : ' hidden'}`}>
-          {fiche.pages.map((p, i) => (
-            <div key={i}>
-              <h3 className="page-title">Page {i + 1}</h3>
-              <FieldEditor label="Titre de la page" value={p.titre_page ?? ''} onChange={(v) => setFiche((f) => f && { ...f, pages: f.pages.map((q, qi) => (qi === i ? { ...q, titre_page: String(v) } : q)) })} />
-              {p.blocks.map((b: Block, j) => (
-                <fieldset key={j}>
-                  <legend>{b.type}</legend>
-                  {Object.entries(b).filter(([k]) => k !== 'type').map(([k, v]) => <FieldEditor key={k} label={k} value={v} onChange={(nv) => updateBlock(i, j, k, nv)} />)}
-                </fieldset>
-              ))}
-            </div>
-          ))}
+          {fiche.pages.map((p, i) => {
+            const chosenType = newBlockType[i] ?? 'definition';
+            return (
+              <div key={i}>
+                <div className="review-page-head">
+                  <h3 className="page-title">Page {i + 1}</h3>
+                  {fiche.pages.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn ghost expert-mini-btn"
+                      onClick={() => mutatePages((pages) => removePageAt(pages, i))}
+                    >
+                      Supprimer la page
+                    </button>
+                  )}
+                </div>
+                <FieldEditor label="Titre de la page" value={p.titre_page ?? ''} onChange={(v) => setFiche((f) => f && { ...f, pages: f.pages.map((q, qi) => (qi === i ? { ...q, titre_page: String(v) } : q)) })} />
+                {p.blocks.map((b: Block, j) => (
+                  <fieldset
+                    key={`${i}-${j}-${b.type}`}
+                    className={dragFrom?.page === i && dragFrom?.index === j ? 'block-fieldset is-dragging' : 'block-fieldset'}
+                    draggable
+                    onDragStart={() => setDragFrom({ page: i, index: j })}
+                    onDragOver={(e) => {
+                      if (dragFrom && dragFrom.page === i) e.preventDefault();
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragFrom && dragFrom.page === i && dragFrom.index !== j) {
+                        mutatePages((pages) => moveBlock(pages, i, dragFrom.index, j));
+                      }
+                      setDragFrom(null);
+                    }}
+                    onDragEnd={() => setDragFrom(null)}
+                  >
+                    <legend>{b.type}</legend>
+                    <div className="block-edit-bar">
+                      <span className="block-drag-handle" title="Glisser-déposer pour réordonner" aria-hidden="true">⋮⋮</span>
+                      <div className="block-edit-acts">
+                        <button
+                          type="button"
+                          className="btn ghost expert-mini-btn"
+                          aria-label={`Monter le bloc ${b.type}`}
+                          disabled={j === 0}
+                          onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j - 1))}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost expert-mini-btn"
+                          aria-label={`Descendre le bloc ${b.type}`}
+                          disabled={j === p.blocks.length - 1}
+                          onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j + 1))}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost expert-mini-btn"
+                          onClick={() => mutatePages((pages) => duplicateBlock(pages, i, j))}
+                        >
+                          Dupliquer
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost expert-mini-btn"
+                          onClick={() => mutatePages((pages) => removeBlockAt(pages, i, j))}
+                        >
+                          Supprimer
+                        </button>
+                      </div>
+                    </div>
+                    {Object.entries(b).filter(([k]) => k !== 'type').map(([k, v]) => <FieldEditor key={k} label={k} value={v} onChange={(nv) => updateBlock(i, j, k, nv)} />)}
+                  </fieldset>
+                ))}
+                <div className="add-block-bar">
+                  <SelectField
+                    label="Ajouter un bloc sur cette page"
+                    value={chosenType}
+                    onChange={(e) => setNewBlockType((m) => ({ ...m, [i]: e.target.value as EditableBlockType }))}
+                    fieldStyle={{ margin: 0, flex: '1 1 200px' }}
+                  >
+                    {BLOCK_CATALOG.map((item) => (
+                      <option key={item.type} value={item.type}>{item.label}</option>
+                    ))}
+                  </SelectField>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => mutatePages((pages) => insertBlockAt(pages, i, createBlockTemplate(chosenType)))}
+                  >
+                    + Ajouter ce bloc
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+          <div className="toolbar" style={{ marginTop: 14, marginBottom: 14 }}>
+            <button type="button" className="btn ghost" onClick={() => mutatePages((pages) => appendPage(pages))}>
+              + Ajouter une page
+            </button>
+          </div>
           <details className="adv json">
             <summary>Modifier le JSON brut</summary>
             <TextArea label="JSON brut" rows={12} defaultValue={JSON.stringify(fiche, null, 2)} key={JSON.stringify(fiche).length}
@@ -247,7 +357,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       <div className="actionbar">
         <div className="grow">
           {reste || (busy ? 'Un instant…' : <b>Prête à valider</b>)}
-          {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : 'Brouillon enregistré sur cet appareil. « Valider » l\'envoie dans la bibliothèque GitHub'}</small>}
+          {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : `Brouillon enregistré sur cet appareil. « Valider » l’ajoute à ta bibliothèque${repo ? ' (et à GitHub)' : ''}`}</small>}
         </div>
         <div className="btns">
           {onGenerateFrom && <button className="btn ghost" disabled={busy} onClick={() => onGenerateFrom(fiche)}>Utiliser dans Générer</button>}
@@ -258,10 +368,10 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
 
       {conflict !== null && (
         <div className="card">
-          <h2 className="h2" style={{ margin: '0 0 8px' }}>Cette fiche a changé ailleurs</h2>
+          <h2 className="h2" style={{ margin: '0 0 8px' }}>Une fiche du même nom existe déjà</h2>
           <p className="muted">Compare les deux versions, puis choisis laquelle garder.</p>
           <div className="diff">
-            <div><b>Version sur GitHub</b><pre>{conflict}</pre></div>
+            <div><b>{repo ? 'Version sur GitHub' : 'Version enregistrée'}</b><pre>{conflict}</pre></div>
             <div><b>Ma version</b><pre>{JSON.stringify(fiche, null, 2)}</pre></div>
           </div>
           <div className="toolbar" style={{ marginTop: 16, marginBottom: 0 }}>

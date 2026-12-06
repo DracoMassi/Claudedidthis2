@@ -1,19 +1,64 @@
 import type { Mode, ThemeId, Tokens } from '../../theme/themes';
+import { DEFAULT_LAYOUT, type FicheLayout, type SavedStyleProfile } from '../render/layout';
 import { DEFAULT_COULEURS, type FicheCouleurs } from '../render/palette';
-import { DEFAULT_POLICES, DEFAULT_TAILLES, type FichePolices, type FicheTailles } from '../render/typo';
+import {
+  DEFAULT_POLICES,
+  DEFAULT_TAILLES,
+  DEFAULT_TYPO_EXTRA,
+  type FichePolices,
+  type FicheTailles,
+  type FicheTypoExtra,
+} from '../render/typo';
+
+export type UiStyle = 'studio' | 'classique';
+export type UiBg = 'aurore' | 'quadrille' | 'points' | 'papier';
+export type AppLogoConfig = {
+  mode: 'texte' | 'monogramme' | 'image';
+  texte: string;
+  style: 'italique' | 'editorial' | 'majuscule';
+  monogramme: 'sigma' | 'etoile' | 'cahier' | 'infini';
+  imageDataUrl?: string;
+  taille: number;
+};
+
+export const DEFAULT_APP_LOGO: AppLogoConfig = {
+  mode: 'texte',
+  texte: 'sequentia',
+  style: 'italique',
+  monogramme: 'sigma',
+  taille: 24,
+};
 
 export type Settings = {
   geminiKey: string; githubToken: string; owner: string; repo: string; model: string; modelSecours: string; modeleActif: 'principal' | 'secours';
   maxPerMinute: number; maxPerDay: number; lotPages: number;
   theme: ThemeId; mode: Mode;
   themeOverrides: { light?: Partial<Tokens>; dark?: Partial<Tokens> };
-  /** Couleurs des fiches (titres, sous-titres, logo), valables pour toutes les fiches sur cet appareil. */
+  /** Style visuel de l'interface (studio vivant ou classique statique pour revenir en arrière en un clic). */
+  uiStyle: UiStyle;
+  /** Texture / fond d'écran de l'application. */
+  uiBg: UiBg;
+  /** Personnalisation du logo affiché dans l'en-tête de l'application. */
+  appLogo: AppLogoConfig;
+  /** Couleurs des fiches (titres, sous-titres, logo, dégradés), valables pour toutes les fiches sur cet appareil. */
   ficheCouleurs: FicheCouleurs;
   /** Polices et tailles des fiches (titres, sections, texte), valables pour toutes les fiches sur cet appareil. */
   fichePolices: FichePolices;
   ficheTailles: FicheTailles;
+  /** Réglages typographiques avancés (graisses, interligne, interlettrage). */
+  ficheTypoExtra: FicheTypoExtra;
+  /** Espacements, marges, colonnes, style des blocs et logo personnalisé. */
+  ficheLayout: FicheLayout;
+  /** Profils de style sauvegardés par l'utilisateur. */
+  ficheProfils: SavedStyleProfile[];
   /** Générer sur GitHub (arrière-plan) plutôt que sur cet appareil. */
   generationDistante: boolean;
+  /** Afficher les réglages et fonctions GitHub avancés (dépôt, génération distante). */
+  modeAvance: boolean;
+  /** Horodatage (ms) de la dernière sauvegarde locale exportée. */
+  lastBackupAt?: number;
+  /** Masquer le guide de démarrage rapide. */
+  onboardingDismissed?: boolean;
 };
 
 const KEY = 'sequentia.settings';
@@ -23,7 +68,19 @@ const defaults = (): Settings => ({
   modelSecours: '', // essayé quand le modèle principal reste surchargé (vide : pas de secours)
   modeleActif: 'principal', // lequel des deux passe en premier ; l'autre sert de repli
   maxPerMinute: 5, maxPerDay: 100, lotPages: 5,
-  theme: 'd', mode: 'auto', themeOverrides: {}, ficheCouleurs: DEFAULT_COULEURS, fichePolices: DEFAULT_POLICES, ficheTailles: DEFAULT_TAILLES, generationDistante: false,
+  theme: 'd', mode: 'auto', themeOverrides: {},
+  uiStyle: 'studio',
+  uiBg: 'aurore',
+  appLogo: DEFAULT_APP_LOGO,
+  ficheCouleurs: DEFAULT_COULEURS,
+  fichePolices: DEFAULT_POLICES,
+  ficheTailles: DEFAULT_TAILLES,
+  ficheTypoExtra: DEFAULT_TYPO_EXTRA,
+  ficheLayout: DEFAULT_LAYOUT,
+  ficheProfils: [],
+  generationDistante: false,
+  modeAvance: false,
+  onboardingDismissed: false,
 });
 
 let memory: string | null = null; // repli si localStorage est indisponible
@@ -34,7 +91,13 @@ export function getSettings(): Settings {
   try {
     const raw = readRaw();
     const parsed: unknown = raw ? JSON.parse(raw) : {};
-    return { ...defaults(), ...(parsed && typeof parsed === 'object' ? (parsed as Partial<Settings>) : {}) };
+    const obj = parsed && typeof parsed === 'object' ? (parsed as Partial<Settings>) : {};
+    const hasLegacyGithub = Boolean(obj.githubToken && obj.owner && obj.repo);
+    return {
+      ...defaults(),
+      ...obj,
+      modeAvance: obj.modeAvance ?? hasLegacyGithub,
+    };
   } catch {
     return defaults();
   }

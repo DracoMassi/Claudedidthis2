@@ -3,9 +3,12 @@ import { styleFromSettings, type FicheStyle } from '../lib/render/style';
 import { getAvailableFonts } from '../lib/render/typo';
 import { getSettings } from '../lib/storage/settings';
 
-const read = () => { const s = getSettings(); return JSON.stringify([s.ficheCouleurs, s.fichePolices, s.ficheTailles]); };
+const read = () => {
+  const s = getSettings();
+  return JSON.stringify([s.ficheCouleurs, s.fichePolices, s.ficheTailles, s.ficheTypoExtra, s.ficheLayout]);
+};
 
-/** Couleurs, polices et tailles des fiches choisies dans les réglages, mises à jour dès qu'elles changent (aperçu, export). */
+/** Couleurs, dégradés, polices, typographie avancée et mise en page des fiches (aperçu et exports). */
 export function useFicheStyle(): FicheStyle {
   const [key, setKey] = useState(read);
   useEffect(() => {
@@ -16,7 +19,7 @@ export function useFicheStyle(): FicheStyle {
   return useMemo(() => styleFromSettings(getSettings()), [key]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** Familles de polices chargées depuis le dépôt. */
+/** Familles de polices chargées (dépôt GitHub + polices importées localement). */
 export function useAvailableFonts(): string[] {
   const [list, setList] = useState(getAvailableFonts);
   useEffect(() => {

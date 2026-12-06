@@ -1,46 +1,62 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import AnkiDeck from './ui/AnkiDeck';
+import AppLogo from './ui/AppLogo';
 import Cours from './ui/Cours';
 import Generate from './ui/Generate';
 import JobBar, { tabOfJob } from './ui/JobBar';
+import OfflineIndicator from './ui/OfflineIndicator';
+import OnboardingCard from './ui/OnboardingCard';
+import PWAInstallButton from './ui/PWAInstallButton';
 import { reconcile } from './ui/remoteJob';
 import { useJobs } from './ui/useJobs';
 import { EMPTY_REFS, loadRefs, mergeRef, refFromFiche, saveRefs, type Ref, type RefSet } from './lib/generate/refs';
 import Library from './ui/Library';
 import Review from './ui/Review';
 import { slugify } from './lib/slug';
+import { createBackup, formatBackupAge } from './lib/storage/backup';
 import type { Brief, Fiche } from './lib/types';
 import type { Draft } from './lib/storage/db';
 import Settings from './ui/Settings';
-import { useDb, useRepo } from './ui/hooks';
+import { useCorpus, useDb, useRepo } from './ui/hooks';
 import { Notice, PageHead } from './ui/kit';
 import { getSettings } from './lib/storage/settings';
 
-export const ENTREES = ['Générer', 'Relire', 'Bibliothèque', 'Cours', 'Réglages'] as const;
+export const ENTREES = ['Générer', 'Relire', 'Bibliothèque', 'Réviser', 'Cours', 'Réglages'] as const;
 export type Entree = (typeof ENTREES)[number];
 
 const LEAD: Record<Entree, string> = {
-  Générer: 'Décris le sujet, Gemini écrit la fiche et la contrôle jusqu’à 4 fois avant de te la rendre.',
-  Relire: 'Corrige les blocs, coche la checklist, puis valide : la fiche est enregistrée dans ton dépôt.',
-  Bibliothèque: 'Retrouve tes fiches et tes cours, puis exporte-les en PDF ou en image.',
-  Cours: 'Transforme un PDF, des photos ou du texte en cours Markdown, vérifié page par page.',
-  Réglages: 'Connecte ton dépôt GitHub et Gemini, puis règle l’apparence.',
+  Générer: 'Décris le sujet, Gemini écrit la fiche et la vérifie jusqu’à 4 fois avant de te la rendre.',
+  Relire: 'Réorganise les blocs visuellement, corrige les textes et coche la liste de contrôle avant d’enregistrer.',
+  Bibliothèque: 'Retrouve tes fiches et tes cours sur cet appareil, puis exporte-les en PDF, PNG ou vers Drive.',
+  Réviser: 'Mémorise définitions, théorèmes, formules et QCM grâce à la répétition espacée façon Anki.',
+  Cours: 'Transforme un PDF, des photos ou du texte en cours structuré, vérifié page par page.',
+  Réglages: 'Ajoute ta clé Gemini, synchronise ton espace et personnalise le style comme le logo de l’appli.',
 };
 
 export default function App() {
   const [entree, setEntree] = useState<Entree>('Générer');
   const repo = useRepo();
   const db = useDb();
+  const corpus = useCorpus(db, repo);
   const [redo, setRedo] = useState<Brief | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editPath, setEditPath] = useState<string | null>(null);
+  const [ankiFiche, setAnkiFiche] = useState<string | null>(null);
   const [nbDrafts, setNbDrafts] = useState(0);
+  const [localItemsCount, setLocalItemsCount] = useState(0);
   const [refs, setRefs] = useState<RefSet>(EMPTY_REFS);
   const jobs = useJobs();
   const active = Object.values(jobs).find((j) => j && (j.state === 'running' || j.state === 'waiting'));
   const [, setTick] = useState(0);
+  const [backupDismissed, setBackupDismissed] = useState(false);
   const quadrille = entree !== 'Relire';
 
-  useEffect(() => { if (db) void db.listDrafts().then((l) => setNbDrafts(l.length)); }, [db, entree]);
+  const refreshCounts = useCallback(() => {
+    if (db) void db.listDrafts().then((l) => setNbDrafts(l.length));
+    if (corpus) void corpus.countLocalItems().then((c) => setLocalItemsCount(c.fiches + c.cours));
+  }, [db, corpus]);
+
+  useEffect(() => { refreshCounts(); }, [refreshCounts, entree]);
   useEffect(() => {
     const f = () => setTick((n) => n + 1);
     window.addEventListener('sequentia-settings-changed', f);
@@ -78,12 +94,42 @@ export default function App() {
     setEntree('Générer');
   };
 
+  const quickBackup = async () => {
+    if (!db) return;
+    const bundle = await createBackup(db);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `sequentia-sauvegarde-${stamp}.sequentia.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    setTick((n) => n + 1);
+  };
+
   const s = getSettings();
-  const manque = !repo ? 'ton jeton GitHub et ton dépôt' : !s.geminiKey ? 'ta clé Gemini' : '';
+  const hasGemini = !!s.geminiKey.trim();
+  const showOnboarding = !s.onboardingDismissed && !repo && (!hasGemini || localItemsCount === 0) && entree !== 'Réglages';
+  const backupAge = formatBackupAge(s.lastBackupAt);
+  const showBackupReminder = !backupDismissed && !repo && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
+  const needsGeminiNotice = !hasGemini && (entree === 'Générer' || entree === 'Cours') && s.onboardingDismissed;
+
+  const useClassicGrid = s.uiStyle === 'classique' ? quadrille : s.uiBg === 'quadrille' && quadrille;
+  const effectiveBg = !quadrille ? 'papier' : s.uiBg;
 
   return (
-    <div className={`app${quadrille ? ' grid-bg' : ''}`}>
-      <div className="topbar"><div className="logo">sequentia</div></div>
+    <div
+      className={`app${useClassicGrid ? ' grid-bg' : ''}`}
+      data-ui-style={s.uiStyle}
+      data-ui-bg={effectiveBg}
+    >
+      <div className="topbar">
+        <AppLogo config={s.appLogo} />
+        <div className="topbar-actions">
+          <OfflineIndicator />
+          <PWAInstallButton compact />
+        </div>
+      </div>
       <nav className="nav" aria-label="Navigation">
         {ENTREES.map((e) => (
           <button key={e} aria-current={e === entree ? 'page' : undefined} onClick={() => setEntree(e)}>
@@ -96,16 +142,40 @@ export default function App() {
       <JobBar entree={entree} onGo={setEntree} />
       <main className="screen" key={entree}>
         <PageHead title={entree} lead={LEAD[entree]} />
-        {manque && entree !== 'Réglages' && (
+        {showOnboarding && (
+          <OnboardingCard
+            hasGemini={hasGemini}
+            hasContent={localItemsCount > 0}
+            corpus={corpus}
+            onGoSettings={() => setEntree('Réglages')}
+            onGoCours={() => setEntree('Cours')}
+            onGoLibrary={() => { refreshCounts(); setEntree('Bibliothèque'); }}
+            onDismiss={() => setTick((n) => n + 1)}
+          />
+        )}
+        {needsGeminiNotice && (
           <Notice action={<button className="btn" onClick={() => setEntree('Réglages')}>Ouvrir les réglages</button>}>
-            Il manque {manque} pour que l’app fonctionne.
+            Ajoute ta clé Gemini dans Réglages pour générer des fiches ou transcrire tes cours.
           </Notice>
         )}
-        {entree === 'Réglages' ? <Settings />
+        {showBackupReminder && (
+          <Notice
+            action={(
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <button className="btn" onClick={() => void quickBackup()}>Exporter ma sauvegarde</button>
+                <button className="btn ghost" onClick={() => setBackupDismissed(true)}>Plus tard</button>
+              </div>
+            )}
+          >
+            {backupAge.label} — pense à exporter ton espace pour protéger tes fiches sur cet appareil.
+          </Notice>
+        )}
+        {entree === 'Réglages' ? <Settings db={db} />
           : entree === 'Cours' ? <Cours repo={repo} db={db} />
+          : entree === 'Réviser' ? <AnkiDeck repo={repo} db={db} initialFichePath={ankiFiche} onGoLibrary={() => setEntree('Bibliothèque')} />
           : entree === 'Relire' ? <Review repo={repo} db={db} draft={draft} path={editPath} onGoto={(e) => setEntree(e)} onDraftChange={setDraft} onGenerateFrom={generateFrom} />
           : entree === 'Générer' ? <Generate repo={repo} db={db} initialBrief={redo} refs={refs} onRefsChange={changeRefs} onGoLibrary={() => setEntree('Bibliothèque')} onOpenDraft={(d) => { setDraft(d); setEditPath(null); setEntree('Relire'); }} />
-          : <Library repo={repo} db={db} onEdit={(p) => { setEditPath(p); setDraft(null); setEntree('Relire'); }} onRedo={(b) => { setRedo(b); setEntree('Générer'); }} onSendRefs={sendRef} />}
+          : <Library repo={repo} db={db} onEdit={(p) => { setEditPath(p); setDraft(null); setEntree('Relire'); }} onStudy={(p) => { setAnkiFiche(p); setEntree('Réviser'); }} onRedo={(b) => { setRedo(b); setEntree('Générer'); }} onSendRefs={sendRef} />}
       </main>
     </div>
   );

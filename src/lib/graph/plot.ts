@@ -31,8 +31,11 @@ export function niceStep(range: number, cible = 8): number {
 }
 
 const dash = (s?: string) => (s === 'tirets' ? ' stroke-dasharray="14 9"' : s === 'pointilles' ? ' stroke-dasharray="2 9" stroke-linecap="round"' : '');
-/** 1re courbe : couleur des titres de la palette ; les suivantes : teintes bien distinctes (noir, bleu, gris). */
-const couleur = (i: number, pal: FichePalette) => (i === 0 ? pal.titre : NEUTRES[(i - 1) % NEUTRES.length]);
+let gradSeq = 0;
+
+/** 1re courbe : couleur (ou dégradé) des titres de la palette ; les suivantes : teintes bien distinctes (noir, bleu, gris). */
+const couleur = (i: number, pal: FichePalette, gradId?: string) =>
+  i === 0 ? (gradId ? `url(#${gradId})` : pal.titre) : NEUTRES[(i - 1) % NEUTRES.length];
 
 /** Problèmes d'un bloc graphe (pour la validation et le tour de correction de Gemini). */
 export function graphProblems(b: Graphe): string[] {
@@ -127,6 +130,11 @@ export function graphToSvg(b: Graphe, pal: FichePalette = DEFAULT_PALETTE): stri
   const tx = ticks(ax, pasX), ty = ticks(ay, pasY);
   const x0 = ax.min <= 0 && ax.max >= 0 ? sx(0) : ML, y0 = ay.min <= 0 && ay.max >= 0 ? sy(0) : MT + PH;
   const g: string[] = [];
+  const gradId = pal.gradient ? `seq-g-${++gradSeq}` : undefined;
+  if (gradId) {
+    const fin = pal.titreFin ?? pal.sousTitre;
+    g.push(`<defs><linearGradient id="${gradId}" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="${esc(pal.titre)}"/><stop offset="100%" stop-color="${esc(fin)}"/></linearGradient></defs>`);
+  }
   if (b.axes.grille !== false) {
     for (const v of tx) g.push(`<line x1="${n2(sx(v))}" y1="${MT}" x2="${n2(sx(v))}" y2="${MT + PH}" stroke="#D9D9D9" stroke-width="1"/>`);
     for (const v of ty) g.push(`<line x1="${ML}" y1="${n2(sy(v))}" x2="${ML + PW}" y2="${n2(sy(v))}" stroke="#D9D9D9" stroke-width="1"/>`);
@@ -143,7 +151,7 @@ export function graphToSvg(b: Graphe, pal: FichePalette = DEFAULT_PALETTE): stri
         if (!Number.isFinite(yh) || !Number.isFinite(yl)) continue;
         hi.push(`${n2(sx(x))},${n2(sy(clampY(yh)))}`); lo.unshift(`${n2(sx(x))},${n2(sy(clampY(yl)))}`);
       }
-      if (hi.length > 1) g.push(`<polygon points="${[...hi, ...lo].join(' ')}" fill="${couleur(i, pal)}" fill-opacity="0.18" stroke="none"/>`);
+      if (hi.length > 1) g.push(`<polygon points="${[...hi, ...lo].join(' ')}" fill="${couleur(i, pal, gradId)}" fill-opacity="0.18" stroke="none"/>`);
     } catch { /* expression invalide : signalée par graphProblems */ }
   });
   // axes (en dernier sous les courbes) + graduations
@@ -171,7 +179,8 @@ export function graphToSvg(b: Graphe, pal: FichePalette = DEFAULT_PALETTE): stri
     try {
       const f = compile(c.expr);
       const [d0, d1] = c.domaine ?? [ax.min, ax.max];
-      const col = couleur(i, pal);
+      const col = couleur(i, pal, gradId);
+      const labelCol = i === 0 ? pal.titre : col;
       for (const d of curvePaths(f, Math.max(d0, ax.min), Math.min(d1, ax.max), ay.min, ay.max, (q) => `${n2(sx(q.x))},${n2(sy(q.y))}`)) {
         g.push(`<path d="${d}" fill="none" stroke="${col}" stroke-width="4.5" stroke-linejoin="round"${dash(c.style)}/>`);
       }
@@ -183,7 +192,7 @@ export function graphToSvg(b: Graphe, pal: FichePalette = DEFAULT_PALETTE): stri
           let ly = Math.min(MT + PH - 6, Math.max(MT + 22, sy(clampY(ye)) - 12));
           if (Math.abs(ly - dernierLabelY) < 28) ly = dernierLabelY + 28;
           dernierLabelY = ly;
-          g.push(`<text x="${n2(ML + PW - 10)}" y="${n2(ly)}" font-size="26" font-weight="700" text-anchor="end" fill="${col}">${esc(c.label)}</text>`);
+          g.push(`<text x="${n2(ML + PW - 10)}" y="${n2(ly)}" font-size="26" font-weight="700" text-anchor="end" fill="${labelCol}">${esc(c.label)}</text>`);
         }
       }
     } catch { /* expression invalide : signalée par graphProblems */ }

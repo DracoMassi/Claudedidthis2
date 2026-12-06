@@ -13,6 +13,7 @@
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
     "ajv": "^8.20.0",
+    "firebase": "^13.4.0",
     "katex": "^0.16.9",
     "modern-screenshot": "^4.7.0",
     "pdf-lib": "^1.17.1",
@@ -31,6 +32,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
+    "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.0.5"
   }
 }

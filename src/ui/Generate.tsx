@@ -12,6 +12,7 @@ import type { Brief } from '../lib/types';
 import { AttemptLog } from './status';
 import { TextArea, SelectField, TextField } from './Field';
 import { FxButton } from './fx';
+import { useCorpus } from './hooks';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
@@ -51,6 +52,7 @@ export function downloadText(name: string, text: string): void {
 }
 
 export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary }: Props) {
+  const corpus = useCorpus(db, repo);
   const [f, setF] = useState<Form>(EMPTY);
   const [msg, setMsg] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -67,7 +69,9 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const rMine = rjob && (rjob.tab ?? 'Générer') === 'Générer' ? rjob : undefined;
   const rActive = !!rMine && (rMine.state === 'running' || rMine.state === 'waiting');
   const busy = localBusy || rActive;
-  const [remote, setRemote] = useState(() => getSettings().generationDistante);
+  const settings = getSettings();
+  const canRemote = settings.modeAvance && !!repo;
+  const [remote, setRemote] = useState(() => settings.modeAvance && settings.generationDistante);
   const termine = (j?: typeof job) => (j && (j.state === 'done' || j.state === 'error') && !j.dismissed ? j : null);
   const finished = termine(job) ?? termine(rMine);
   const problems = finished?.problems ?? [];
@@ -92,7 +96,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const importJson = async (file: File | undefined) => {
     if (!file) return;
     let text = '';
-    try { text = await file.text(); JSON.parse(text); } catch { setMsg("Ce fichier n'est pas un JSON valide"); return; }
+    try { text = await file.text(); JSON.parse(text); } catch { setMsg("Ce fichier n'est pas lisible comme fiche ou modèle"); return; }
     const data = JSON.parse(text) as unknown;
     if (Array.isArray(data) || (typeof data === 'object' && data !== null && 'pages' in data)) {
       try {
@@ -114,21 +118,22 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     } catch (e) { setMsg((e as Error).message); }
   };
 
-  /** Enregistre un JSON comme brouillon, valide ou non : rien n'est écrit sur GitHub tant qu'on ne valide pas. */
+  /** Enregistre un brouillon sur l'appareil, valide ou non : rien n'est publié tant qu'on ne valide pas. */
   const addDraft = async (text: string) => {
     if (!db) { setMsg('La base locale n’est pas prête'); return; }
     const d = draftFromJson(text);
     await db.putDraft(d);
     await refresh();
-    setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'JSON enregistré comme brouillon incomplet : corrige-le dans Relire');
+    setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'Contenu enregistré comme brouillon incomplet : corrige-le dans Relire');
   };
 
   const run = async () => {
     const s = getSettings();
-    if (!remote && !s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
-    if (!repo || !db) { setMsg('Ajoute ton jeton GitHub, le propriétaire et le nom du dépôt dans Réglages'); return; }
+    const useRemote = canRemote && remote;
+    if (!useRemote && !s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
+    if (!db || !corpus) { setMsg('La base locale est en cours de chargement, réessaie dans un instant.'); return; }
     if (!f.sujet.trim() || !f.chapitre.trim()) { setMsg('Renseigne au moins le chapitre et le sujet'); return; }
-    if (remote) {
+    if (useRemote && repo) {
       if (isActive('remote')) { setMsg('Une tâche GitHub est déjà en cours'); return; }
       setMsg('');
       void sendRemote({ repo, db, spec: generateSpec(toBrief(f), refs) });
@@ -136,7 +141,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     }
     if (isRunning('generate')) { setMsg('Une génération est déjà en cours'); return; }
     setMsg('');
-    void runGenerate({ repo, db, brief: toBrief(f), refs });
+    void runGenerate({ repo: corpus, db, brief: toBrief(f), refs });
   };
 
   const MATIERES = ['maths', 'physique', 'chimie', 'si', 'philosophie', 'histoire'];
@@ -243,12 +248,14 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
         </details>
       )}
 
-      <div className="modelrow grid2">
+      <div className={canRemote ? 'modelrow grid2' : 'modelrow'}>
         <ModelSwitch compact />
-        <SelectField label="Où générer" value={remote ? 'github' : 'local'} onChange={(e) => { const v = e.target.value === 'github'; setRemote(v); saveSettings({ generationDistante: v }); }}>
-          <option value="local">Sur cet appareil</option>
-          <option value="github">Sur GitHub (arrière-plan : tu peux quitter l’appli)</option>
-        </SelectField>
+        {canRemote && (
+          <SelectField label="Où générer" value={remote ? 'github' : 'local'} onChange={(e) => { const v = e.target.value === 'github'; setRemote(v); saveSettings({ generationDistante: v }); }}>
+            <option value="local">Sur cet appareil</option>
+            <option value="github">Sur GitHub (arrière-plan : tu peux quitter l’appli)</option>
+          </SelectField>
+        )}
       </div>
       <div className="actionbar">
         <div className="grow">
@@ -260,7 +267,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
           ) : pret ? <Quota used={used} /> : <span>Renseigne le chapitre et le sujet pour lancer la génération.</span>}
         </div>
         <div className="btns">
-          <FxButton fx="magnetic" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>{busy ? 'Génération en cours…' : remote ? 'Envoyer à GitHub' : 'Générer la fiche'}</FxButton>
+          <FxButton fx="magnetic" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>{busy ? 'Génération en cours…' : canRemote && remote ? 'Envoyer à GitHub' : 'Générer la fiche'}</FxButton>
         </div>
       </div>
       <AttemptLog refreshKey={`${notice}|${job?.state}|${job?.step}`} />
@@ -268,11 +275,11 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
       <h2 className="h2">Brouillons <small>{drafts.length > 0 ? `${drafts.length} à relire` : ''}</small></h2>
       <div className="toolbar">
         <label className="btn ghost" style={{ cursor: 'pointer' }}>
-          Importer un JSON de fiche
+          Importer une fiche sauvegardée
           <input type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await addDraft(await f.text()); }} />
         </label>
       </div>
-      {drafts.length === 0 && <Empty title="Aucun brouillon">Les fiches générées arrivent ici, prêtes à être relues avant d’être validées.</Empty>}
+      {drafts.length === 0 && <Empty title="Aucun brouillon">Les fiches générées arrivent ici, prêtes à être relues avant d’être ajoutées à ton espace.</Empty>}
       <ul className="rows">
         {drafts.map((d) => (
           <li key={d.id} className="rowcard">
@@ -282,7 +289,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
             </div>
             <div className="acts">
               <button className="btn" onClick={() => onOpenDraft(d)}>Relire</button>
-              <button onClick={() => downloadText(`${d.id}.json`, exportDraft(d))}>Exporter le JSON</button>
+              <button onClick={() => downloadText(`${d.id}.json`, exportDraft(d))}>Exporter</button>
               <button onClick={async () => { await db?.deleteDraft(d.id); await refresh(); }}>Supprimer</button>
             </div>
           </li>

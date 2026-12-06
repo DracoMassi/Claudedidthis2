@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import '@fontsource-variable/inter';
 import 'katex/dist/katex.min.css';
 import './theme/theme.css';
@@ -7,10 +8,16 @@ import './theme/apple.css';
 import './theme/design.css';
 import App from './App';
 import { getSettings } from './lib/storage/settings';
+import { openDb } from './lib/storage/db';
+import { loadCustomFonts } from './lib/storage/fontsDb';
 import { GithubRepo } from './lib/github/repo';
 import { loadFonts } from './lib/github/fonts';
-import { setAvailableFonts } from './lib/render/typo';
+import { addAvailableFonts } from './lib/render/typo';
 import { applyTheme } from './theme/themes';
+
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -27,5 +34,6 @@ appliquer();
 mq.addEventListener('change', appliquer);
 window.addEventListener('sequentia-settings-changed', appliquer);
 
+void openDb().then((db) => loadCustomFonts(db));
 const cfg = getSettings();
-if (cfg.githubToken && cfg.owner && cfg.repo) void loadFonts(new GithubRepo(cfg.owner, cfg.repo, cfg.githubToken)).then((r) => setAvailableFonts(r.loaded));
+if (cfg.modeAvance && cfg.githubToken && cfg.owner && cfg.repo) void loadFonts(new GithubRepo(cfg.owner, cfg.repo, cfg.githubToken)).then((r) => addAvailableFonts(r.loaded));
