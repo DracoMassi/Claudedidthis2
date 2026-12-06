@@ -27,7 +27,7 @@ type Props = {
 };
 
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
-const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto', exhaustif: false };
+const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto' };
 type Form = typeof EMPTY;
 
 const toBrief = (f: Form): Brief => ({
@@ -35,12 +35,11 @@ const toBrief = (f: Form): Brief => ({
   format: f.format === 'post' ? 'post' : 'fiche', contenu_obligatoire: lines(f.contenu), pieges: lines(f.pieges),
   exemples: lines(f.exemples), nb_qcm: f.nbQcm, exclure: lines(f.exclure), ...(f.consignes ? { consignes: f.consignes } : {}),
   schemas: f.schemas === 'oui' || f.schemas === 'non' ? f.schemas : 'auto',
-  ...(f.exhaustif ? { exhaustif: true } : {}),
 });
 const fromBrief = (b: Brief): Form => ({
   matiere: b.matiere, niveau: b.niveau, chapitre: b.chapitre, sujet: b.sujet, format: b.format ?? 'fiche',
   contenu: (b.contenu_obligatoire ?? []).join('\n'), pieges: (b.pieges ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
-  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto', exhaustif: b.exhaustif === true,
+  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
 });
 
 export function downloadText(name: string, text: string): void {
@@ -221,16 +220,6 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
             </details>
           </Section>
         </div>
-
-        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', margin: '14px 0 6px', cursor: 'pointer' }}>
-          <input type="checkbox" style={{ marginTop: 4 }} checked={f.exhaustif} onChange={(e) => set('exhaustif', e.target.checked)} />
-          <span>
-            <strong>Mode exhaustif</strong>
-            <span style={{ display: 'block', fontSize: '0.85em', opacity: 0.75 }}>
-              La fiche reprend tout le cours du chapitre (jusqu’à 8 pages), sans condenser. Le code vérifie qu’aucune section du cours ne manque ; la génération est plus longue.
-            </span>
-          </span>
-        </label>
 
         <details className="adv" open={!!(f.exclure || f.consignes)}>
           <summary>Options avancées</summary>

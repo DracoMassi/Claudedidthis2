@@ -20,7 +20,6 @@ import { buildBody } from '../src/lib/gemini/client';
 import { robustPost, type RobustCfg } from '../src/lib/gemini/robust';
 import type { RetryOpts } from '../src/lib/gemini/retry';
 import { buildPrompt } from '../src/lib/generate/context';
-import { withCoverage } from '../src/lib/generate/coverage';
 import { MAX_TOURS, generateFiche } from '../src/lib/generate/loop';
 import { loadSources } from '../src/lib/generate/sources';
 import type { GithubRepo } from '../src/lib/github/repo';
@@ -31,7 +30,6 @@ import schema from '../src/lib/schema/schema.json';
 import { validateFiche } from '../src/lib/schema/validate';
 import type { Db, Draft } from '../src/lib/storage/db';
 import { putDraftFrom } from '../src/ui/draftFrom';
-import { renderFigures } from './figures';
 
 class Cancelled extends Error {}
 
@@ -92,10 +90,10 @@ export async function runJob(o: RunOpts): Promise<JobStatus> {
       if (!brief) throw new Error('job.json : brief manquant');
       status({ etat: 'en_cours', etape: 'Lecture du dépôt : charte, exemples et cours…', step: 1, steps: 3 });
       const src = await loadSources(new FsRepo(o.contentDir) as unknown as GithubRepo, memDb(), brief);
-      const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief, refs: spec.refs, figures: true });
+      const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief, refs: spec.refs });
       let tour = 0;
       let annule = false; // generateFiche garde toute erreur du modèle comme résultat : on mémorise l'annulation à part
-      const result = await generateFiche(brief, prompt, withCoverage({
+      const result = await generateFiche(brief, prompt, {
         llm: async (messages) => {
           if (cancelled()) { annule = true; throw new Cancelled(); }
           status({ etat: 'en_cours', etape: `Tour ${++tour} sur ${MAX_TOURS} : envoi à Gemini (${models[0]})`, step: 2, steps: 3 });
@@ -104,8 +102,7 @@ export async function runJob(o: RunOpts): Promise<JobStatus> {
         validate: validateFiche,
         lint: lintLatex,
         render: (f) => ({ katexErrors: renderFiche(document.createElement('div'), f).katexErrors, overflow: [] }),
-        figures: (f) => { status({ etat: 'en_cours', etape: 'Rendu des figures (matplotlib, Graphviz)…', step: 2, steps: 3 }); return renderFigures(f); },
-      }, brief, src.sections), Math.min(MAX_TOURS, spec.options?.tours || MAX_TOURS));
+      }, Math.min(MAX_TOURS, spec.options?.tours || MAX_TOURS));
       if (annule) throw new Cancelled();
       let draft: Draft | undefined;
       await putDraftFrom({ putDraft: async (d: Draft) => { draft = d; } } as unknown as Db, brief, result);

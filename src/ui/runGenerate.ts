@@ -1,5 +1,4 @@
 import { buildPrompt } from '../lib/generate/context';
-import { withCoverage } from '../lib/generate/coverage';
 import { MAX_TOURS, generateFiche } from '../lib/generate/loop';
 import type { RefSet } from '../lib/generate/refs';
 import { loadSources } from '../lib/generate/sources';
@@ -28,12 +27,12 @@ export async function runGenerate(o: { repo: GithubRepo; db: Db; brief: Brief; r
     catch (e) { finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e, { source: 'github' }) }); return true; }
     const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief: o.brief, refs: o.refs });
     updateJob('generate', { step: 1, message: 'Préparation de la requête…' });
-    const result = await generateFiche(o.brief, prompt, withCoverage(makeGenerateDeps(
+    const result = await generateFiche(o.brief, prompt, makeGenerateDeps(
       s, prompt.system,
       (n) => updateJob('generate', { step: n }),
       (e) => updateJob('generate', { message: e.message }),
       (m) => updateJob('generate', { message: m }),
-    ), o.brief, src.sections));
+    ));
     await putDraftFrom(o.db, o.brief, result);
     const message = result.error ? messageFor(result.error)
       : !result.ok ? "La fiche n'a pas passé tous les contrôles. Le dernier essai est gardé dans les brouillons"
