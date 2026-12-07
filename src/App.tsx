@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import AnkiDeck from './ui/AnkiDeck';
+import AnkiDeck, { type AnkiPrefillTarget } from './ui/AnkiDeck';
 import AppLogo from './ui/AppLogo';
-import Cours from './ui/Cours';
+import Cours, { type CoursEditSeed } from './ui/Cours';
 import Generate from './ui/Generate';
 import JobBar, { tabOfJob } from './ui/JobBar';
 import OfflineIndicator from './ui/OfflineIndicator';
@@ -28,8 +28,8 @@ const LEAD: Record<Entree, string> = {
   Générer: 'Décris le sujet, Gemini écrit la fiche et la vérifie jusqu’à 4 fois avant de te la rendre.',
   Relire: 'Réorganise les blocs visuellement, corrige les textes et coche la liste de contrôle avant d’enregistrer.',
   Bibliothèque: 'Retrouve tes fiches et tes cours sur cet appareil, puis exporte-les en PDF, PNG ou vers Drive.',
-  Réviser: 'Mémorise définitions, théorèmes, formules et QCM grâce à la répétition espacée façon Anki.',
-  Cours: 'Transforme un PDF, des photos ou du texte en cours structuré, vérifié page par page.',
+  Réviser: 'Glisse un document, scanne un cours ou choisis une fiche, puis paramètre le nombre et le type de cartes à réviser.',
+  Cours: 'Transforme un PDF, un scan ou des photos en cours structuré, vérifié page par page et exportable en PDF.',
   Réglages: 'Ajoute ta clé Gemini, synchronise ton espace et personnalise le style comme le logo de l’appli.',
 };
 
@@ -41,7 +41,8 @@ export default function App() {
   const [redo, setRedo] = useState<Brief | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editPath, setEditPath] = useState<string | null>(null);
-  const [ankiFiche, setAnkiFiche] = useState<string | null>(null);
+  const [coursEdit, setCoursEdit] = useState<CoursEditSeed | null>(null);
+  const [ankiTarget, setAnkiTarget] = useState<AnkiPrefillTarget | null>(null);
   const [nbDrafts, setNbDrafts] = useState(0);
   const [localItemsCount, setLocalItemsCount] = useState(0);
   const [refs, setRefs] = useState<RefSet>(EMPTY_REFS);
@@ -171,11 +172,11 @@ export default function App() {
           </Notice>
         )}
         {entree === 'Réglages' ? <Settings db={db} />
-          : entree === 'Cours' ? <Cours repo={repo} db={db} />
-          : entree === 'Réviser' ? <AnkiDeck repo={repo} db={db} initialFichePath={ankiFiche} onGoLibrary={() => setEntree('Bibliothèque')} />
+          : entree === 'Cours' ? <Cours repo={repo} db={db} initialEdit={coursEdit} onEditConsumed={() => setCoursEdit(null)} onCreateAnki={(c) => { setAnkiTarget(c); setEntree('Réviser'); }} />
+          : entree === 'Réviser' ? <AnkiDeck repo={repo} db={db} initialTarget={ankiTarget} onGoLibrary={() => setEntree('Bibliothèque')} />
           : entree === 'Relire' ? <Review repo={repo} db={db} draft={draft} path={editPath} onGoto={(e) => setEntree(e)} onDraftChange={setDraft} onGenerateFrom={generateFrom} />
           : entree === 'Générer' ? <Generate repo={repo} db={db} initialBrief={redo} refs={refs} onRefsChange={changeRefs} onGoLibrary={() => setEntree('Bibliothèque')} onOpenDraft={(d) => { setDraft(d); setEditPath(null); setEntree('Relire'); }} />
-          : <Library repo={repo} db={db} onEdit={(p) => { setEditPath(p); setDraft(null); setEntree('Relire'); }} onStudy={(p) => { setAnkiFiche(p); setEntree('Réviser'); }} onRedo={(b) => { setRedo(b); setEntree('Générer'); }} onSendRefs={sendRef} />}
+          : <Library repo={repo} db={db} onEdit={(p) => { setEditPath(p); setDraft(null); setEntree('Relire'); }} onEditCours={(seed) => { setCoursEdit(seed); setEntree('Cours'); }} onStudy={(p) => { setAnkiTarget({ path: p }); setEntree('Réviser'); }} onRedo={(b) => { setRedo(b); setEntree('Générer'); }} onSendRefs={sendRef} />}
       </main>
     </div>
   );

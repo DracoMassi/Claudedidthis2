@@ -1,6 +1,8 @@
+import { toBase64 } from '../bytes';
 import { AuthError, BlockedError, NetworkError, RateLimitError, ServerBusyError } from '../errors';
 
-export type Msg = { role: 'user' | 'model'; text: string };
+export type GeminiFilePart = { mime: string; data: Uint8Array };
+export type Msg = { role: 'user' | 'model'; text: string; files?: GeminiFilePart[] };
 export type GeminiResult = { text: string; finishReason?: string };
 
 /** Statuts qui signalent une surcharge ou une panne passagère : on réessaie. */
@@ -62,7 +64,13 @@ export async function postGemini(o: PostOpts): Promise<string> {
 export function buildBody(system: string, messages: Msg[]): unknown {
   return {
     systemInstruction: { parts: [{ text: system }] },
-    contents: messages.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
+    contents: messages.map((m) => ({
+      role: m.role,
+      parts: [
+        ...(m.files?.length ? m.files.map((f) => ({ inlineData: { mimeType: f.mime, data: toBase64(f.data) } })) : []),
+        { text: m.text },
+      ],
+    })),
     generationConfig: { responseMimeType: 'application/json', temperature: 0.3 },
   };
 }

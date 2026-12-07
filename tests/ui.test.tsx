@@ -36,7 +36,7 @@ describe('theme.css, index.html CSP & thèmes de l’interface', () => {
     const m = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/);
     expect(m).not.toBeNull();
     const connect = m![1].split(';').map((s) => s.trim()).find((s) => s.startsWith('connect-src'));
-    expect(connect).toBe('connect-src https://api.github.com https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com');
+    expect(connect).toBe("connect-src 'self' data: blob: https://api.github.com https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com");
     expect(html).not.toMatch(/<script[^>]+src="https?:/);
   });
 

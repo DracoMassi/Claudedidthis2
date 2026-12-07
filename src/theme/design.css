@@ -513,3 +513,298 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
     animation: none !important;
   }
 }
+
+/* ───────── Studio Réviser à la demande & Scanner iPhone ───────── */
+.anki-studio { border-top: 1px solid var(--hair); padding-top: 16px; }
+.anki-dropzone { border-radius: var(--r-field); padding: 4px; transition: background-color var(--dur-fast) var(--ease-apple), outline-color var(--dur-fast); outline: 2px solid transparent; }
+.anki-dropzone.is-dragging { background: color-mix(in srgb, var(--accent) 7%, transparent); outline: 2px dashed var(--accent); }
+.anki-scan-btn { width: 100%; text-align: left; justify-content: flex-start; --b: transparent; --f: var(--text); min-height: 0; border-radius: var(--r-field); }
+.anki-scan-btn:hover { --b: color-mix(in srgb, var(--accent) 5%, transparent); filter: none; }
+.anki-staged-files { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 10px 14px; border-radius: var(--r-field); background: var(--tint); font-size: 14px; }
+.anki-params-box { margin-top: 12px; padding: 14px 16px; border-radius: var(--r-field); border: 1px solid var(--hair); background: color-mix(in srgb, var(--page-bg) 48%, var(--card)); }
+.anki-count-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.anki-deck-meta-box { display: flex; align-items: center; padding: 8px 4px; }
+
+.scan-modal { max-width: 720px; max-height: 90vh; overflow-y: auto; }
+.scan-pages-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); margin-top: 16px; }
+.scan-page-card { display: grid; gap: 8px; padding: 10px; border-radius: var(--r-field); border: 1px solid var(--hair); background: var(--page-bg); }
+.scan-page-card img { width: 100%; height: 210px; object-fit: contain; border-radius: 8px; background: #fff; }
+.scan-page-foot { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.scan-page-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+
+/* ───────── Export PDF Cours rendu & Impression vectorielle ───────── */
+.cours-pdf-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 36px 54px 30px;
+  background: #ffffff;
+  color: #1b1b1b;
+  --text: #1b1b1b;
+  --card: #ffffff;
+  --page-bg: #f8f8fa;
+  --muted: #52525b;
+  --hair: rgba(0, 0, 0, .12);
+  --tint: rgba(0, 0, 0, .05);
+  --accent: #dd0033;
+  --accent-text: #dd0033;
+  --accent-dark: #7c011d;
+  --badge-bg: #f3d9df;
+  --success: #1f8a3b;
+  --danger: #d70015;
+  --warn: #a15c00;
+}
+.cours-pdf-head {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: #7c011d; padding-bottom: 10px; margin-bottom: 16px; border-bottom: 1px solid rgba(0, 0, 0, .12);
+}
+.cours-pdf-body { flex: 1 1 auto; overflow: hidden; font-size: 14px; line-height: 1.55; max-width: none; }
+.cours-pdf-body h1 { font-size: 24px; margin-bottom: 12px; }
+.cours-pdf-body h2 { font-size: 18px; margin: 18px 0 8px; }
+.cours-pdf-body h3 { font-size: 15.5px; margin: 14px 0 6px; }
+.cours-pdf-foot {
+  margin-top: auto; padding-top: 10px; border-top: 1px solid rgba(0, 0, 0, .09);
+  font-size: 11px; color: #52525b; text-align: right;
+}
+.cours-print-host { display: none; }
+@media print {
+  .cours-print-host { display: block !important; position: static !important; background: #ffffff; color: #1b1b1b; padding: 0; }
+  .cours-print-host, .cours-print-host * { visibility: visible !important; }
+  body:has(.cours-print-host) .app { display: none !important; }
+}
+
+/* ───────── Programme MPSI & Manuels de référence (Générer) ───────── */
+.gen-based-box { display: grid; gap: 12px; }
+.prog-box {
+  padding: 12px 14px;
+  border-radius: var(--r-field);
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page-bg) 42%, var(--card));
+}
+.check-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.check-row input[type="checkbox"] { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: var(--accent); }
+.ref-upload-bar { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.ref-doc-list { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 8px; }
+.ref-doc-row {
+  display: grid; gap: 8px; padding: 10px 12px;
+  border-radius: var(--r-field); border: 1px solid var(--hair); background: var(--card);
+}
+.ref-doc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ref-range-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-left: 28px; font-size: 13.5px; }
+.ref-range-row label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.ref-range-row input[type="number"] {
+  width: 68px; min-height: 34px; padding: 4px 8px;
+  border: 1.5px solid var(--sep); border-radius: 8px; background: var(--page-bg); color: var(--text);
+}
+
+/* ───────── Scanner : Recadrage 4 coins & Compression ───────── */
+.scan-controls-grid { display: grid; gap: 12px; margin-top: 14px; }
+.scan-crop-panel {
+  margin-top: 14px; padding: 14px; border-radius: var(--r-field);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--hair));
+  background: color-mix(in srgb, var(--page-bg) 55%, var(--card));
+}
+.scan-crop-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.scan-crop-wrap {
+  position: relative; width: 100%; max-width: 440px; margin: 0 auto;
+  user-select: none; touch-action: none; border-radius: 8px; overflow: hidden;
+  background: #141416;
+}
+.scan-crop-wrap img { display: block; width: 100%; height: auto; pointer-events: none; }
+.scan-crop-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.scan-crop-poly {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+  stroke: var(--accent);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 1.2;
+}
+.scan-crop-handle {
+  position: absolute; width: 26px; height: 26px; min-height: 26px; min-width: 26px; padding: 0;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  --b: var(--accent); --f: #fff; border: 2.5px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  cursor: grab; touch-action: none;
+}
+.scan-crop-handle:active { cursor: grabbing; transform: translate(-50%, -50%) scale(1.12); }
+
+/* ───────── Éditeur Split-Screen Cours ───────── */
+.cours-mobile-tabs { display: flex; margin-bottom: 12px; }
+.cours-editor-split { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.cours-edit-pane { display: grid; gap: 12px; }
+.cours-insert-bar { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
+.cours-md-label { display: grid; gap: 6px; }
+.cours-md-label > span { font-size: 13px; font-weight: 600; color: var(--muted); }
+.cours-md-textarea {
+  width: 100%; min-height: 380px; padding: 14px; resize: vertical;
+  border-radius: var(--r-field); border: 1.5px solid var(--sep);
+  background: color-mix(in srgb, var(--page-bg) 35%, var(--card));
+  color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 14px; line-height: 1.55;
+}
+.cours-live-pane { position: sticky; top: 16px; display: grid; gap: 12px; max-height: calc(100vh - 32px); overflow: auto; }
+.cours-live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.cours-live-preview { min-height: 260px; }
+
+@media (min-width: 960px) {
+  .cours-mobile-tabs { display: none; }
+}
+@media (max-width: 959px) {
+  .cours-editor-split { grid-template-columns: minmax(0, 1fr); }
+  .cours-live-pane { position: static; max-height: none; }
+  .is-mobile-hidden { display: none !important; }
+  .cours-insert-bar {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .cours-insert-bar::-webkit-scrollbar { display: none; }
+  .cours-insert-bar > button { flex: 0 0 auto; white-space: nowrap; }
+}
+
+/* ───────── Scrollers fluides sur iOS (menus longs, listes, modales & barres horizontales) ───────── */
+.drive-modal-backdrop {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.drive-modal {
+  max-height: min(88dvh, 760px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.scan-modal {
+  max-height: 90dvh;
+}
+.scan-pages-grid {
+  max-height: min(420px, 46dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.libgrid {
+  max-height: min(480px, 54dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.rows {
+  max-height: min(480px, 56dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+
+.ref-doc-list {
+  max-height: min(320px, 42dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.adv .lots,
+.blockpicker .lots {
+  max-height: min(280px, 40dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.swatches {
+  max-height: min(320px, 42dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+
+.drive-file-list,
+.previewbox,
+.diff pre,
+.expert-live-pane,
+.cours-live-pane,
+.md-preview pre,
+.md-preview .md-table-wrap,
+.md-preview .katex-display,
+.cours-md-textarea {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 960px) {
+  .cours-live-pane { max-height: calc(100dvh - 32px); }
+  .expert-live-pane { max-height: calc(100dvh - 72px); }
+}
+
+.segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.segmented::-webkit-scrollbar { display: none; }
+.segmented button { flex: 0 0 auto; white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .segmented { flex-wrap: nowrap !important; }
+  .fit-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+  }
+  .fit-toolbar::-webkit-scrollbar { display: none; }
+  .fit-toolbar > * { flex: 0 0 auto; }
+}
+
+.libgrid,
+.rows,
+.ref-doc-list,
+.adv .lots,
+.blockpicker .lots,
+.swatches,
+.scan-pages-grid,
+.drive-file-list,
+.drive-modal,
+.cours-live-pane {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text) 24%, transparent) transparent;
+}
+.libgrid::-webkit-scrollbar,
+.rows::-webkit-scrollbar,
+.ref-doc-list::-webkit-scrollbar,
+.adv .lots::-webkit-scrollbar,
+.blockpicker .lots::-webkit-scrollbar,
+.swatches::-webkit-scrollbar,
+.scan-pages-grid::-webkit-scrollbar,
+.drive-file-list::-webkit-scrollbar,
+.drive-modal::-webkit-scrollbar,
+.cours-live-pane::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.libgrid::-webkit-scrollbar-thumb,
+.rows::-webkit-scrollbar-thumb,
+.ref-doc-list::-webkit-scrollbar-thumb,
+.adv .lots::-webkit-scrollbar-thumb,
+.blockpicker .lots::-webkit-scrollbar-thumb,
+.swatches::-webkit-scrollbar-thumb,
+.scan-pages-grid::-webkit-scrollbar-thumb,
+.drive-file-list::-webkit-scrollbar-thumb,
+.drive-modal::-webkit-scrollbar-thumb,
+.cours-live-pane::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text) 24%, transparent);
+  border-radius: 9999px;
+}
+
+

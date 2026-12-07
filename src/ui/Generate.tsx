@@ -1,5 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RequestBudget } from '../lib/gemini/budget';
+import {
+  MPSI_PROGRAMME,
+  matchProgramEntries,
+  type ProgramEntry,
+} from '../lib/generate/programmes';
+import {
+  CATEGORY_LABELS,
+  deleteReferenceDoc,
+  importReferenceFile,
+  loadReferenceDocs,
+  suggestReferenceRange,
+  type ReferenceCategory,
+  type ReferenceDocRecord,
+} from '../lib/generate/referenceDocs';
 import { blockLabel, countBlocks, mergeRef, refFromJson, removeBlock, removeRef, type RefMode, type RefSet } from '../lib/generate/refs';
 import type { GithubRepo } from '../lib/github/repo';
 import { AuthError } from '../lib/errors';
@@ -10,6 +24,7 @@ import { exportDraft, type Db, type Draft } from '../lib/storage/db';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import type { Brief } from '../lib/types';
 import { AttemptLog } from './status';
+import DrivePickerPanel from './DrivePickerPanel';
 import { TextArea, SelectField, TextField } from './Field';
 import { FxButton } from './fx';
 import { useCorpus } from './hooks';
@@ -17,7 +32,8 @@ import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
 import { cancelRemote, generateSpec, sendRemote } from './remoteJob';
-import { runGenerate } from './runGenerate';
+import { runGenerate, type ReferenceSelection } from './runGenerate';
+import { useDriveAuth } from './useDriveAuth';
 import { useJob } from './useJobs';
 import { Empty, Notice, Quota, Section } from './kit';
 
@@ -43,6 +59,11 @@ const fromBrief = (b: Brief): Form => ({
   nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
 });
 
+function formatDocSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
+}
+
 export function downloadText(name: string, text: string): void {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -61,6 +82,17 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const refsEl = useRef<HTMLDivElement>(null);
   const prevCount = useRef(countBlocks(refs));
 
+  // Mode prépa / BASED : programme officiel MPSI + manuels / Tout-en-un de référence
+  const [useProgram, setUseProgram] = useState(true);
+  const [manualProgIds, setManualProgIds] = useState<string[] | null>(null);
+  const [compareMode, setCompareMode] = useState(true);
+  const [refDocs, setRefDocs] = useState<ReferenceDocRecord[]>([]);
+  const [docCategory, setDocCategory] = useState<ReferenceCategory>('manuel');
+  const [selectedDocs, setSelectedDocs] = useState<Record<string, { checked: boolean; fromPage: number; toPage: number }>>({});
+  const [docBusy, setDocBusy] = useState(false);
+  const [showDrive, setShowDrive] = useState(false);
+  const drive = useDriveAuth();
+
   // La génération vit hors de ce composant : changer d'onglet ne l'interrompt pas, et son état est relu ici au retour.
   const job = useJob('generate');
   const localBusy = job?.state === 'running';
@@ -77,7 +109,10 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const problems = finished?.problems ?? [];
 
   const refresh = useCallback(async () => {
-    if (db) setDrafts(await db.listDrafts());
+    if (db) {
+      setDrafts(await db.listDrafts());
+      setRefDocs(await loadReferenceDocs(db));
+    }
     const s = getSettings();
     const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
     setUsed(`${u.day}/${u.limit}`);
@@ -91,6 +126,92 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   }, [refs]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+
+  // Chapitres du BO MPSI disponibles et sélectionnés automatiquement selon matière/sujet
+  const availableProgramEntries = useMemo(
+    () => (f.niveau === 'mpsi' ? MPSI_PROGRAMME.filter((p) => p.matiere === f.matiere) : []),
+    [f.matiere, f.niveau],
+  );
+  const autoProgramEntries = useMemo(
+    () => matchProgramEntries(f.matiere, f.niveau, `${f.chapitre} ${f.sujet} ${f.contenu}`, 2),
+    [f.matiere, f.niveau, f.chapitre, f.sujet, f.contenu],
+  );
+  const selectedProgramEntries: ProgramEntry[] = useMemo(() => {
+    if (!useProgram || f.niveau !== 'mpsi') return [];
+    if (manualProgIds === null) return autoProgramEntries;
+    return availableProgramEntries.filter((e) => manualProgIds.includes(e.id));
+  }, [useProgram, f.niveau, manualProgIds, autoProgramEntries, availableProgramEntries]);
+
+  const toggleProgramEntry = (id: string) => {
+    const current = manualProgIds ?? autoProgramEntries.map((e) => e.id);
+    const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+    setManualProgIds(next);
+  };
+
+  /** Importe un livre PDF (Tout-en-un, vrai cours, BO) ou fichier texte de référence dans IndexedDB. */
+  const importRefDocuments = async (files: FileList | File[] | null) => {
+    if (!files?.length || !db) return;
+    setDocBusy(true);
+    setMsg('');
+    try {
+      const added: ReferenceDocRecord[] = [];
+      for (const file of [...files]) {
+        const rec = await importReferenceFile(db, file, {
+          category: docCategory,
+          matiere: f.matiere,
+          niveau: f.niveau,
+        });
+        added.push(rec);
+      }
+      const nextList = await loadReferenceDocs(db);
+      setRefDocs(nextList);
+      setSelectedDocs((prev) => {
+        const next = { ...prev };
+        for (const doc of added) {
+          const range = suggestReferenceRange(doc, `${f.chapitre} ${f.sujet}`);
+          next[doc.id] = { checked: true, fromPage: range.fromPage, toPage: range.toPage };
+        }
+        return next;
+      });
+      setMsg(`${added.length} document${added.length > 1 ? 's' : ''} de référence ajouté${added.length > 1 ? 's' : ''}`);
+    } catch (e) {
+      setMsg((e as Error).message || 'Impossible d’importer ce document de référence.');
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  const toggleRefDoc = (doc: ReferenceDocRecord, checked: boolean) => {
+    setSelectedDocs((prev) => {
+      const existing = prev[doc.id];
+      if (existing) return { ...prev, [doc.id]: { ...existing, checked } };
+      const range = suggestReferenceRange(doc, `${f.chapitre} ${f.sujet}`);
+      return { ...prev, [doc.id]: { checked, fromPage: range.fromPage, toPage: range.toPage } };
+    });
+  };
+
+  const updateDocRange = (doc: ReferenceDocRecord, patch: Partial<{ fromPage: number; toPage: number }>) => {
+    setSelectedDocs((prev) => {
+      const cur = prev[doc.id] ?? { checked: true, fromPage: 1, toPage: Math.min(doc.pageCount, 10) };
+      const fromPage = Math.max(1, Math.min(doc.pageCount, patch.fromPage ?? cur.fromPage));
+      const rawTo = Math.max(fromPage, Math.min(doc.pageCount, patch.toPage ?? cur.toPage));
+      const toPage = Math.min(rawTo, fromPage + 15);
+      return { ...prev, [doc.id]: { ...cur, fromPage, toPage } };
+    });
+  };
+
+  const autoLocateDoc = (doc: ReferenceDocRecord) => {
+    const range = suggestReferenceRange(doc, `${f.chapitre} ${f.sujet} ${f.contenu}`);
+    setSelectedDocs((prev) => ({
+      ...prev,
+      [doc.id]: { checked: true, fromPage: range.fromPage, toPage: range.toPage },
+    }));
+    setMsg(
+      range.matchedKeywords > 0
+        ? `Pages ciblées automatiquement pour « ${doc.title} » : p. ${range.fromPage}–${range.toPage}.`
+        : `Aucun mot-clé exact indexé dans « ${doc.title} » : ajuste les pages p. ${range.fromPage}–${range.toPage} manuellement.`,
+    );
+  };
 
   /** Un fichier .json : un brief remplit le formulaire ; une fiche ou une liste de blocs devient une référence. */
   const importJson = async (file: File | undefined) => {
@@ -127,6 +248,17 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'Contenu enregistré comme brouillon incomplet : corrige-le dans Relire');
   };
 
+  const activeReferenceSelections: ReferenceSelection[] = useMemo(
+    () =>
+      refDocs
+        .filter((d) => selectedDocs[d.id]?.checked)
+        .map((d) => {
+          const st = selectedDocs[d.id];
+          return { docId: d.id, fromPage: st.fromPage, toPage: st.toPage };
+        }),
+    [refDocs, selectedDocs],
+  );
+
   const run = async () => {
     const s = getSettings();
     const useRemote = canRemote && remote;
@@ -141,14 +273,22 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     }
     if (isRunning('generate')) { setMsg('Une génération est déjà en cours'); return; }
     setMsg('');
-    void runGenerate({ repo: corpus, db, brief: toBrief(f), refs });
+    void runGenerate({
+      repo: corpus,
+      db,
+      brief: toBrief(f),
+      refs,
+      programEntries: selectedProgramEntries,
+      referenceSelections: activeReferenceSelections,
+      compareMode: compareMode && (selectedProgramEntries.length > 0 || activeReferenceSelections.length > 0),
+    });
   };
 
   const MATIERES = ['maths', 'physique', 'chimie', 'si', 'philosophie', 'histoire'];
   const pret = f.sujet.trim() && f.chapitre.trim();
   const nRefs = countBlocks(refs);
   const notice = msg || finished?.message || '';
-  const noticeKind = msg ? (/aux références|Brouillon ajouté/.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
+  const noticeKind = msg ? (/aux références|Brouillon ajouté|ajouté|ciblées/i.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
 
   return (
     <div>
@@ -161,8 +301,8 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
 
         <Section title="Le sujet" hint="Ces deux champs sont obligatoires.">
           <div className="grid3">
-            <SelectField label="Matière" value={f.matiere} onChange={(e) => set('matiere', e.target.value)}>{MATIERES.map((m) => <option key={m}>{m}</option>)}</SelectField>
-            <SelectField label="Niveau" value={f.niveau} onChange={(e) => set('niveau', e.target.value)}><option>mpsi</option><option>terminale</option></SelectField>
+            <SelectField label="Matière" value={f.matiere} onChange={(e) => { set('matiere', e.target.value); setManualProgIds(null); }}>{MATIERES.map((m) => <option key={m}>{m}</option>)}</SelectField>
+            <SelectField label="Niveau" value={f.niveau} onChange={(e) => { set('niveau', e.target.value); setManualProgIds(null); }}><option>mpsi</option><option>terminale</option></SelectField>
             <SelectField label="Format" value={f.format} onChange={(e) => set('format', e.target.value)}><option value="fiche">Fiche A4</option><option value="post">Post 4:5</option></SelectField>
           </div>
           <div className="grid2">
@@ -178,6 +318,197 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
             <TextArea label="Exemples à inclure" rows={3} value={f.exemples} onChange={(e) => set('exemples', e.target.value)} />
           </div>
           <TextField label="Nombre de QCM" type="number" min={0} inputMode="numeric" fieldStyle={{ maxWidth: 260 }} value={f.nbQcm} onChange={(e) => set('nbQcm', Math.max(0, Number(e.target.value) || 0))} />
+        </Section>
+
+        <Section
+          title="Programme officiel MPSI & manuels de référence"
+          hint="Fais comparer tes notes avec le BO officiel et des manuels PDF (Tout-en-un, vrai cours, annales) pour obtenir des fiches ultra-rigoureuses sans hors-programme."
+        >
+          <div className="gen-based-box">
+            {f.niveau === 'mpsi' ? (
+              <div className="prog-box">
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={useProgram}
+                    onChange={(e) => setUseProgram(e.target.checked)}
+                  />
+                  <span>
+                    <b>Inclure le programme officiel MPSI (BO CPGE)</b>
+                    <small className="muted" style={{ display: 'block' }}>
+                      {availableProgramEntries.length > 0
+                        ? `${selectedProgramEntries.length} chapitre${selectedProgramEntries.length > 1 ? 's' : ''} officiel${selectedProgramEntries.length > 1 ? 's' : ''} injecté${selectedProgramEntries.length > 1 ? 's' : ''} (exigibles + bornes hors-programme).`
+                        : 'Aucun module pré-encodé pour cette matière : importe ton programme officiel PDF ci-dessous.'}
+                    </small>
+                  </span>
+                </label>
+
+                {useProgram && availableProgramEntries.length > 0 && (
+                  <details className="adv" style={{ marginTop: 8, paddingTop: 8 }}>
+                    <summary>
+                      Voir / ajuster les chapitres BO ciblés ({selectedProgramEntries.map((e) => e.titre).join(' · ') || 'aucun'})
+                    </summary>
+                    <div className="toolbar" style={{ marginTop: 8, marginBottom: 8 }}>
+                      <button
+                        type="button"
+                        className="btn ghost expert-mini-btn"
+                        onClick={() => setManualProgIds(null)}
+                      >
+                        Détection automatique
+                      </button>
+                    </div>
+                    <ul className="ref-doc-list">
+                      {availableProgramEntries.map((entry) => {
+                        const checked = selectedProgramEntries.some((s) => s.id === entry.id);
+                        return (
+                          <li key={entry.id} className="ref-doc-row">
+                            <label className="check-row" style={{ flex: '1 1 240px' }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleProgramEntry(entry.id)}
+                              />
+                              <span>
+                                <b>{entry.titre}</b>
+                                <small className="muted" style={{ display: 'block' }}>
+                                  Hors-programme : {entry.horsProgramme[0]}
+                                </small>
+                              </span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            ) : (
+              <p className="muted" style={{ margin: '0 0 8px' }}>
+                Le programme officiel intégré est actif en niveau <b>MPSI</b>. Tu peux tout de même joindre un programme ou manuel PDF ci-dessous.
+              </p>
+            )}
+
+            <div className="ref-upload-bar">
+              <SelectField
+                label="Type de document"
+                value={docCategory}
+                onChange={(e) => setDocCategory(e.target.value as ReferenceCategory)}
+                fieldStyle={{ margin: 0, flex: '1 1 220px' }}
+              >
+                <option value="manuel">{CATEGORY_LABELS.manuel}</option>
+                <option value="programme">{CATEGORY_LABELS.programme}</option>
+                <option value="annales">{CATEGORY_LABELS.annales}</option>
+              </SelectField>
+              <label className="btn ghost" style={{ cursor: 'pointer' }}>
+                {docBusy ? 'Indexation…' : 'Ajouter un PDF / manuel'}
+                <input
+                  type="file"
+                  multiple
+                  accept="application/pdf,.md,.tex,.txt"
+                  hidden
+                  disabled={docBusy}
+                  onChange={(e) => { void importRefDocuments(e.target.files); e.target.value = ''; }}
+                />
+              </label>
+              <button type="button" className="btn ghost" disabled={docBusy} onClick={() => setShowDrive((v) => !v)}>
+                {showDrive ? 'Masquer Drive' : 'Depuis Google Drive'}
+              </button>
+            </div>
+
+            {showDrive && (
+              <DrivePickerPanel
+                drive={drive}
+                onImport={async (imported) => { await importRefDocuments(imported); }}
+                onClose={() => setShowDrive(false)}
+              />
+            )}
+
+            {refDocs.length > 0 && (
+              <ul className="ref-doc-list">
+                {refDocs.map((doc) => {
+                  const st = selectedDocs[doc.id] ?? { checked: false, fromPage: 1, toPage: Math.min(doc.pageCount, 10) };
+                  return (
+                    <li key={doc.id} className="ref-doc-row">
+                      <div className="ref-doc-head">
+                        <label className="check-row" style={{ flex: '1 1 220px' }}>
+                          <input
+                            type="checkbox"
+                            checked={st.checked}
+                            onChange={(e) => toggleRefDoc(doc, e.target.checked)}
+                          />
+                          <span>
+                            <b>{doc.title}</b>
+                            <small className="muted" style={{ display: 'block' }}>
+                              {CATEGORY_LABELS[doc.category]} · {doc.pageCount} p. · {formatDocSize(doc.sizeBytes)}
+                            </small>
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          className="btn ghost expert-mini-btn"
+                          onClick={async () => {
+                            if (!db) return;
+                            const next = await deleteReferenceDoc(db, doc.id);
+                            setRefDocs(next);
+                          }}
+                        >
+                          Retirer
+                        </button>
+                      </div>
+                      {st.checked && doc.mime === 'application/pdf' && (
+                        <div className="ref-range-row">
+                          <label>
+                            <span>De p.</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={doc.pageCount}
+                              value={st.fromPage}
+                              onChange={(e) => updateDocRange(doc, { fromPage: Number(e.target.value) })}
+                            />
+                          </label>
+                          <label>
+                            <span>À p.</span>
+                            <input
+                              type="number"
+                              min={st.fromPage}
+                              max={Math.min(doc.pageCount, st.fromPage + 15)}
+                              value={st.toPage}
+                              onChange={(e) => updateDocRange(doc, { toPage: Number(e.target.value) })}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className="btn ghost expert-mini-btn"
+                            onClick={() => autoLocateDoc(doc)}
+                          >
+                            Trouver pages auto
+                          </button>
+                          <small className="muted">(max 16 p. envoyées)</small>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {(selectedProgramEntries.length > 0 || activeReferenceSelections.length > 0) && (
+              <label className="check-row" style={{ marginTop: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={compareMode}
+                  onChange={(e) => setCompareMode(e.target.checked)}
+                />
+                <span>
+                  <b>Mode comparaison critique</b>
+                  <small className="muted" style={{ display: 'block' }}>
+                    Croise tes extraits de cours avec les manuels et le BO : corrige les hypothèses manquantes et ajoute les pièges classiques.
+                  </small>
+                </span>
+              </label>
+            )}
+          </div>
         </Section>
 
         <div ref={refsEl}>

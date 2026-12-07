@@ -44,12 +44,35 @@ type Props = {
 };
 type Checks = { schema: Problem[]; lint: Problem[]; katex: string[]; overflow: number[] };
 
+function JsonFieldEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (v: unknown) => void }) {
+  const [raw, setRaw] = useState(() => JSON.stringify(value, null, 2));
+  const serialized = JSON.stringify(value, null, 2);
+  useEffect(() => {
+    setRaw(serialized);
+  }, [serialized]);
+  return (
+    <TextArea
+      label={`${label} (JSON)`}
+      rows={5}
+      value={raw}
+      onChange={(e) => setRaw(e.target.value)}
+      onBlur={() => {
+        try {
+          onChange(JSON.parse(raw));
+        } catch {
+          setRaw(serialized);
+        }
+      }}
+    />
+  );
+}
+
 function FieldEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (v: unknown) => void }) {
   if (typeof value === 'string') return <TextArea label={label} rows={Math.min(8, 1 + Math.floor(value.length / 60))} value={value} onChange={(e) => onChange(e.target.value)} />;
   if (typeof value === 'number') return <TextField label={label} type="number" inputMode="numeric" value={value} onChange={(e) => onChange(Number(e.target.value))} />;
   if (Array.isArray(value) && value.every((x) => typeof x === 'string'))
     return <TextArea label={`${label} (une ligne par élément)`} rows={Math.min(8, value.length + 1)} value={value.join('\n')} onChange={(e) => onChange(e.target.value.split('\n'))} />;
-  return <TextArea label={`${label} (JSON)`} rows={5} defaultValue={JSON.stringify(value, null, 2)} onBlur={(e) => { try { onChange(JSON.parse(e.target.value)); } catch { /* inchangé */ } }} />;
+  return <JsonFieldEditor label={label} value={value} onChange={onChange} />;
 }
 
 export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onGenerateFrom }: Props) {

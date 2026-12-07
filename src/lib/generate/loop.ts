@@ -1,5 +1,5 @@
 import { extractJson } from '../gemini/json';
-import type { Msg } from '../gemini/client';
+import type { GeminiFilePart, Msg } from '../gemini/client';
 import type { Brief, Fiche, Problem } from '../types';
 
 export type GenerateDeps = {
@@ -18,9 +18,9 @@ export type GenerateResult = {
 
 /** Boucle de vérification : au plus `maxTours` tours ; les problèmes de chaque tour repartent au modèle. */
 export async function generateFiche(
-  _brief: Brief, prompt: { system: string; user: string }, deps: GenerateDeps, maxTours = MAX_TOURS,
+  _brief: Brief, prompt: { system: string; user: string; files?: GeminiFilePart[] }, deps: GenerateDeps, maxTours = MAX_TOURS,
 ): Promise<GenerateResult> {
-  const messages: Msg[] = [{ role: 'user', text: prompt.user }];
+  const messages: Msg[] = [{ role: 'user', text: prompt.user, ...(prompt.files?.length ? { files: prompt.files } : {}) }];
   let last: string | undefined;
   let problems: Problem[] = [];
   for (let tour = 1; tour <= maxTours; tour++) {

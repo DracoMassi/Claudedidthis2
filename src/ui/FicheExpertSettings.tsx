@@ -11,6 +11,7 @@ import {
   type SavedStyleProfile,
 } from '../lib/render/layout';
 import { renderFiche } from '../lib/render/renderFiche';
+import { sanitizeSvg } from '../lib/render/sanitizeSvg';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import type { Fiche } from '../lib/types';
 import { SelectField, TextField } from './Field';
@@ -160,8 +161,12 @@ export default function FicheExpertSettings() {
       return;
     }
     if (f.name.toLowerCase().endsWith('.svg') || f.type === 'image/svg+xml') {
-      const svg = (await f.text()).trim();
-      updateLayout({ logoMode: 'image', logoImageDataUrl: svg });
+      const clean = sanitizeSvg(await f.text());
+      if (!clean) {
+        setMsg('Fichier SVG invalide.');
+        return;
+      }
+      updateLayout({ logoMode: 'image', logoImageDataUrl: clean });
       return;
     }
     const reader = new FileReader();

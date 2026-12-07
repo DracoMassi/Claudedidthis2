@@ -1,6 +1,7 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, type CoursMeta } from '../lib/cours/checks';
 import { renderMarkdownPreview } from '../lib/cours/preview';
@@ -14,6 +15,8 @@ import { slugify } from '../lib/slug';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Problem } from '../lib/types';
+import AsyncButton from './AsyncButton';
+import DocumentScanner from './DocumentScanner';
 import { TextArea, SelectField, TextField } from './Field';
 import { FxButton } from './fx';
 import { useCorpus } from './hooks';
@@ -32,8 +35,20 @@ import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type Meta = Omit<CoursMeta, 'statut'>;
-type View = { id: string | null; meta: Meta; md: string };
+export type CoursEditSeed = { path: string; sha?: string; meta: Meta; md: string };
+type View = { id: string | null; baseSha?: string; meta: Meta; md: string };
 type Row = { id: string; done: number; total: number; lots: LotInfo[]; meta?: Meta };
+
+const QUICK_INSERTS: { label: string; snippet: string }[] = [
+  { label: 'Théorème', snippet: '\n> **Théorème (Nom).** Soit $...$ alors $...$.\n' },
+  { label: 'Définition', snippet: '\n> **Définition (Terme).** On appelle ... tout ...\n' },
+  { label: 'Méthode', snippet: '\n> **Méthode.** Pour montrer que ..., procéder ainsi :\n> 1. ...\n> 2. ...\n' },
+  { label: 'Piège', snippet: '\n> **Piège.** Attention à ne pas confondre ...\n' },
+  { label: 'Propriété', snippet: '\n> **Propriété.** ...\n' },
+  { label: 'Exemple', snippet: '\n> **Exemple.** ...\n' },
+  { label: 'Formule $$', snippet: '\n$$\n\\begin{aligned}\n  ...\n\\end{aligned}\n$$\n' },
+  { label: 'Tableau', snippet: '\n| Hypothèse | Résultat | Condition |\n| --- | --- | --- |\n| ... | ... | ... |\n' },
+];
 
 async function renderPdfPage(canvas: HTMLCanvasElement, data: Uint8Array, pageNumber: number): Promise<void> {
   const doc = await pdfjs.getDocument({ data: data.slice() }).promise;
@@ -44,7 +59,19 @@ async function renderPdfPage(canvas: HTMLCanvasElement, data: Uint8Array, pageNu
   await page.render({ canvas, canvasContext: canvas.getContext('2d') as CanvasRenderingContext2D, viewport }).promise;
 }
 
-export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | null }) {
+export default function Cours({
+  repo,
+  db,
+  initialEdit,
+  onEditConsumed,
+  onCreateAnki,
+}: {
+  repo: GithubRepo | null;
+  db: Db | null;
+  initialEdit?: CoursEditSeed | null;
+  onEditConsumed?: () => void;
+  onCreateAnki?: (cours: { title: string; matiere: string; markdown: string }) => void;
+}) {
   const corpus = useCorpus(db, repo);
   const canRemote = getSettings().modeAvance && !!repo;
   const [meta, setMeta] = useState<Meta>({ matiere: 'maths', niveau: 'mpsi', chapitre: '', source: '' });
@@ -60,8 +87,13 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
   const [used, setUsed] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const [imgUrl, setImgUrl] = useState('');
   const [showDrive, setShowDrive] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
+  const [showEditorScanner, setShowEditorScanner] = useState(false);
+  const [rightPane, setRightPane] = useState<'rendu' | 'source'>('rendu');
+  const [mobilePane, setMobilePane] = useState<'editer' | 'rendu' | 'source'>('editer');
   const drive = useDriveAuth();
   // La transcription vit hors de ce composant : elle continue quand on change d'onglet, et son état est relu ici au retour.
   const job = useJob('cours');
@@ -87,6 +119,22 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
   }, [db, queue]);
   // Les lots changent à chaque étape : on relit la liste quand la tâche avance ou change d'état (pas à chaque message).
   useEffect(() => { void refresh(); }, [refresh, job?.step, job?.state, rMine?.state]);
+
+  useEffect(() => {
+    if (!initialEdit) return;
+    setView({
+      id: null,
+      baseSha: initialEdit.sha,
+      meta: initialEdit.meta,
+      md: initialEdit.md,
+    });
+    setLots([]);
+    setConflict(null);
+    setMsg('');
+    setRightPane('rendu');
+    setMobilePane('editer');
+    onEditConsumed?.();
+  }, [initialEdit, onEditConsumed]);
 
   const onFiles = async (files: FileList | File[] | null) => {
     if (!files?.length || !db) return;
@@ -114,6 +162,7 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
         // Enregistrés sans conversion : pas de transcription, relecture directe.
         setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || f.name.replace(/\.[^.]+$/, ''), source: f.name }, md: await f.text() });
         setLots([]);
+        setRightPane('rendu');
       }
       await refresh();
     } catch { setMsg("Impossible de lire ce fichier. Vérifie que c'est un PDF, une image ou un fichier texte"); } finally { setBusy(false); }
@@ -147,17 +196,40 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
     if (!db) return;
     const q = queue();
     setView({ id, meta: ((await db.get(`import-meta:${id}`)) as Meta | undefined) ?? meta, md: await q.markdown(id) });
-    setLots(await q.lots(id)); setPage(1); setConflict(null);
+    setLots(await q.lots(id)); setPage(1); setConflict(null); setRightPane('rendu'); setMobilePane('editer');
+  };
+
+  const insertAtCursor = (snippet: string) => {
+    if (!view) return;
+    const el = editorRef.current;
+    if (!el) {
+      setView({ ...view, md: `${view.md}${snippet}` });
+      return;
+    }
+    const start = el.selectionStart ?? view.md.length;
+    const end = el.selectionEnd ?? start;
+    const nextMd = `${view.md.slice(0, start)}${snippet}${view.md.slice(end)}`;
+    setView({ ...view, md: nextMd });
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + snippet.length;
+      el.setSelectionRange(pos, pos);
+    });
   };
 
   const total = lots.length ? lots[lots.length - 1].toPage : 0;
   const lotOf = lots.find((l) => page >= l.fromPage && page <= l.toPage);
 
   useEffect(() => {
-    if (!view || !preview.current) return;
-    const r = renderMarkdownPreview(preview.current, view.md);
-    setProblems([...checkMarkdown(view.md).filter((p) => p.code !== 'katex'), ...r.katexErrors.map((message): Problem => ({ code: 'katex', message }))]);
-  }, [view]);
+    if (!view) return;
+    const baseChecks = checkMarkdown(view.md);
+    if (preview.current) {
+      const r = renderMarkdownPreview(preview.current, view.md);
+      setProblems([...baseChecks.filter((p) => p.code !== 'katex'), ...r.katexErrors.map((message): Problem => ({ code: 'katex', message }))]);
+    } else {
+      setProblems(baseChecks);
+    }
+  }, [view, rightPane, mobilePane]);
 
   useEffect(() => {
     setImgUrl('');
@@ -168,13 +240,18 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
       return () => URL.revokeObjectURL(u);
     }
     if (canvas.current) void renderPdfPage(canvas.current, lotOf.data, page - lotOf.fromPage + 1).catch(() => setMsg("Impossible d'afficher la page source"));
-  }, [lotOf, page]);
+  }, [lotOf, page, rightPane, mobilePane]);
 
   const save = async (statut: 'a_verifier' | 'verifie', force = false) => {
     if (!corpus || !view) return;
     setBusy(true); setMsg('');
     try {
-      await saveCours(corpus, { ...view.meta, statut }, view.md, { force });
+      const savedPath = await saveCours(corpus, { ...view.meta, statut }, view.md, { baseSha: view.baseSha, force });
+      let nextSha = view.baseSha;
+      try {
+        nextSha = (await corpus.readFile(savedPath)).sha;
+      } catch { /* ignore */ }
+      setView((prev) => (prev ? { ...prev, baseSha: nextSha } : prev));
       if (view.id && db) { await queue().remove(view.id); await refresh(); }
       setConflict(null);
       setMsg(`Cours enregistré dans ta bibliothèque (${statut === 'verifie' ? 'vérifié' : 'à vérifier'})`);
@@ -184,40 +261,145 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
     } finally { setBusy(false); }
   };
 
+  const exportViewPdf = async (): Promise<boolean> => {
+    if (!view) return false;
+    setMsg('');
+    try {
+      const title = view.meta.chapitre || 'Cours Séquentia';
+      const res = await exportCoursPdf({ title, matiere: view.meta.matiere, md: view.md });
+      if (!res.bytes) {
+        setMsg(res.report.problems.join(' ; ') || 'Impossible de générer le PDF du cours.');
+        return false;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([new Uint8Array(res.bytes)], { type: 'application/pdf' }));
+      a.download = `${slugify(title) || 'cours'}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      return true;
+    } catch {
+      setMsg('La création du PDF a échoué. Utilise le bouton Imprimer.');
+      return false;
+    }
+  };
+
   const MATIERES = ['maths', 'physique', 'chimie', 'si', 'philosophie', 'histoire'];
   if (!db) return <div className="card muted">Chargement…</div>;
 
   if (view) {
+    const showSourceTab = lots.length > 0;
     return (
       <div>
         <div className="card">
           <div className="grid2">
-          <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => setView({ ...view, meta: { ...view.meta, matiere: e.target.value } })}>{MATIERES.map((m) => <option key={m}>{m}</option>)}</SelectField>
-          <TextField label="Chapitre" value={view.meta.chapitre} onChange={(e) => setView({ ...view, meta: { ...view.meta, chapitre: e.target.value } })} />
+            <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => setView({ ...view, meta: { ...view.meta, matiere: e.target.value } })}>{MATIERES.map((m) => <option key={m}>{m}</option>)}</SelectField>
+            <TextField label="Chapitre" value={view.meta.chapitre} onChange={(e) => setView({ ...view, meta: { ...view.meta, chapitre: e.target.value } })} />
           </div>
           {problems.length === 0 ? <Notice kind="ok">Tous les contrôles sont au vert.</Notice> : <Notice kind="error"><ul style={{ margin: 0, paddingLeft: 18 }}>{problems.map((p, i) => <li key={i}>{p.message}</li>)}</ul></Notice>}
         </div>
-        <div className="review">
-          <div className="pane card">
-            <h3 className="page-title" style={{ marginTop: 0 }}>Page source</h3>
-            {total > 0 && <div className="toolbar"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>Précédente</button><span className="muted" aria-live="polite">Page {page} sur {total}</span><button disabled={page >= total} onClick={() => setPage(page + 1)}>Suivante</button></div>}
-            {imgUrl ? <img src={imgUrl} alt={`Page ${page}`} style={{ maxWidth: '100%' }} /> : lotOf ? <canvas ref={canvas} style={{ maxWidth: '100%' }} /> : <p>Pas de page source (texte importé tel quel).</p>}
-          </div>
-          <div className="pane card">
-            <h3 className="page-title" style={{ marginTop: 0 }}>Rendu</h3>
-            <div ref={preview} className="md-preview" style={{ maxHeight: 420, overflow: 'auto' }} />
-          </div>
+
+        <div className="cours-mobile-tabs segmented" role="tablist" aria-label="Vue de l’éditeur">
+          <button type="button" role="tab" aria-selected={mobilePane === 'editer'} aria-pressed={mobilePane === 'editer'} onClick={() => setMobilePane('editer')}>Éditer</button>
+          <button type="button" role="tab" aria-selected={mobilePane === 'rendu'} aria-pressed={mobilePane === 'rendu'} onClick={() => { setMobilePane('rendu'); setRightPane('rendu'); }}>Rendu</button>
+          {showSourceTab && (
+            <button type="button" role="tab" aria-selected={mobilePane === 'source'} aria-pressed={mobilePane === 'source'} onClick={() => { setMobilePane('source'); setRightPane('source'); }}>Source</button>
+          )}
         </div>
-        <div className="card">
-          <TextArea label="Texte du cours (Markdown)" rows={12} value={view.md} onChange={(e) => setView({ ...view, md: e.target.value })} />
-          <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
-            <FxButton fx="shine" className="btn" disabled={busy || !corpus || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
-            <button className="btn ghost" disabled={busy || !corpus || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
-            <span className="sp" />
-            {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
-            <button onClick={() => { setView(null); setLots([]); }}>Fermer</button>
+
+        <div className="cours-editor-split">
+          <div className={`card cours-edit-pane${mobilePane !== 'editer' ? ' is-mobile-hidden' : ''}`}>
+            <div className="cours-insert-bar" role="toolbar" aria-label="Inserts pédagogiques rapides">
+              {QUICK_INSERTS.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  className="btn ghost expert-mini-btn"
+                  onClick={() => insertAtCursor(item.snippet)}
+                >
+                  + {item.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="btn ghost expert-mini-btn"
+                onClick={() => setShowEditorScanner(true)}
+              >
+                + Scanner / Live Text
+              </button>
+            </div>
+
+            {showEditorScanner && (
+              <DocumentScanner
+                title="Insérer un scan ou Live Text dans ce cours"
+                onCompleteFiles={async (files) => {
+                  await onFiles(files);
+                  setShowEditorScanner(false);
+                }}
+                onCompleteText={(txt) => insertAtCursor(`\n${txt}\n`)}
+                onClose={() => setShowEditorScanner(false)}
+              />
+            )}
+
+            <label className="cours-md-label">
+              <span>Texte du cours (Markdown & LaTeX)</span>
+              <textarea
+                ref={editorRef}
+                className="cours-md-textarea"
+                rows={18}
+                value={view.md}
+                onChange={(e) => setView({ ...view, md: e.target.value })}
+              />
+            </label>
+
+            <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
+              <FxButton fx="shine" className="btn" disabled={busy || !corpus || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
+              <button className="btn ghost" disabled={busy || !corpus || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
+              <AsyncButton className="btn ghost" successLabel="PDF exporté" run={exportViewPdf}>Exporter le rendu en PDF</AsyncButton>
+              <button type="button" className="btn ghost" onClick={() => printCours({ title: view.meta.chapitre || 'Cours', matiere: view.meta.matiere, md: view.md })}>Imprimer</button>
+              {onCreateAnki && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => onCreateAnki({ title: view.meta.chapitre || 'Cours', matiere: view.meta.matiere, markdown: view.md })}
+                >
+                  Créer des flashcards
+                </button>
+              )}
+              <span className="sp" />
+              {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
+              <button onClick={() => { setView(null); setLots([]); }}>Fermer</button>
+            </div>
+            {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') ? 'ok' : 'info'}>{msg}</Notice>}
           </div>
-          {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') ? 'ok' : 'info'}>{msg}</Notice>}
+
+          <div className={`card cours-live-pane${mobilePane === 'editer' ? ' is-mobile-hidden' : ''}`}>
+            <div className="cours-live-head">
+              <h3 className="page-title" style={{ margin: 0 }}>
+                {rightPane === 'source' && showSourceTab ? 'Page source' : 'Rendu KaTeX en direct'}
+              </h3>
+              {showSourceTab && (
+                <div className="segmented" role="group" aria-label="Panneau de droite">
+                  <button type="button" aria-pressed={rightPane === 'rendu'} onClick={() => { setRightPane('rendu'); setMobilePane('rendu'); }}>Rendu</button>
+                  <button type="button" aria-pressed={rightPane === 'source'} onClick={() => { setRightPane('source'); setMobilePane('source'); }}>Source</button>
+                </div>
+              )}
+            </div>
+
+            {rightPane === 'source' && showSourceTab ? (
+              <div>
+                {total > 0 && (
+                  <div className="toolbar">
+                    <button disabled={page <= 1} onClick={() => setPage(page - 1)}>Précédente</button>
+                    <span className="muted" aria-live="polite">Page {page} sur {total}</span>
+                    <button disabled={page >= total} onClick={() => setPage(page + 1)}>Suivante</button>
+                  </div>
+                )}
+                {imgUrl ? <img src={imgUrl} alt={`Page ${page}`} style={{ maxWidth: '100%' }} /> : lotOf ? <canvas ref={canvas} style={{ maxWidth: '100%' }} /> : <p>Pas de page source.</p>}
+              </div>
+            ) : (
+              <div ref={preview} className="md-preview cours-live-preview" />
+            )}
+          </div>
         </div>
       </div>
     );
@@ -242,15 +424,26 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
             </label>
             <label className="drop">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
-              <div><b>Prendre une photo</b><span>Appareil photo de l’iPad</span></div>
+              <div><b>Prendre une photo</b><span>Appareil photo de l’iPad / iPhone</span></div>
               <input type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} />
             </label>
           </div>
           <div className="toolbar" style={{ marginBottom: 12 }}>
+            <button type="button" className="btn ghost" onClick={() => setShowScanner(true)}>
+              Scanner (iPhone / iPad)
+            </button>
             <button type="button" className="btn ghost" onClick={() => setShowDrive((v) => !v)}>
               {showDrive ? 'Masquer Google Drive' : 'Importer depuis Google Drive'}
             </button>
           </div>
+          {showScanner && (
+            <DocumentScanner
+              title="Scanner un cours (iPhone / iPad)"
+              onCompleteFiles={async (files) => { await onFiles(files); }}
+              onCompleteText={(txt) => setPasted((prev) => (prev ? `${prev}\n\n${txt}` : txt))}
+              onClose={() => setShowScanner(false)}
+            />
+          )}
           {showDrive && (
             <DrivePickerPanel
               drive={drive}
@@ -266,7 +459,7 @@ export default function Cours({ repo, db }: { repo: GithubRepo | null; db: Db | 
           )}
           <TextArea label="Ou coller du texte" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)} />
           <div className="toolbar" style={{ marginBottom: 0 }}>
-            <button className="btn" disabled={!pasted.trim()} onClick={() => { setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || 'Cours collé', source: 'texte collé' }, md: pasted }); setLots([]); }}>Utiliser ce texte</button>
+            <button className="btn" disabled={!pasted.trim()} onClick={() => { setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || 'Cours collé', source: 'texte collé' }, md: pasted }); setLots([]); setRightPane('rendu'); }}>Utiliser ce texte</button>
             <span className="sp" />
             <ModelSwitch compact />
             <Quota used={used} />

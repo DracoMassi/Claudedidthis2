@@ -34,3 +34,38 @@ const yaml = (v: string): string => (/[:#"'\n]|^\s|\s$|^[-?!&*]/.test(v) ? JSON.
 export function buildCoursMd(meta: CoursMeta, body: string): string {
   return `---\nmatiere: ${yaml(meta.matiere)}\nniveau: ${yaml(meta.niveau)}\nchapitre: ${yaml(meta.chapitre)}\nsource: ${yaml(meta.source)}\nstatut: ${meta.statut}\n---\n${body.trim()}\n`;
 }
+
+function unyaml(raw: string): string {
+  const s = raw.trim();
+  if (s.startsWith('"') && s.endsWith('"')) {
+    try { return String(JSON.parse(s)); } catch { return s.slice(1, -1); }
+  }
+  if (s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1);
+  return s;
+}
+
+/** Extrait métadonnées YAML et corps Markdown d'un fichier `corpus/cours/*.md`. */
+export function parseCoursMd(raw: string, fallback: Partial<CoursMeta> = {}): { meta: CoursMeta; body: string } {
+  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const base: CoursMeta = {
+    matiere: fallback.matiere ?? 'maths',
+    niveau: fallback.niveau ?? 'mpsi',
+    chapitre: fallback.chapitre ?? '',
+    source: fallback.source ?? 'cours édité',
+    statut: fallback.statut ?? 'a_verifier',
+  };
+  if (!m) return { meta: base, body: raw };
+  const lines = m[1].split(/\r?\n/);
+  for (const line of lines) {
+    const kv = line.match(/^([a-zA-Z_]+)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    const [, k, v] = kv;
+    const val = unyaml(v);
+    if (k === 'matiere' && val) base.matiere = val;
+    else if (k === 'niveau' && val) base.niveau = val;
+    else if (k === 'chapitre') base.chapitre = val;
+    else if (k === 'source') base.source = val;
+    else if (k === 'statut' && (val === 'verifie' || val === 'a_verifier')) base.statut = val;
+  }
+  return { meta: base, body: m[2] };
+}

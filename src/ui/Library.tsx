@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncButton from './AsyncButton';
 import { SelectField, TextField } from './Field';
+import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
 import { printPages } from '../lib/export/pdf';
 import { exportPng, isLikelyBlank } from '../lib/export/png';
 import { exportVerifiedPdf, type PdfReport } from '../lib/export/pdfBuild';
+import { parseCoursMd } from '../lib/cours/checks';
 import { renderMarkdownPreview } from '../lib/cours/preview';
+import type { CoursEditSeed } from './Cours';
 import { ensureSequentiaFolder, findDriveFileInFolder, uploadDriveFile } from '../lib/drive/client';
 import { AuthError } from '../lib/errors';
 import { StatusBadge } from './status';
@@ -29,12 +32,12 @@ import type { Db } from '../lib/storage/db';
 import type { Brief, Fiche } from '../lib/types';
 
 type Props = {
-  repo: GithubRepo | null; db: Db | null; onEdit?: (path: string) => void; onStudy?: (path: string) => void; onRedo?: (brief: Brief) => void;
+  repo: GithubRepo | null; db: Db | null; onEdit?: (path: string) => void; onEditCours?: (seed: CoursEditSeed) => void; onStudy?: (path: string) => void; onRedo?: (brief: Brief) => void;
   /** Envoie des blocs de la fiche ouverte vers Générer (références de génération). */
   onSendRefs?: (ref: Ref) => void;
 };
 
-export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs }: Props) {
+export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo, onSendRefs }: Props) {
   const corpus = useCorpus(db, repo);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [msg, setMsg] = useState('');
@@ -44,6 +47,7 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
   const [sel, setSel] = useState<LibraryItem | null>(null);
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [cours, setCours] = useState('');
+  const [coursSha, setCoursSha] = useState<string | undefined>(undefined);
   const [coursMode, setCoursMode] = useState<'rendu' | 'brut'>('rendu');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [canDeleteLocal, setCanDeleteLocal] = useState(false);
@@ -67,12 +71,12 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
 
   const open = async (item: LibraryItem) => {
     if (!corpus || !db) return;
-    setSel(item); setFiche(null); setCours(''); setMsg(''); setDriveOk(''); setReport(null); setConfirmDelete(false);
+    setSel(item); setFiche(null); setCours(''); setCoursSha(undefined); setMsg(''); setDriveOk(''); setReport(null); setConfirmDelete(false);
     try {
       const localMap = await readLocalCorpus(db);
       setCanDeleteLocal(item.path in localMap && !repo);
-      const { content } = await corpus.readFile(item.path);
-      if (item.kind === 'cours') { setCours(content); return; }
+      const { content, sha } = await corpus.readFile(item.path);
+      if (item.kind === 'cours') { setCours(content); setCoursSha(sha); return; }
       const data = JSON.parse(content) as unknown;
       if (validateFiche(data).length) { setMsg('Cette fiche ne respecte plus le schéma. Ouvre-la dans Relire'); return; }
       setFiche(data as Fiche);
@@ -108,19 +112,24 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
   const [report, setReport] = useState<PdfReport | null>(null);
 
   const exporterPdf = async (): Promise<boolean> => {
-    if (!sel || !fiche) return false;
+    if (!sel) return false;
     setReport(null); setMsg('');
     try {
-      const { bytes, report: rep } = await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'));
-      setReport(rep);
-      if (!bytes) return false;
+      const result = fiche
+        ? await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'))
+        : cours
+          ? await exportCoursPdf({ title: sel.slug, matiere: sel.matiere, md: cours })
+          : null;
+      if (!result) return false;
+      setReport(result.report);
+      if (!result.bytes) return false;
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
+      a.href = URL.createObjectURL(new Blob([new Uint8Array(result.bytes)], { type: 'application/pdf' }));
       a.download = `${sel.slug}.pdf`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
       return true;
-    } catch { setMsg("La fabrication du PDF a échoué. Utilise l'impression ou l'export PNG"); return false; }
+    } catch { setMsg("La fabrication du PDF a échoué. Utilise l'impression"); return false; }
   };
 
   const exporterPng = async (): Promise<boolean> => {
@@ -140,14 +149,16 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
   };
 
   const preparerEnvoiDrive = async (): Promise<boolean> => {
-    if (!sel || !fiche) return false;
+    if (!sel || (!fiche && !cours)) return false;
     setReport(null); setMsg(''); setDriveOk('');
     try {
       const token = drive.token ?? await drive.signIn();
       if (!token) return false;
-      const { bytes, report: rep } = await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'));
-      setReport(rep);
-      if (!bytes) return false;
+      const result = fiche
+        ? await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'))
+        : await exportCoursPdf({ title: sel.slug, matiere: sel.matiere, md: cours });
+      setReport(result.report);
+      if (!result.bytes) return false;
       const folder = await ensureSequentiaFolder(token, 'Séquentia');
       const fileName = `${sel.slug}.pdf`;
       const existing = await findDriveFileInFolder(token, folder.id, fileName);
@@ -156,7 +167,7 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
         folderName: folder.name,
         fileName,
         mimeType: 'application/pdf',
-        bytes,
+        bytes: result.bytes,
         existingFileId: existing?.id,
         existingModifiedTime: existing?.modifiedTime,
       });
@@ -260,11 +271,22 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
         <div className="card screen" key={sel.path}>
           <div className="h2" style={{ margin: '0 0 12px' }}>{sel.slug}</div>
           <div className="toolbar">
-            {fiche && <AsyncButton fx="spotlight" className="btn" successLabel="PDF vérifié" run={exporterPdf}>Exporter en PDF</AsyncButton>}
-            {fiche && onStudy && <button className="btn ghost" onClick={() => onStudy(sel.path)}>Réviser (Anki)</button>}
-            {fiche && <AsyncButton className="btn ghost" successLabel="Prêt" run={preparerEnvoiDrive}>Enregistrer sur Drive (PDF)</AsyncButton>}
+            {(fiche || cours) && <AsyncButton fx="spotlight" className="btn" successLabel="PDF vérifié" run={exporterPdf}>Exporter en PDF</AsyncButton>}
+            {(fiche || cours) && onStudy && <button className="btn ghost" onClick={() => onStudy(sel.path)}>Réviser (Anki)</button>}
+            {(fiche || cours) && <AsyncButton className="btn ghost" successLabel="Prêt" run={preparerEnvoiDrive}>Enregistrer sur Drive (PDF)</AsyncButton>}
             {fiche && <AsyncButton className="btn ghost" successLabel="Exporté" run={exporterPng}>Exporter en PNG</AsyncButton>}
-            {fiche && <button className="btn ghost" onClick={() => printPages(fiche.meta.format ?? 'fiche', () => setMsg("La boîte d'impression s'est fermée. Vérifie que le fichier est bien dans Fichiers"))}>Imprimer</button>}
+            {(fiche || cours) && (
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  const warn = () => setMsg("La boîte d'impression s'est fermée. Vérifie que le fichier est bien dans Fichiers");
+                  if (fiche) printPages(fiche.meta.format ?? 'fiche', warn);
+                  else if (cours) printCours({ title: sel.slug, matiere: sel.matiere, md: cours }, warn);
+                }}
+              >
+                Imprimer
+              </button>
+            )}
             {cours && (
               <div className="segmented" role="group" aria-label="Mode d'affichage du cours">
                 <button type="button" aria-pressed={coursMode === 'rendu'} onClick={() => setCoursMode('rendu')}>Rendu</button>
@@ -273,6 +295,27 @@ export default function Library({ repo, db, onEdit, onStudy, onRedo, onSendRefs 
             )}
             <span className="sp" />
             {onEdit && sel.kind === 'fiche' && <button className="btn ghost" onClick={() => onEdit(sel.path)}>Modifier</button>}
+            {onEditCours && sel.kind === 'cours' && cours && (
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+                  onEditCours({
+                    path: sel.path,
+                    sha: coursSha,
+                    meta: {
+                      matiere: parsed.meta.matiere,
+                      niveau: parsed.meta.niveau,
+                      chapitre: parsed.meta.chapitre || sel.slug,
+                      source: parsed.meta.source,
+                    },
+                    md: parsed.body,
+                  });
+                }}
+              >
+                Modifier
+              </button>
+            )}
             {fiche && onSendRefs && <button className="btn ghost" onClick={() => onSendRefs(refFromFiche(fiche, sel.path))}>Envoyer vers Générer</button>}
             {sel?.kind === 'cours' && cours && onRedo && <button className="btn ghost" onClick={() => onRedo(coursBrief(cours, sel))}>Fiche à partir de ce cours</button>}
             {fiche && <button className="btn ghost" disabled={!fiche.meta.brief || !onRedo} onClick={() => fiche.meta.brief && onRedo?.(fiche.meta.brief)}>Refaire à partir du brief</button>}

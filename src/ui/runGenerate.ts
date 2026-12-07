@@ -1,5 +1,8 @@
+import type { GeminiFilePart } from '../lib/gemini/client';
 import { buildPrompt } from '../lib/generate/context';
 import { MAX_TOURS, generateFiche } from '../lib/generate/loop';
+import { formatProgramContext, type ProgramEntry } from '../lib/generate/programmes';
+import { extractReferenceSlice, loadReferenceDocs } from '../lib/generate/referenceDocs';
 import type { RefSet } from '../lib/generate/refs';
 import { loadSources } from '../lib/generate/sources';
 import { finishJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
@@ -12,11 +15,25 @@ import { putDraftFrom } from './draftFrom';
 import { makeGenerateDeps } from './geminiDeps';
 import { messageFor } from './messages';
 
+export type ReferenceSelection = {
+  docId: string;
+  fromPage: number;
+  toPage: number;
+};
+
 /**
  * Lance la génération d'une fiche, hors de tout composant : elle continue quand on change d'onglet, et sa progression
  * est publiée dans le store des tâches. Renvoie false si une génération est déjà en cours.
  */
-export async function runGenerate(o: { repo: CorpusRepoLike | null; db: Db; brief: Brief; refs?: RefSet }): Promise<boolean> {
+export async function runGenerate(o: {
+  repo: CorpusRepoLike | null;
+  db: Db;
+  brief: Brief;
+  refs?: RefSet;
+  programEntries?: ProgramEntry[];
+  referenceSelections?: ReferenceSelection[];
+  compareMode?: boolean;
+}): Promise<boolean> {
   if (isRunning('generate')) return false;
   const s = getSettings();
   const corpus = o.repo ?? new CorpusStore(o.db, null);
@@ -30,9 +47,48 @@ export async function runGenerate(o: { repo: CorpusRepoLike | null; db: Db; brie
       finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e, { source: hasRemote ? 'github' : 'gemini' }) });
       return true;
     }
-    const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief: o.brief, refs: o.refs });
+
+    const programme = o.programEntries?.length ? formatProgramContext(o.programEntries) : undefined;
+    const referenceLabels: string[] = [];
+    const referenceSnippets: string[] = [];
+    const files: GeminiFilePart[] = [];
+
+    if (o.referenceSelections?.length) {
+      updateJob('generate', { message: 'Découpe ciblée des manuels / PDF de référence…' });
+      const docs = await loadReferenceDocs(o.db);
+      const byId = new Map(docs.map((d) => [d.id, d]));
+      let totalBytes = 0;
+      for (const sel of o.referenceSelections) {
+        const doc = byId.get(sel.docId);
+        if (!doc) continue;
+        const slice = await extractReferenceSlice(doc, sel.fromPage, sel.toPage);
+        referenceLabels.push(slice.label);
+        if (slice.textSnippet) {
+          referenceSnippets.push(`### ${slice.label}\n${slice.textSnippet}`);
+        }
+        if (slice.file) {
+          if (totalBytes + slice.file.data.byteLength <= 15 * 1024 * 1024) {
+            files.push(slice.file);
+            totalBytes += slice.file.data.byteLength;
+          }
+        }
+      }
+    }
+
+    const prompt = buildPrompt({
+      charte: src.charte,
+      schema: schema as object,
+      examples: src.examples,
+      sections: src.sections,
+      brief: o.brief,
+      refs: o.refs,
+      programme,
+      referenceLabels,
+      referenceSnippets,
+      compareMode: o.compareMode,
+    });
     updateJob('generate', { step: 1, message: 'Préparation de la requête…' });
-    const result = await generateFiche(o.brief, prompt, makeGenerateDeps(
+    const result = await generateFiche(o.brief, { ...prompt, files }, makeGenerateDeps(
       s, prompt.system,
       (n) => updateJob('generate', { step: n }),
       (e) => updateJob('generate', { message: e.message }),

@@ -1,4 +1,6 @@
+import { ANKI_DECKS_KV_KEY, type AnkiDeckRecord } from '../anki/decks';
 import { ANKI_KV_KEY, type AnkiStoreMap } from '../anki/sm2';
+import { REF_DOCS_KV_KEY, type ReferenceDocRecord } from '../generate/referenceDocs';
 import { CORPUS_KV_KEY, readLocalCorpus, writeLocalCorpus, type CorpusMap } from './corpus';
 import type { Db, Draft } from './db';
 import { CUSTOM_FONTS_KEY, loadCustomFonts, type CustomFontRecord } from './fontsDb';
@@ -36,6 +38,8 @@ export type BackupBundle = {
   drafts: Draft[];
   refs?: unknown;
   anki?: AnkiStoreMap;
+  ankiDecks?: AnkiDeckRecord[];
+  referenceDocs?: ReferenceDocRecord[];
   customFonts: CustomFontRecord[];
   styleSettings: Partial<Settings>;
 };
@@ -57,7 +61,7 @@ function pickSafeSettings(s: Settings): Partial<Settings> {
   return out as Partial<Settings>;
 }
 
-/** Exporte tout l'espace local (fiches, cours, brouillons, progression Anki, polices, thème et style), sans aucune clé privée. */
+/** Exporte tout l'espace local (fiches, cours, brouillons, progression & paquets Anki, polices, thème et style), sans aucune clé privée. */
 export async function createBackup(db: Db): Promise<BackupBundle> {
   const corpus = await readLocalCorpus(db);
   const drafts = await db.listDrafts();
@@ -66,6 +70,13 @@ export async function createBackup(db: Db): Promise<BackupBundle> {
   const refs = await db.get('sequentia.refs');
   const rawAnki = await db.get(ANKI_KV_KEY);
   const anki = rawAnki && typeof rawAnki === 'object' && !Array.isArray(rawAnki) ? (rawAnki as AnkiStoreMap) : undefined;
+  const rawDecks = await db.get(ANKI_DECKS_KV_KEY);
+  const ankiDecks = Array.isArray(rawDecks) ? (rawDecks as AnkiDeckRecord[]) : undefined;
+  const rawRefDocs = await db.get(REF_DOCS_KV_KEY);
+  // On sauvegarde les références texte légères (.md/.tex/.txt) sans embarquer les gros manuels PDF de plusieurs dizaines de Mo.
+  const referenceDocs = Array.isArray(rawRefDocs)
+    ? (rawRefDocs as ReferenceDocRecord[]).filter((d) => d && !d.dataB64 && typeof d.textContent === 'string')
+    : undefined;
   const styleSettings = pickSafeSettings(getSettings());
 
   saveSettings({ lastBackupAt: Date.now() });
@@ -79,6 +90,8 @@ export async function createBackup(db: Db): Promise<BackupBundle> {
     drafts,
     ...(refs !== undefined ? { refs } : {}),
     ...(anki !== undefined ? { anki } : {}),
+    ...(ankiDecks !== undefined ? { ankiDecks } : {}),
+    ...(referenceDocs?.length ? { referenceDocs } : {}),
     customFonts,
     styleSettings,
   };
@@ -135,6 +148,20 @@ export async function restoreBackup(db: Db, rawText: string): Promise<RestoreSum
   if (bundle.anki && typeof bundle.anki === 'object' && !Array.isArray(bundle.anki)) {
     const existingAnki = (await db.get(ANKI_KV_KEY)) as AnkiStoreMap | undefined;
     await db.put(ANKI_KV_KEY, { ...(existingAnki ?? {}), ...bundle.anki });
+  }
+  if (Array.isArray(bundle.ankiDecks)) {
+    const existingDecks = (await db.get(ANKI_DECKS_KV_KEY)) as AnkiDeckRecord[] | undefined;
+    const map = new Map<string, AnkiDeckRecord>();
+    for (const d of existingDecks ?? []) if (d?.id) map.set(d.id, d);
+    for (const d of bundle.ankiDecks) if (d?.id) map.set(d.id, d);
+    await db.put(ANKI_DECKS_KV_KEY, [...map.values()]);
+  }
+  if (Array.isArray(bundle.referenceDocs)) {
+    const existingDocs = (await db.get(REF_DOCS_KV_KEY)) as ReferenceDocRecord[] | undefined;
+    const map = new Map<string, ReferenceDocRecord>();
+    for (const d of existingDocs ?? []) if (d?.id) map.set(d.id, d);
+    for (const d of bundle.referenceDocs) if (d?.id) map.set(d.id, d);
+    await db.put(REF_DOCS_KV_KEY, [...map.values()]);
   }
 
   let fonts = 0;

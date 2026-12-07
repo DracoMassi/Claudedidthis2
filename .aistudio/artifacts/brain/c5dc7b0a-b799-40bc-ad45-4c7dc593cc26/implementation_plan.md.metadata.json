@@ -1,6 +1,0 @@
-{
-  "summary": "Plan d'implémentation pour la rédaction d'une documentation complète en français (utilisateurs et développeurs) dans un fichier unique sous docs/, couvrant l'architecture, le schéma JSON des fiches et graphes SVG, l'intégration Gemini et GitHub Actions, ainsi que le guide d'installation, réglages et exports PDF/PNG.",
-  "updatedAt": "2026-12-06T12:49:31.633769664Z",
-  "requestFeedback": true,
-  "userFacing": true
-}
