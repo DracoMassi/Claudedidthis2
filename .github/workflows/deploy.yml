@@ -15,7 +15,7 @@ jobs:
       - name: Installer les dépendances npm
         run: npm ci || npm install --no-audit --no-fund
       - run: npm test
-      - run: npm run build
+      - run: VITE_BASE_PATH="/${GITHUB_REPOSITORY#*/}/" npm run build
       - uses: actions/upload-pages-artifact@v3
         with: { path: dist }
   deploy:
