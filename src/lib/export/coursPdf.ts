@@ -14,6 +14,7 @@ const MAX_BODY_H = A4_H - PAD_TOP - HEAD_H - PAD_BOTTOM - FOOT_H;
 function makePageShell(o: { title: string; matiere?: string; pageIndex: number }): {
   page: HTMLDivElement;
   body: HTMLDivElement;
+  flow: HTMLDivElement;
   footer: HTMLDivElement;
 } {
   const page = document.createElement('div');
@@ -26,14 +27,18 @@ function makePageShell(o: { title: string; matiere?: string; pageIndex: number }
   head.textContent = [o.matiere?.toUpperCase(), o.title].filter(Boolean).join(' · ') || 'Cours Séquentia';
 
   const body = document.createElement('div');
-  body.className = 'cours-pdf-body md-preview';
+  body.className = 'cours-pdf-body';
+
+  const flow = document.createElement('div');
+  flow.className = 'cours-pdf-flow md-preview';
+  body.appendChild(flow);
 
   const footer = document.createElement('div');
   footer.className = 'cours-pdf-foot';
   footer.textContent = `Page ${o.pageIndex + 1}`;
 
   page.append(head, body, footer);
-  return { page, body, footer };
+  return { page, body, flow, footer };
 }
 
 function measureHeight(el: HTMLElement): number {
@@ -45,7 +50,7 @@ function measureHeight(el: HTMLElement): number {
 }
 
 /**
- * Paginates un cours Markdown rendu (KaTeX, encadrés, tableaux) sur des feuilles A4
+ * Paginates un cours Markdown rendu (KaTeX, encadrés, tableaux, schémas) sur des feuilles A4
  * hors écran, les capture en haute netteté et assemble un PDF vérifié.
  */
 export async function exportCoursPdf(o: {
@@ -57,7 +62,7 @@ export async function exportCoursPdf(o: {
   host.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content';
 
   const measureShell = makePageShell({ title: o.title, matiere: o.matiere, pageIndex: 0 });
-  const measureBox = measureShell.body;
+  const measureBox = measureShell.flow;
   measureBox.style.width = `${A4_W - PAD_X * 2}px`;
   host.appendChild(measureShell.page);
   document.body.appendChild(host);
@@ -86,11 +91,9 @@ export async function exportCoursPdf(o: {
     };
     let current = newPage();
 
-    const bodyOverflows = (body: HTMLElement) => {
-      const actual = body.scrollHeight || 0;
-      const limit = body.clientHeight || MAX_BODY_H;
-      return actual > limit + 2;
-    };
+    const bodyLimit = (sh: ReturnType<typeof makePageShell>) => sh.body.clientHeight || MAX_BODY_H;
+    const flowHeight = (sh: ReturnType<typeof makePageShell>) => sh.flow.scrollHeight || sh.flow.getBoundingClientRect().height || 0;
+    const bodyOverflows = (sh: ReturnType<typeof makePageShell>) => flowHeight(sh) > bodyLimit(sh) + 2;
 
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
@@ -98,36 +101,37 @@ export async function exportCoursPdf(o: {
       const isHeading = /^H[1-4]$/.test(node.tagName);
       const nextH = isHeading && i + 1 < nodes.length ? measureHeight(nodes[i + 1]) : 0;
 
-      // Évite les titres orphelins en bas de page
-      if (isHeading && current.body.children.length > 0) {
-        const curH = current.body.scrollHeight || 0;
-        if (curH + h + Math.min(nextH, 90) > MAX_BODY_H) {
+      // Évite les titres orphelins en bas de page tout en gardant la hauteur réelle du contenu (flow)
+      if (isHeading && current.flow.children.length > 0) {
+        const curH = flowHeight(current);
+        const limit = bodyLimit(current);
+        if (curH + h + Math.min(nextH, 110) > limit) {
           current = newPage();
         }
       }
 
       const cloned = node.cloneNode(true) as HTMLElement;
-      current.body.appendChild(cloned);
+      current.flow.appendChild(cloned);
 
-      if (bodyOverflows(current.body)) {
-        if (current.body.children.length > 1) {
+      if (bodyOverflows(current)) {
+        if (current.flow.children.length > 1) {
           cloned.remove();
           current = newPage();
-          current.body.appendChild(cloned);
+          current.flow.appendChild(cloned);
         }
         // Si une grande liste à puces/numérotée dépasse à elle seule une page, on la découpe par élément <li>
-        if (bodyOverflows(current.body) && (cloned.tagName === 'UL' || cloned.tagName === 'OL')) {
+        if (bodyOverflows(current) && (cloned.tagName === 'UL' || cloned.tagName === 'OL')) {
           const items = [...cloned.children] as HTMLElement[];
           let activeList: HTMLElement = cloned;
           activeList.replaceChildren();
           for (const li of items) {
             activeList.appendChild(li);
-            if (bodyOverflows(current.body) && activeList.children.length > 1) {
+            if (bodyOverflows(current) && activeList.children.length > 1) {
               li.remove();
               current = newPage();
               activeList = document.createElement(cloned.tagName.toLowerCase());
               activeList.appendChild(li);
-              current.body.appendChild(activeList);
+              current.flow.appendChild(activeList);
             }
           }
         }

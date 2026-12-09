@@ -1,6 +1,10 @@
 import { renderRich } from '../render/rich';
+import { buildFigureEl, descriptionToFigureSvg, renderCodeFigure } from './figureSvg';
 
 const sansFrontMatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+const NOISE_LINE_RE = /^(?:#{1,4}\s*)?\[?\s*de\s+\d+\s+[àa]\s+\d+\s*\]?\s*$/i;
+const FIGURE_LINE_RE = /^\[((?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)\s*:\s*([\s\S]+?))\]$/i;
+const FIGURE_INLINE_RE = /\[((?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)\s*:\s*([^\]]+))\](?!\()/gi;
 
 const CALLOUT_PREFIXES: { kind: string; re: RegExp }[] = [
   { kind: 'definition', re: /^(?:\[!(?:definition|def)\]|definition\b)/i },
@@ -130,8 +134,21 @@ export function renderRichMarkdown(text: string, errors: string[]): DocumentFrag
         continue;
       }
     }
-    // 6. Lien [texte](https://...)
+    // 6. Marqueurs [illisible] et [lot non transcrit ...]
     if (text[i] === '[') {
+      const rest = text.slice(i);
+      const illMatch = rest.match(/^(\[(?:illisible|lot non transcrit[^\]]*)\])/i);
+      if (illMatch) {
+        flushPlain();
+        const mark = document.createElement('mark');
+        mark.className = 'md-illisible';
+        mark.title = 'Passage à relire ou réparer avec Gemini';
+        mark.textContent = illMatch[1];
+        frag.append(mark);
+        i += illMatch[1].length;
+        continue;
+      }
+      // 7. Lien [texte](https://...)
       const closeLabel = text.indexOf(']', i + 1);
       if (closeLabel > i + 1 && text[closeLabel + 1] === '(') {
         const closeUrl = text.indexOf(')', closeLabel + 2);
@@ -153,12 +170,45 @@ export function renderRichMarkdown(text: string, errors: string[]): DocumentFrag
       }
     }
 
+    // 7. Résidu \text{...} hors délimiteurs $...$ (ex: 2\text{ème})
+    if (text.startsWith('\\text{', i)) {
+      const closeBrace = text.indexOf('}', i + 6);
+      if (closeBrace > i + 6) {
+        plain += text.slice(i + 6, closeBrace);
+        i = closeBrace + 1;
+        continue;
+      }
+    }
+
     plain += text[i];
     i++;
   }
 
   flushPlain();
   return frag;
+}
+
+export type CoursTocEntry = { id: string; level: number; title: string };
+
+/** Extrait la table des matières d'un cours Markdown (titres # à #### avec les mêmes IDs que renderMarkdownPreview). */
+export function extractCoursToc(md: string): CoursTocEntry[] {
+  const toc: CoursTocEntry[] = [];
+  const lines = sansFrontMatter(md).split(/\r?\n/);
+  let inCode = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (t.startsWith('```')) {
+      inCode = !inCode;
+      continue;
+    }
+    if (inCode || NOISE_LINE_RE.test(t)) continue;
+    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    if (h) {
+      const title = h[2].replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`]/g, '').trim();
+      toc.push({ id: `md-sec-${toc.length}`, level: h[1].length, title });
+    }
+  }
+  return toc;
 }
 
 const isTableSep = (line: string) => /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?:\s*:?-{3,}:?\s*\|?)?\s*$/.test(line);
@@ -186,10 +236,44 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
   let para: string[] = [];
   let list: HTMLUListElement | HTMLOListElement | null = null;
   let quoteLines: string[] = [];
+  let headingIdx = 0;
+
+  const appendTextWithFigures = (target: HTMLElement, tag: 'p' | 'li', text: string) => {
+    const matches = [...text.matchAll(FIGURE_INLINE_RE)];
+    if (matches.length === 0) {
+      target.append(el(tag, text));
+      return;
+    }
+    if (tag === 'li') {
+      const li = document.createElement('li');
+      let cursor = 0;
+      for (const m of matches) {
+        const idx = m.index ?? 0;
+        const before = text.slice(cursor, idx).trim();
+        if (before) li.append(renderRichMarkdown(`${before} `, errors));
+        li.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1]));
+        cursor = idx + m[0].length;
+      }
+      const tail = text.slice(cursor).trim();
+      if (tail) li.append(renderRichMarkdown(tail, errors));
+      target.append(li);
+      return;
+    }
+    let cursor = 0;
+    for (const m of matches) {
+      const idx = m.index ?? 0;
+      const before = text.slice(cursor, idx).trim();
+      if (before) target.append(el('p', before));
+      target.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1]));
+      cursor = idx + m[0].length;
+    }
+    const tail = text.slice(cursor).trim();
+    if (tail) target.append(el('p', tail));
+  };
 
   const flushPara = () => {
     if (!para.length) return;
-    root.append(el('p', para.join(' ')));
+    appendTextWithFigures(root, 'p', para.join(' '));
     para = [];
   };
 
@@ -203,7 +287,7 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
     let qList: HTMLUListElement | null = null;
     const flushQPara = () => {
       if (!qPara.length) return;
-      bq.append(el('p', qPara.join(' ')));
+      appendTextWithFigures(bq, 'p', qPara.join(' '));
       qPara = [];
     };
     for (const ql of quoteLines) {
@@ -214,7 +298,7 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
           qList = document.createElement('ul');
           bq.append(qList);
         }
-        qList.append(el('li', li[1]));
+        appendTextWithFigures(qList, 'li', li[1]);
       } else if (!ql.trim()) {
         flushQPara();
         qList = null;
@@ -238,7 +322,7 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
     const line = lines[idx];
     const trimmed = line.trim();
 
-    // Bloc de code ```
+    // Bloc de code ``` (graphe, circuit, schema, svg ou code brut)
     if (trimmed.startsWith('```')) {
       flushAll();
       const lang = trimmed.slice(3).trim();
@@ -248,12 +332,24 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
         codeLines.push(lines[idx]);
         idx++;
       }
-      const pre = document.createElement('pre');
-      if (lang) pre.dataset.lang = lang;
-      const code = document.createElement('code');
-      code.textContent = codeLines.join('\n');
-      pre.append(code);
-      root.append(pre);
+      const rawCode = codeLines.join('\n');
+      const fig = lang ? renderCodeFigure(lang, rawCode) : null;
+      if (fig) {
+        root.append(fig);
+      } else {
+        const pre = document.createElement('pre');
+        if (lang) pre.dataset.lang = lang;
+        const code = document.createElement('code');
+        code.textContent = rawCode;
+        pre.append(code);
+        root.append(pre);
+      }
+      continue;
+    }
+
+    // Lignes parasites de lots Gemini (« de 15 à 15 », « ## de 23 à 23 », « [de 25 à 25] »)
+    if (NOISE_LINE_RE.test(trimmed)) {
+      flushAll();
       continue;
     }
 
@@ -296,7 +392,17 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) {
       flushAll();
-      root.append(el(`h${h[1].length}`, h[2]));
+      const hEl = el(`h${h[1].length}`, h[2]);
+      hEl.id = `md-sec-${headingIdx++}`;
+      root.append(hEl);
+      continue;
+    }
+
+    // Figure / schéma autonome [Figure : ...] ou [Schéma : ...]
+    const figMatch = trimmed.match(FIGURE_LINE_RE);
+    if (figMatch) {
+      flushAll();
+      root.append(buildFigureEl(descriptionToFigureSvg(figMatch[2]), figMatch[1]));
       continue;
     }
 

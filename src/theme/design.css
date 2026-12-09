@@ -807,4 +807,252 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   border-radius: 9999px;
 }
 
+/* ───────── Figures & Schémas vectoriels dans Cours & PDF ───────── */
+.md-figure {
+  margin: 16px 0;
+  display: grid;
+  gap: 8px;
+  justify-items: stretch;
+  break-inside: avoid;
+}
+.md-figure-canvas {
+  background: #ffffff;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  padding: 10px 12px;
+  overflow: hidden;
+}
+.md-figure-canvas svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 440px;
+}
+.md-figure-cap {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-align: center;
+}
+.cours-pdf-flow {
+  max-width: none;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.cours-pdf-body .md-figure { margin: 10px 0; }
+.cours-pdf-body .md-figure-canvas { padding: 8px 10px; border-color: rgba(0, 0, 0, .14); }
+.cours-pdf-body .md-figure-canvas svg { max-height: 290px; }
+.cours-pdf-body .page-marker { margin: 10px 0 6px; font-size: 11px; padding: 1px 8px; }
+
+/* ───────── Lecture confortable dans Relire & Bibliothèque ───────── */
+[data-fiche] .fiche-page[data-reader-hidden="1"] { display: none; }
+@media print {
+  [data-fiche] .fiche-page[data-reader-hidden="1"] { display: flex !important; }
+}
+
+.fit-box {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.reader-zoom-group,
+.reader-page-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.reader-meta-text {
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.review-desktop-bar {
+  display: none;
+  margin-bottom: 12px;
+}
+@media (min-width: 900px) {
+  .review-desktop-bar { display: flex; align-items: center; justify-content: flex-end; }
+  .review[data-layout="edit"] { grid-template-columns: minmax(0, 1fr); }
+  .review[data-layout="edit"] > .pane:last-child { display: none; }
+  .review[data-layout="preview"] { grid-template-columns: minmax(0, 1fr); }
+  .review[data-layout="preview"] > .pane:first-child { display: none; }
+  .review[data-layout="preview"] > .pane:last-child { position: static; max-height: none; overflow: visible; }
+}
+
+.cours-rendered-wrap { display: grid; gap: 12px; }
+.cours-reader-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--r-field);
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page-bg) 45%, var(--card));
+}
+.cours-reader-bar .btn { min-height: 36px; padding: 0 14px; font-size: 14px; }
+
+.cours-reader-surface[data-font-step="0"] { font-size: 14px; }
+.cours-reader-surface[data-font-step="1"] { font-size: 15px; }
+.cours-reader-surface[data-font-step="2"] { font-size: 16px; }
+.cours-reader-surface[data-font-step="3"] { font-size: 18px; }
+.cours-reader-surface[data-font-step="4"] { font-size: 20px; line-height: 1.7; }
+
+.cours-toc {
+  border-radius: var(--r-field);
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page-bg) 35%, var(--card));
+  padding: 8px 14px;
+}
+.cours-toc > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cours-toc-list {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  max-height: min(240px, 34dvh);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.cours-toc-link {
+  --b: transparent;
+  --f: var(--text);
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.cours-toc-link:hover { --b: var(--tint); filter: none; }
+.cours-toc-link[data-level="1"] { font-weight: 700; color: var(--accent-text); }
+.cours-toc-link[data-level="2"] { padding-left: 18px; font-weight: 600; }
+.cours-toc-link[data-level="3"] { padding-left: 30px; color: var(--muted); }
+.cours-toc-link[data-level="4"] { padding-left: 42px; font-size: 13px; color: var(--muted); }
+
+/* Modale plein écran Mode lecture */
+.reader-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: color-mix(in srgb, var(--page-bg) 88%, rgba(0, 0, 0, 0.45));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  display: grid;
+  padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom);
+}
+.reader-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  max-width: 1120px;
+  height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+  margin: auto;
+  border-radius: var(--r-card);
+  background: var(--card);
+  border: 1px solid var(--hair);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.reader-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page-bg) 35%, var(--card));
+}
+.reader-modal-head .fit-toolbar { margin-bottom: 0; }
+.reader-modal-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.reader-modal-title b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
+.reader-modal-body {
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 18px 16px 32px;
+  background: var(--page-bg);
+}
+.reader-cours-body {
+  background: var(--card);
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  justify-items: center;
+}
+.reader-cours-body > * {
+  width: 100%;
+  max-width: 78ch;
+}
+.reader-stage-wrap {
+  position: relative;
+  overflow: visible;
+}
+
+/* ───────── Marqueurs [illisible] & barre de réparation Cours ───────── */
+.md-preview .md-illisible {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--warn) 65%, transparent);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.92em;
+}
+.cours-repair-bar {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-field);
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page-bg) 45%, var(--card));
+}
+.cours-repair-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cours-repair-row .btn {
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.cours-repair-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--r-field);
+  border: 1.5px solid var(--sep);
+  background: var(--card);
+  color: var(--text);
+  font-size: 14px;
+}
+.classification-fieldset {
+  margin-bottom: 16px;
+}
+.reclass-panel {
+  margin: 12px 0;
+  padding: 14px;
+  border-radius: var(--r-field);
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--page-bg) 45%, var(--card));
+}
+
+
+
 

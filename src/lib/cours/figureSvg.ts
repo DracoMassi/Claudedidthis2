@@ -1,0 +1,913 @@
+import { graphProblems, graphToSvg, type Graphe } from '../graph/plot';
+import { sanitizeSvg } from '../render/sanitizeSvg';
+
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+const wrapSvg = (w: number, h: number, label: string, inner: string): string =>
+  sanitizeSvg(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(label)}" font-family="Inter, system-ui, -apple-system, sans-serif">${inner}</svg>`,
+  );
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Primitives schémas électriques (IEC / CPGE)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function resistorH(x: number, y: number, label = 'R'): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x + 18}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<rect x="${x + 18}" y="${y - 9}" width="48" height="18" rx="2" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<line x1="${x + 66}" y1="${y}" x2="${x + 84}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<text x="${x + 42}" y="${y - 16}" text-anchor="middle" font-size="16" font-weight="700" fill="#1E293B">${esc(label)}</text>`,
+  ].join('');
+}
+
+function resistorV(x: number, y: number, label = 'R'): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + 18}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<rect x="${x - 9}" y="${y + 18}" width="18" height="48" rx="2" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<line x1="${x}" y1="${y + 66}" x2="${x}" y2="${y + 84}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<text x="${x + 18}" y="${y + 47}" text-anchor="start" font-size="16" font-weight="700" fill="#1E293B">${esc(label)}</text>`,
+  ].join('');
+}
+
+function capacitorH(x: number, y: number, label = 'C'): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x + 36}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<line x1="${x + 36}" y1="${y - 16}" x2="${x + 36}" y2="${y + 16}" stroke="#0A66C2" stroke-width="3"/>`,
+    `<line x1="${x + 48}" y1="${y - 16}" x2="${x + 48}" y2="${y + 16}" stroke="#0A66C2" stroke-width="3"/>`,
+    `<line x1="${x + 48}" y1="${y}" x2="${x + 84}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<text x="${x + 42}" y="${y - 22}" text-anchor="middle" font-size="16" font-weight="700" fill="#0A66C2">${esc(label)}</text>`,
+  ].join('');
+}
+
+function capacitorV(x: number, y: number, label = 'C'): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + 36}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<line x1="${x - 16}" y1="${y + 36}" x2="${x + 16}" y2="${y + 36}" stroke="#0A66C2" stroke-width="3"/>`,
+    `<line x1="${x - 16}" y1="${y + 48}" x2="${x + 16}" y2="${y + 48}" stroke="#0A66C2" stroke-width="3"/>`,
+    `<line x1="${x}" y1="${y + 48}" x2="${x}" y2="${y + 84}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<text x="${x + 22}" y="${y + 47}" text-anchor="start" font-size="16" font-weight="700" fill="#0A66C2">${esc(label)}</text>`,
+  ].join('');
+}
+
+function inductorH(x: number, y: number, label = 'L'): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x + 14}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<path d="M${x + 14},${y} a7,9 0 0,1 14,0 a7,9 0 0,1 14,0 a7,9 0 0,1 14,0 a7,9 0 0,1 14,0" fill="none" stroke="#7C011D" stroke-width="2.6"/>`,
+    `<line x1="${x + 70}" y1="${y}" x2="${x + 84}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<text x="${x + 42}" y="${y - 16}" text-anchor="middle" font-size="16" font-weight="700" fill="#7C011D">${esc(label)}</text>`,
+  ].join('');
+}
+
+function inductorV(x: number, y: number, label = 'L'): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + 14}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<path d="M${x},${y + 14} a9,7 0 0,1 0,14 a9,7 0 0,1 0,14 a9,7 0 0,1 0,14 a9,7 0 0,1 0,14" fill="none" stroke="#7C011D" stroke-width="2.6"/>`,
+    `<line x1="${x}" y1="${y + 70}" x2="${x}" y2="${y + 84}" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<text x="${x + 18}" y="${y + 47}" text-anchor="start" font-size="16" font-weight="700" fill="#7C011D">${esc(label)}</text>`,
+  ].join('');
+}
+
+function switchH(x: number, y: number, closed: boolean, label = ''): string {
+  const arm = closed
+    ? `<line x1="${x + 22}" y1="${y}" x2="${x + 62}" y2="${y}" stroke="#16A34A" stroke-width="3"/>`
+    : `<line x1="${x + 22}" y1="${y}" x2="${x + 58}" y2="${y - 18}" stroke="#DC2626" stroke-width="2.8"/>`;
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x + 22}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    arm,
+    `<circle cx="${x + 22}" cy="${y}" r="3.5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<circle cx="${x + 62}" cy="${y}" r="3.5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<line x1="${x + 62}" y1="${y}" x2="${x + 84}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`,
+    label ? `<text x="${x + 42}" y="${y - 22}" text-anchor="middle" font-size="13.5" font-weight="600" fill="#475569">${esc(label)}</text>` : '',
+  ].join('');
+}
+
+function switchV(x: number, y: number, closed: boolean, label = ''): string {
+  const arm = closed
+    ? `<line x1="${x}" y1="${y + 22}" x2="${x}" y2="${y + 62}" stroke="#16A34A" stroke-width="3"/>`
+    : `<line x1="${x}" y1="${y + 22}" x2="${x + 18}" y2="${y + 58}" stroke="#DC2626" stroke-width="2.8"/>`;
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + 22}" stroke="#1E293B" stroke-width="2.4"/>`,
+    arm,
+    `<circle cx="${x}" cy="${y + 22}" r="3.5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<circle cx="${x}" cy="${y + 62}" r="3.5" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<line x1="${x}" y1="${y + 62}" x2="${x}" y2="${y + 84}" stroke="#1E293B" stroke-width="2.4"/>`,
+    label ? `<text x="${x + 24}" y="${y + 46}" text-anchor="start" font-size="13.5" font-weight="600" fill="#475569">${esc(label)}</text>` : '',
+  ].join('');
+}
+
+function voltageArrowV(x: number, yTop: number, yBot: number, label: string, color = '#DD0033', side: 'left' | 'right' = 'left'): string {
+  const xText = side === 'left' ? x - 12 : x + 12;
+  const anchor = side === 'left' ? 'end' : 'start';
+  return [
+    `<line x1="${x}" y1="${yBot}" x2="${x}" y2="${yTop + 8}" stroke="${color}" stroke-width="2"/>`,
+    `<polygon points="${x},${yTop} ${x - 4.5},${yTop + 10} ${x + 4.5},${yTop + 10}" fill="${color}"/>`,
+    `<text x="${xText}" y="${(yTop + yBot) / 2 + 5}" text-anchor="${anchor}" font-size="16" font-weight="700" font-style="italic" fill="${color}">${esc(label)}</text>`,
+  ].join('');
+}
+
+function currentArrowH(x: number, y: number, label = 'i'): string {
+  return [
+    `<polygon points="${x + 8},${y} ${x - 2},${y - 4.5} ${x - 2},${y + 4.5}" fill="#0A66C2"/>`,
+    `<text x="${x + 3}" y="${y - 10}" text-anchor="middle" font-size="15" font-weight="700" font-style="italic" fill="#0A66C2">${esc(label)}</text>`,
+  ].join('');
+}
+
+function groundSymbol(x: number, y: number): string {
+  return [
+    `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + 10}" stroke="#1E293B" stroke-width="2.2"/>`,
+    `<line x1="${x - 13}" y1="${y + 10}" x2="${x + 13}" y2="${y + 10}" stroke="#1E293B" stroke-width="2.2"/>`,
+    `<line x1="${x - 8}" y1="${y + 15}" x2="${x + 8}" y2="${y + 15}" stroke="#1E293B" stroke-width="2"/>`,
+    `<line x1="${x - 3}" y1="${y + 20}" x2="${x + 3}" y2="${y + 20}" stroke="#1E293B" stroke-width="1.8"/>`,
+  ].join('');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 1. Diagramme de Bode (Gain en dB + Phase)
+// ─────────────────────────────────────────────────────────────────────────────
+
+type BodeKind = 'passe-bas' | 'passe-haut' | 'passe-bande' | 'coupe-bande' | 'ordre2-pb' | 'integrateur' | 'derivateur';
+
+function detectBodeKind(d: string): BodeKind {
+  if (/integrat/.test(d)) return 'integrateur';
+  if (/derivat/.test(d)) return 'derivateur';
+  if (/coupe.?bande|rejecteur/.test(d)) return 'coupe-bande';
+  if (/passe.?bande/.test(d)) return 'passe-bande';
+  if (/passe.?haut/.test(d)) return 'passe-haut';
+  if (/ordre\s*2|second\s*ordre|reson|facteur de qualite|\bq\b/.test(d)) return 'ordre2-pb';
+  return 'passe-bas';
+}
+
+export function bodeToSvg(desc: string, kindOverride?: BodeKind): string {
+  const d = norm(desc);
+  const kind = kindOverride ?? detectBodeKind(d);
+  const onlyGain = /\bgain\b/.test(d) && !/\bphase\b/.test(d);
+  const onlyPhase = /\bphase\b/.test(d) && !/\bgain\b/.test(d);
+  const showGain = !onlyPhase;
+  const showPhase = !onlyGain;
+
+  const W = 720;
+  const H = showGain && showPhase ? 390 : 220;
+  const ML = 76;
+  const MR = 36;
+  const PW = W - ML - MR;
+  const uMin = -2; // log10(w/wc) in [-2, 2]
+  const uMax = 2;
+  const sx = (u: number) => ML + ((u - uMin) / (uMax - uMin)) * PW;
+
+  const gainVal = (u: number): number => {
+    const x = Math.pow(10, u);
+    if (kind === 'passe-bas') return -10 * Math.log10(1 + x * x);
+    if (kind === 'passe-haut') return 20 * Math.log10(x) - 10 * Math.log10(1 + x * x);
+    if (kind === 'ordre2-pb') {
+      const Q = 2.4;
+      const re = 1 - x * x;
+      const im = x / Q;
+      return -10 * Math.log10(re * re + im * im);
+    }
+    if (kind === 'passe-bande') {
+      const Q = 1.6;
+      const delta = Q * (x - 1 / x);
+      return -10 * Math.log10(1 + delta * delta);
+    }
+    if (kind === 'coupe-bande') {
+      const Q = 2;
+      const num = Math.abs(1 - x * x);
+      const den = Math.hypot(1 - x * x, x / Q);
+      return 20 * Math.log10(Math.max(0.04, num / den));
+    }
+    if (kind === 'integrateur') return -20 * u;
+    return 20 * u;
+  };
+
+  const phaseDeg = (u: number): number => {
+    const x = Math.pow(10, u);
+    if (kind === 'passe-bas') return (-Math.atan(x) * 180) / Math.PI;
+    if (kind === 'passe-haut') return 90 - (Math.atan(x) * 180) / Math.PI;
+    if (kind === 'ordre2-pb') {
+      const Q = 2.4;
+      let deg = (-Math.atan2(x / Q, 1 - x * x) * 180) / Math.PI;
+      if (deg > 0) deg -= 180;
+      return deg;
+    }
+    if (kind === 'passe-bande') {
+      const Q = 1.6;
+      return (-Math.atan(Q * (x - 1 / x)) * 180) / Math.PI;
+    }
+    if (kind === 'coupe-bande') {
+      return x < 1 ? (-Math.atan(0.4 * x) * 180) / Math.PI : (Math.atan(0.4 / x) * 180) / Math.PI;
+    }
+    if (kind === 'integrateur') return -90;
+    return 90;
+  };
+
+  const out: string[] = [];
+  const subLabel =
+    kind === 'passe-bas'
+      ? 'Passe-bas (1er ordre)'
+      : kind === 'passe-haut'
+        ? 'Passe-haut (1er ordre)'
+        : kind === 'ordre2-pb'
+          ? 'Passe-bas (2nd ordre, Q > 1/√2)'
+          : kind === 'passe-bande'
+            ? 'Passe-bande'
+            : kind === 'coupe-bande'
+              ? 'Coupe-bande'
+              : kind === 'integrateur'
+                ? 'Intégrateur (−20 dB/déc)'
+                : 'Dérivateur (+20 dB/déc)';
+  out.push(`<text x="${ML}" y="22" font-size="14" font-weight="700" fill="#7C011D">Diagramme de Bode · ${esc(subLabel)}</text>`);
+
+  const drawXGrid = (top: number, bot: number, showLabels: boolean) => {
+    for (const u of [-2, -1, 0, 1, 2]) {
+      const x = sx(u);
+      const isCut = u === 0;
+      out.push(
+        `<line x1="${x}" y1="${top}" x2="${x}" y2="${bot}" stroke="${isCut ? '#DD0033' : '#E2E8F0'}" stroke-width="${isCut ? 1.4 : 1}" ${isCut ? 'stroke-dasharray="5 4"' : ''}/>`,
+      );
+      if (showLabels) {
+        const txt = u === 0 ? 'ωc' : u === -1 ? '0,1·ωc' : u === -2 ? '0,01·ωc' : u === 1 ? '10·ωc' : '100·ωc';
+        out.push(`<text x="${x}" y="${bot + 16}" text-anchor="middle" font-size="12" font-weight="${isCut ? '700' : '500'}" fill="${isCut ? '#DD0033' : '#475569'}">${txt}</text>`);
+      }
+    }
+  };
+
+  if (showGain) {
+    const gt = 36;
+    const gh = 138;
+    const gb = gt + gh;
+    const dbMin = -45;
+    const dbMax = 15;
+    const sy = (db: number) => gt + ((dbMax - Math.max(dbMin, Math.min(dbMax, db))) / (dbMax - dbMin)) * gh;
+
+    out.push(`<rect x="${ML}" y="${gt}" width="${PW}" height="${gh}" fill="#FAFAFC" stroke="#CBD5E1" stroke-width="1"/>`);
+    drawXGrid(gt, gb, !showPhase);
+    for (const db of [0, -20, -40]) {
+      const y = sy(db);
+      out.push(`<line x1="${ML}" y1="${y}" x2="${ML + PW}" y2="${y}" stroke="${db === 0 ? '#94A3B8' : '#E2E8F0'}" stroke-width="${db === 0 ? 1.3 : 1}"/>`);
+      out.push(`<text x="${ML - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="#475569">${db} dB</text>`);
+    }
+    out.push(`<text x="18" y="${gt + gh / 2}" text-anchor="middle" font-size="13" font-weight="700" fill="#1E293B" transform="rotate(-90 18 ${gt + gh / 2})">G (dB)</text>`);
+
+    // Asymptotes
+    const asymPts: [number, number][] =
+      kind === 'passe-bas'
+        ? [[-2, 0], [0, 0], [2, -40]]
+        : kind === 'passe-haut'
+          ? [[-2, -40], [0, 0], [2, 0]]
+          : kind === 'ordre2-pb'
+            ? [[-2, 0], [0, 0], [1.12, -45]]
+            : kind === 'passe-bande'
+              ? [[-2, -40], [0, 0], [2, -40]]
+              : [];
+    if (asymPts.length >= 2) {
+      out.push(
+        `<polyline points="${asymPts.map(([u, db]) => `${sx(u).toFixed(1)},${sy(db).toFixed(1)}`).join(' ')}" fill="none" stroke="#64748B" stroke-width="2" stroke-dasharray="7 5"/>`,
+      );
+    }
+
+    // Courbe réelle
+    const pts: string[] = [];
+    for (let i = 0; i <= 160; i++) {
+      const u = uMin + ((uMax - uMin) * i) / 160;
+      const g = gainVal(u);
+      if (g >= dbMin - 4 && g <= dbMax + 4) pts.push(`${sx(u).toFixed(1)},${sy(g).toFixed(1)}`);
+    }
+    out.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="#DD0033" stroke-width="3" stroke-linejoin="round"/>`);
+
+    // Marqueur -3 dB pour 1er ordre
+    if (kind === 'passe-bas' || kind === 'passe-haut') {
+      out.push(`<circle cx="${sx(0)}" cy="${sy(-3).toFixed(1)}" r="4" fill="#DD0033"/>`);
+      out.push(`<text x="${sx(0) + 8}" y="${sy(-3) + 14}" font-size="11.5" font-weight="700" fill="#DD0033">−3 dB</text>`);
+    }
+  }
+
+  if (showPhase) {
+    const pt = showGain ? 204 : 42;
+    const ph = 136;
+    const pb = pt + ph;
+    const pMin = kind === 'ordre2-pb' ? -190 : -110;
+    const pMax = kind === 'passe-haut' || kind === 'passe-bande' || kind === 'derivateur' ? 110 : 20;
+    const sy = (deg: number) => pt + ((pMax - deg) / (pMax - pMin)) * ph;
+
+    out.push(`<rect x="${ML}" y="${pt}" width="${PW}" height="${ph}" fill="#FAFAFC" stroke="#CBD5E1" stroke-width="1"/>`);
+    drawXGrid(pt, pb, true);
+    const phaseTicks = kind === 'ordre2-pb' ? [0, -90, -180] : pMax > 50 ? [90, 0, -90] : [0, -45, -90];
+    for (const deg of phaseTicks) {
+      if (deg < pMin || deg > pMax) continue;
+      const y = sy(deg);
+      out.push(`<line x1="${ML}" y1="${y}" x2="${ML + PW}" y2="${y}" stroke="${deg === 0 ? '#94A3B8' : '#E2E8F0'}" stroke-width="1"/>`);
+      const rad = deg === 0 ? '0' : deg === 90 ? '+π/2' : deg === -90 ? '−π/2' : deg === -180 ? '−π' : deg === -45 ? '−π/4' : `${deg}°`;
+      out.push(`<text x="${ML - 8}" y="${y + 4}" text-anchor="end" font-size="12" fill="#475569">${rad}</text>`);
+    }
+    out.push(`<text x="18" y="${pt + ph / 2}" text-anchor="middle" font-size="13" font-weight="700" fill="#1E293B" transform="rotate(-90 18 ${pt + ph / 2})">φ (rad)</text>`);
+
+    const pts: string[] = [];
+    for (let i = 0; i <= 160; i++) {
+      const u = uMin + ((uMax - uMin) * i) / 160;
+      pts.push(`${sx(u).toFixed(1)},${sy(phaseDeg(u)).toFixed(1)}`);
+    }
+    out.push(`<polyline points="${pts.join(' ')}" fill="none" stroke="#0A66C2" stroke-width="3" stroke-linejoin="round"/>`);
+    out.push(`<text x="${ML + PW}" y="${pb + 32}" text-anchor="end" font-size="12.5" font-style="italic" fill="#334155">log(ω / ωc)</text>`);
+  }
+
+  return wrapSvg(W, H, `Diagramme de Bode : ${desc}`, out.join(''));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2. Circuits & schémas blocs
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type CircuitPart = {
+  type: 'R' | 'C' | 'L' | 'interrupteur_ouvert' | 'interrupteur_ferme' | 'fil' | 'bloc';
+  position: 'serie' | 'parallele';
+  label?: string;
+};
+
+export type CircuitSpec = {
+  type?: 'circuit' | 'schema';
+  legende?: string;
+  entree?: string;
+  sortie?: string;
+  composants?: CircuitPart[];
+};
+
+function renderQuadripole(
+  seriesEls: string[],
+  shuntEls: string[],
+  o: { entree?: string; sortie?: string; courant?: string; title?: string; note?: string },
+): string {
+  const W = 680;
+  const H = o.note ? 250 : 224;
+  const yTop = 66;
+  const yBot = 178;
+  const xIn = 96;
+  const xNode = 390;
+  const xOut = 560;
+  const out: string[] = [];
+
+  if (o.title) {
+    out.push(`<text x="24" y="24" font-size="14" font-weight="700" fill="#7C011D">${esc(o.title)}</text>`);
+  }
+
+  // Bornes et fil de masse
+  out.push(`<line x1="${xIn}" y1="${yBot}" x2="${xOut}" y2="${yBot}" stroke="#1E293B" stroke-width="2.4"/>`);
+  out.push(`<circle cx="${xIn}" cy="${yTop}" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>`);
+  out.push(`<circle cx="${xIn}" cy="${yBot}" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>`);
+  out.push(`<circle cx="${xOut}" cy="${yTop}" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>`);
+  out.push(`<circle cx="${xOut}" cy="${yBot}" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.2"/>`);
+  out.push(groundSymbol(xNode, yBot));
+
+  // Branche série entre xIn et xNode
+  if (seriesEls.length === 0) {
+    out.push(`<line x1="${xIn}" y1="${yTop}" x2="${xNode}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+  } else if (seriesEls.length === 1) {
+    out.push(`<line x1="${xIn}" y1="${yTop}" x2="${xIn + 100}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+    out.push(seriesEls[0]);
+    out.push(`<line x1="${xIn + 184}" y1="${yTop}" x2="${xNode}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+  } else {
+    out.push(`<line x1="${xIn}" y1="${yTop}" x2="${xIn + 36}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+    out.push(seriesEls[0]);
+    out.push(`<line x1="${xIn + 120}" y1="${yTop}" x2="${xIn + 150}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+    out.push(seriesEls[1]);
+    out.push(`<line x1="${xIn + 234}" y1="${yTop}" x2="${xNode}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+  }
+
+  // Fil vers la sortie + noeud de jonction
+  out.push(`<line x1="${xNode}" y1="${yTop}" x2="${xOut}" y2="${yTop}" stroke="#1E293B" stroke-width="2.4"/>`);
+  out.push(`<circle cx="${xNode}" cy="${yTop}" r="4.2" fill="#1E293B"/>`);
+  out.push(`<circle cx="${xNode}" cy="${yBot}" r="4.2" fill="#1E293B"/>`);
+
+  // Branche parallèle
+  if (shuntEls.length > 0) {
+    out.push(`<line x1="${xNode}" y1="${yTop}" x2="${xNode}" y2="${yTop + 14}" stroke="#1E293B" stroke-width="2.4"/>`);
+    out.push(shuntEls[0]);
+    out.push(`<line x1="${xNode}" y1="${yTop + 98}" x2="${xNode}" y2="${yBot}" stroke="#1E293B" stroke-width="2.4"/>`);
+  }
+
+  // Flèches de tension entrée / sortie et courant
+  out.push(voltageArrowV(xIn - 22, yTop + 6, yBot - 6, o.entree ?? 'uₑ(t)', '#DD0033', 'left'));
+  out.push(voltageArrowV(xOut + 22, yTop + 6, yBot - 6, o.sortie ?? 'uₛ(t)', '#0A66C2', 'right'));
+  if (o.courant) out.push(currentArrowH(xIn + 18, yTop, o.courant));
+  if (o.note) out.push(`<text x="${W / 2}" y="${H - 12}" text-anchor="middle" font-size="13.5" font-weight="600" fill="#475569">${esc(o.note)}</text>`);
+
+  return wrapSvg(W, H, o.title ?? 'Schéma électrique', out.join(''));
+}
+
+export function circuitSpecToSvg(spec: CircuitSpec): string {
+  const parts = spec.composants ?? [];
+  const series = parts.filter((p) => p.position !== 'parallele');
+  const shunt = parts.filter((p) => p.position === 'parallele');
+
+  const drawH = (p: CircuitPart, x: number, y: number): string => {
+    const lbl = p.label ?? '';
+    if (p.type === 'R') return resistorH(x, y, lbl || 'R');
+    if (p.type === 'C') return capacitorH(x, y, lbl || 'C');
+    if (p.type === 'L') return inductorH(x, y, lbl || 'L');
+    if (p.type === 'interrupteur_ouvert') return switchH(x, y, false, lbl);
+    if (p.type === 'interrupteur_ferme') return switchH(x, y, true, lbl);
+    if (p.type === 'bloc') {
+      return [
+        `<rect x="${x + 6}" y="${y - 18}" width="72" height="36" rx="8" fill="#FFFFFF" stroke="#0A66C2" stroke-width="2.2"/>`,
+        `<text x="${x + 42}" y="${y + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="#0A66C2">${esc(lbl || 'H')}</text>`,
+      ].join('');
+    }
+    return `<line x1="${x}" y1="${y}" x2="${x + 84}" y2="${y}" stroke="#1E293B" stroke-width="2.4"/>`;
+  };
+
+  const drawV = (p: CircuitPart, x: number, y: number): string => {
+    const lbl = p.label ?? '';
+    if (p.type === 'R') return resistorV(x, y, lbl || 'R');
+    if (p.type === 'C') return capacitorV(x, y, lbl || 'C');
+    if (p.type === 'L') return inductorV(x, y, lbl || 'L');
+    if (p.type === 'interrupteur_ouvert') return switchV(x, y, false, lbl);
+    if (p.type === 'interrupteur_ferme') return switchV(x, y, true, lbl);
+    return `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + 84}" stroke="#1E293B" stroke-width="2.4"/>`;
+  };
+
+  const xIn = 96;
+  const yTop = 66;
+  const xNode = 390;
+  const seriesSvgs =
+    series.length <= 1
+      ? series.map((p) => drawH(p, xIn + 100, yTop))
+      : [drawH(series[0], xIn + 36, yTop), drawH(series[1], xIn + 150, yTop)];
+  const shuntSvgs = shunt.slice(0, 1).map((p) => drawV(p, xNode, yTop + 14));
+
+  return renderQuadripole(seriesSvgs, shuntSvgs, {
+    entree: spec.entree ?? 'uₑ(t)',
+    sortie: spec.sortie ?? 'uₛ(t)',
+    courant: 'i',
+    title: spec.legende,
+  });
+}
+
+function circuitTextToSvg(desc: string): string {
+  const d = norm(desc);
+  const xIn = 96;
+  const yTop = 66;
+  const xNode = 390;
+
+  // Cascade de deux filtres / suiveur AOP
+  if (/cascade|suiveur|etage|h1.*h2|mise en cascade/.test(d)) {
+    const hasSuiveur = /suiveur|aop|amplificateur/.test(d);
+    const W = 700;
+    const H = 190;
+    const els: string[] = [
+      `<text x="24" y="26" font-size="14" font-weight="700" fill="#7C011D">${hasSuiveur ? 'Mise en cascade avec étage suiveur (AOP idéal)' : 'Mise en cascade de deux filtres'}</text>`,
+      `<text x="48" y="95" font-size="16" font-weight="700" font-style="italic" fill="#DD0033">Uₑ</text>`,
+      `<line x1="76" y1="90" x2="128" y2="90" stroke="#1E293B" stroke-width="2.4"/>`,
+      `<polygon points="128,90 118,85 118,95" fill="#1E293B"/>`,
+      `<rect x="130" y="60" width="124" height="60" rx="10" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.4"/>`,
+      `<text x="192" y="96" text-anchor="middle" font-size="18" font-weight="700" fill="#1E293B">H₁(jω)</text>`,
+      `<line x1="254" y1="90" x2="${hasSuiveur ? 310 : 410}" y2="90" stroke="#1E293B" stroke-width="2.4"/>`,
+    ];
+    if (hasSuiveur) {
+      els.push(
+        `<polygon points="312,58 312,122 372,90" fill="#F8FAFC" stroke="#0A66C2" stroke-width="2.5"/>`,
+        `<text x="322" y="82" font-size="14" font-weight="700" fill="#0A66C2">+</text>`,
+        `<text x="322" y="106" font-size="14" font-weight="700" fill="#0A66C2">−</text>`,
+        `<polyline points="372,90 388,90 388,136 294,136 294,102 312,102" fill="none" stroke="#0A66C2" stroke-width="2"/>`,
+        `<line x1="372" y1="90" x2="418" y2="90" stroke="#1E293B" stroke-width="2.4"/>`,
+      );
+    }
+    els.push(
+      `<polygon points="418,90 408,85 408,95" fill="#1E293B"/>`,
+      `<rect x="420" y="60" width="124" height="60" rx="10" fill="#FFFFFF" stroke="#1E293B" stroke-width="2.4"/>`,
+      `<text x="482" y="96" text-anchor="middle" font-size="18" font-weight="700" fill="#1E293B">H₂(jω)</text>`,
+      `<line x1="544" y1="90" x2="604" y2="90" stroke="#1E293B" stroke-width="2.4"/>`,
+      `<polygon points="604,90 594,85 594,95" fill="#0A66C2"/>`,
+      `<text x="616" y="95" font-size="16" font-weight="700" font-style="italic" fill="#0A66C2">Uₛ</text>`,
+      `<text x="350" y="168" text-anchor="middle" font-size="13.5" font-weight="600" fill="#475569">${hasSuiveur ? 'Impédance d’entrée infinie : H(jω) = H₁(jω) · H₂(jω)' : 'Attention au courant de sortie si aucune adaptation d’impédance'}</text>`,
+    );
+    return wrapSvg(W, H, `Schéma : ${desc}`, els.join(''));
+  }
+
+  // IRNF BF / HF (interrupteurs ouverts / fermés)
+  if (/irnf|basse frequence|\bbf\b|haute frequence|\bhf\b|interrupteur/.test(d)) {
+    const isHf = /\bhf\b|haute frequence/.test(d);
+    const isPasseHaut = /passe.?haut|cr\b/.test(d);
+    const isOpenSerie = /ouvert/.test(d) ? true : isHf ? false : isPasseHaut;
+    const isOpenShunt = isPasseHaut ? false : isHf ? false : true;
+    const serieSvg = isOpenSerie
+      ? switchH(xIn + 100, yTop, false, isPasseHaut ? 'C (ouvert en BF)' : 'Interrupteur ouvert')
+      : switchH(xIn + 100, yTop, true, 'Fil (C passant en HF)');
+    const shuntSvg = isPasseHaut
+      ? resistorV(xNode, yTop + 14, 'R')
+      : switchV(xNode, yTop + 14, !isOpenShunt, isHf ? 'Fil (HF)' : 'C (ouvert en BF)');
+    return renderQuadripole([serieSvg], [shuntSvg], {
+      entree: 'uₑ',
+      sortie: isHf && !isPasseHaut ? 'uₛ → 0' : isPasseHaut && !isHf ? 'uₛ → 0' : 'uₛ ≈ uₑ',
+      title: isHf ? 'Comportement asymptotique Haute Fréquence (HF)' : 'Comportement asymptotique Basse Fréquence (BF)',
+    });
+  }
+
+  // RLC
+  if (/\brlc\b/.test(d)) {
+    if (/passe.?bande/.test(d)) {
+      return renderQuadripole([inductorH(xIn + 36, yTop, 'L'), capacitorH(xIn + 150, yTop, 'C')], [resistorV(xNode, yTop + 14, 'R')], {
+        entree: 'uₑ(t)',
+        sortie: 'uₛ(t)',
+        courant: 'i',
+        title: 'Filtre RLC série passe-bande',
+      });
+    }
+    if (/passe.?haut/.test(d)) {
+      return renderQuadripole([resistorH(xIn + 36, yTop, 'R'), capacitorH(xIn + 150, yTop, 'C')], [inductorV(xNode, yTop + 14, 'L')], {
+        entree: 'uₑ(t)',
+        sortie: 'uₛ(t)',
+        courant: 'i',
+        title: 'Filtre RLC passe-haut',
+      });
+    }
+    return renderQuadripole([resistorH(xIn + 36, yTop, 'R'), inductorH(xIn + 150, yTop, 'L')], [capacitorV(xNode, yTop + 14, 'C')], {
+      entree: 'uₑ(t)',
+      sortie: 'uₛ(t) = u_C',
+      courant: 'i',
+      title: 'Filtre RLC série passe-bas (2nd ordre)',
+    });
+  }
+
+  // RL
+  if (/\brl\b/.test(d)) {
+    if (/passe.?haut/.test(d)) {
+      return renderQuadripole([resistorH(xIn + 100, yTop, 'R')], [inductorV(xNode, yTop + 14, 'L')], {
+        entree: 'uₑ(t)',
+        sortie: 'uₛ(t)',
+        courant: 'i',
+        title: 'Filtre RL passe-haut',
+      });
+    }
+    return renderQuadripole([inductorH(xIn + 100, yTop, 'L')], [resistorV(xNode, yTop + 14, 'R')], {
+      entree: 'uₑ(t)',
+      sortie: 'uₛ(t)',
+      courant: 'i',
+      title: 'Filtre RL passe-bas',
+    });
+  }
+
+  // CR / RC passe-haut
+  if (/passe.?haut|\bcr\b/.test(d)) {
+    return renderQuadripole([capacitorH(xIn + 100, yTop, 'C')], [resistorV(xNode, yTop + 14, 'R')], {
+      entree: 'uₑ(t)',
+      sortie: 'uₛ(t)',
+      courant: 'i',
+      title: 'Filtre RC passe-haut (1er ordre)',
+    });
+  }
+
+  // Pont diviseur d'impédances
+  if (/pont diviseur|diviseur|impedance|z1|z2/.test(d)) {
+    return renderQuadripole([resistorH(xIn + 100, yTop, 'Z₁')], [resistorV(xNode, yTop + 14, 'Z₂')], {
+      entree: 'Uₑ',
+      sortie: 'Uₛ',
+      courant: 'I',
+      title: 'Pont diviseur de tension en régime sinusoïdal',
+    });
+  }
+
+  // Quadripôle générique ou RC passe-bas par défaut si filtre/RC mentionné
+  if (/\brc\b|passe.?bas|condensateur/.test(d)) {
+    return renderQuadripole([resistorH(xIn + 100, yTop, 'R')], [capacitorV(xNode, yTop + 14, 'C')], {
+      entree: 'uₑ(t)',
+      sortie: 'uₛ(t)',
+      courant: 'i',
+      title: 'Filtre RC passe-bas (1er ordre)',
+    });
+  }
+
+  // Quadripôle boîte noire
+  const W = 640;
+  const H = 190;
+  const q = [
+    `<text x="24" y="24" font-size="14" font-weight="700" fill="#7C011D">Quadripôle linéaire · Fonction de transfert</text>`,
+    `<line x1="90" y1="74" x2="210" y2="74" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<line x1="90" y1="144" x2="210" y2="144" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<rect x="210" y="54" width="220" height="110" rx="12" fill="#FAFAFC" stroke="#1E293B" stroke-width="2.6"/>`,
+    `<text x="320" y="106" text-anchor="middle" font-size="20" font-weight="700" fill="#1E293B">Filtre linéaire</text>`,
+    `<text x="320" y="132" text-anchor="middle" font-size="15" font-weight="600" fill="#0A66C2">H(jω) = Uₛ / Uₑ</text>`,
+    `<line x1="430" y1="74" x2="550" y2="74" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<line x1="430" y1="144" x2="550" y2="144" stroke="#1E293B" stroke-width="2.4"/>`,
+    `<circle cx="90" cy="74" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<circle cx="90" cy="144" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<circle cx="550" cy="74" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    `<circle cx="550" cy="144" r="4" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>`,
+    voltageArrowV(68, 78, 140, 'e(t)', '#DD0033', 'left'),
+    voltageArrowV(572, 78, 140, 's(t)', '#0A66C2', 'right'),
+    currentArrowH(142, 74, 'iₑ'),
+  ];
+  return wrapSvg(W, H, `Schéma : ${desc}`, q.join(''));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 3. Spectres fréquentiels (Fourier / raies / moyenneur)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function spectrumToSvg(desc: string): string {
+  const d = norm(desc);
+  const W = 700;
+  const H = 250;
+  const ML = 64;
+  const MR = 36;
+  const MT = 38;
+  const MB = 48;
+  const PW = W - ML - MR;
+  const PH = H - MT - MB;
+  const y0 = MT + PH;
+
+  const isMoyenneur = /moyenneur|sinc|porte/.test(d);
+  const hasFilter = /filtr|passe.?bas|coupe/.test(d) || isMoyenneur;
+
+  const out: string[] = [
+    `<text x="${ML}" y="22" font-size="14" font-weight="700" fill="#7C011D">${isMoyenneur ? 'Spectre et gabarit d’un filtre moyenneur / passe-bas' : 'Spectre fréquentiel (analyse harmonique)'}</text>`,
+    `<line x1="${ML}" y1="${y0}" x2="${ML + PW}" y2="${y0}" stroke="#1E293B" stroke-width="2.2"/>`,
+    `<line x1="${ML}" y1="${MT}" x2="${ML}" y2="${y0}" stroke="#1E293B" stroke-width="2.2"/>`,
+    `<text x="${ML + PW}" y="${y0 + 26}" text-anchor="end" font-size="13" font-style="italic" fill="#1E293B">f</text>`,
+    `<text x="${ML - 10}" y="${MT + 10}" text-anchor="end" font-size="13" font-weight="700" fill="#1E293B">Amplitude</text>`,
+  ];
+
+  // Raies harmoniques f0, 2f0, 3f0, 5f0...
+  const harmonics = [
+    { f: 0.08, a: 0.35, label: '0' },
+    { f: 0.22, a: 0.92, label: 'f₀' },
+    { f: 0.38, a: 0.36, label: '2f₀' },
+    { f: 0.54, a: 0.48, label: '3f₀' },
+    { f: 0.70, a: 0.22, label: '4f₀' },
+    { f: 0.86, a: 0.28, label: '5f₀' },
+  ];
+  for (const h of harmonics) {
+    const x = ML + h.f * PW;
+    const y = y0 - h.a * (PH - 16);
+    const attenuated = hasFilter && h.f > 0.35;
+    const col = attenuated ? '#94A3B8' : '#0A66C2';
+    out.push(`<line x1="${x}" y1="${y0}" x2="${x}" y2="${y}" stroke="${col}" stroke-width="${attenuated ? 2.4 : 3.4}"/>`);
+    out.push(`<circle cx="${x}" cy="${y}" r="4" fill="${col}"/>`);
+    out.push(`<text x="${x}" y="${y0 + 18}" text-anchor="middle" font-size="12.5" font-weight="600" fill="#334155">${h.label}</text>`);
+  }
+
+  if (hasFilter) {
+    const envPts: string[] = [];
+    for (let i = 0; i <= 120; i++) {
+      const t = i / 120;
+      const g = isMoyenneur
+        ? t === 0
+          ? 1
+          : Math.abs(Math.sin(t * Math.PI * 2.6) / (t * Math.PI * 2.6))
+        : 1 / Math.sqrt(1 + Math.pow(t / 0.32, 4));
+      const x = ML + t * PW;
+      const y = y0 - g * (PH - 12);
+      envPts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    out.push(`<polyline points="${envPts.join(' ')}" fill="none" stroke="#DD0033" stroke-width="2.5" stroke-dasharray="6 4"/>`);
+    out.push(`<text x="${ML + 190}" y="${MT + 18}" font-size="12.5" font-weight="700" fill="#DD0033">|H(f)| · gabarit du filtre</text>`);
+  }
+
+  return wrapSvg(W, H, `Spectre : ${desc}`, out.join(''));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 4. Signaux temporels & chronogrammes
+// ─────────────────────────────────────────────────────────────────────────────
+
+function waveformToSvg(desc: string): string {
+  const d = norm(desc);
+  const W = 700;
+  const H = 240;
+  const ML = 56;
+  const MR = 32;
+  const MT = 40;
+  const MB = 38;
+  const PW = W - ML - MR;
+  const PH = H - MT - MB;
+  const yc = MT + PH / 2;
+
+  const isSquare = /creneau|carre|rectangul/.test(d);
+  const isTriangle = /triangl/.test(d);
+  const isStep = /echelon|indiciel/.test(d);
+
+  const out: string[] = [
+    `<text x="${ML}" y="22" font-size="14" font-weight="700" fill="#7C011D">${isSquare ? 'Signal créneau et réponse filtrée' : isTriangle ? 'Signal triangulaire' : isStep ? 'Réponse indicielle' : 'Signaux temporels e(t) et s(t)'}</text>`,
+    `<line x1="${ML}" y1="${yc}" x2="${ML + PW}" y2="${yc}" stroke="#94A3B8" stroke-width="1.5"/>`,
+    `<line x1="${ML}" y1="${MT}" x2="${ML}" y2="${MT + PH}" stroke="#1E293B" stroke-width="2.2"/>`,
+    `<text x="${ML + PW}" y="${yc + 18}" text-anchor="end" font-size="13" font-style="italic" fill="#1E293B">t</text>`,
+  ];
+
+  const amp = PH * 0.38;
+  const inPts: string[] = [];
+  const outPts: string[] = [];
+
+  for (let i = 0; i <= 200; i++) {
+    const t = (i / 200) * 3; // 3 périodes
+    const x = ML + (i / 200) * PW;
+    let vin = 0;
+    let vout = 0;
+    const frac = t - Math.floor(t);
+    if (isSquare) {
+      vin = frac < 0.5 ? 1 : -1;
+      vout = frac < 0.5 ? 1 - 1.6 * Math.exp(-frac * 6) : -1 + 1.6 * Math.exp(-(frac - 0.5) * 6);
+    } else if (isTriangle) {
+      vin = frac < 0.5 ? -1 + 4 * frac : 3 - 4 * frac;
+      vout = 0.72 * Math.sin(2 * Math.PI * t - 0.25);
+    } else if (isStep) {
+      vin = t < 0.35 ? 0 : 1;
+      vout = t < 0.35 ? 0 : 1 - Math.exp(-(t - 0.35) * 3.5);
+    } else {
+      vin = Math.sin(2 * Math.PI * t);
+      vout = 0.58 * Math.sin(2 * Math.PI * t - 0.9);
+    }
+    inPts.push(`${x.toFixed(1)},${(yc - vin * amp).toFixed(1)}`);
+    outPts.push(`${x.toFixed(1)},${(yc - vout * amp).toFixed(1)}`);
+  }
+
+  out.push(`<polyline points="${inPts.join(' ')}" fill="none" stroke="#94A3B8" stroke-width="2.2" stroke-dasharray="6 4"/>`);
+  out.push(`<polyline points="${outPts.join(' ')}" fill="none" stroke="#DD0033" stroke-width="3" stroke-linejoin="round"/>`);
+  out.push(`<text x="${ML + 14}" y="${MT + 12}" font-size="12.5" font-weight="700" fill="#64748B">— — Entrée e(t)</text>`);
+  out.push(`<text x="${ML + 150}" y="${MT + 12}" font-size="12.5" font-weight="700" fill="#DD0033">─── Sortie s(t)</text>`);
+
+  return wrapSvg(W, H, `Chronogramme : ${desc}`, out.join(''));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. Courbes mathématiques & Fallback lisible
+// ─────────────────────────────────────────────────────────────────────────────
+
+function mathCurveFromDesc(desc: string): string | null {
+  const d = norm(desc);
+  let expr = '';
+  let xmin = -3;
+  let xmax = 3;
+  let ymin = -2;
+  let ymax = 4;
+  let label = 'y = f(x)';
+
+  if (/\bexp\b|exponentiell/.test(d)) {
+    expr = 'exp(x)';
+    xmin = -2.5;
+    xmax = 2;
+    ymin = -0.5;
+    ymax = 6;
+    label = 'exp(x)';
+  } else if (/\bln\b|logarithm/.test(d)) {
+    expr = 'ln(x)';
+    xmin = 0.1;
+    xmax = 5;
+    ymin = -2.5;
+    ymax = 2.5;
+    label = 'ln(x)';
+  } else if (/\bsin\b|sinus/.test(d)) {
+    expr = 'sin(x)';
+    xmin = -6.3;
+    xmax = 6.3;
+    ymin = -1.5;
+    ymax = 1.5;
+    label = 'sin(x)';
+  } else if (/\bcos\b|cosinus/.test(d)) {
+    expr = 'cos(x)';
+    xmin = -6.3;
+    xmax = 6.3;
+    ymin = -1.5;
+    ymax = 1.5;
+    label = 'cos(x)';
+  } else if (/\bparabole\b|x\^2|x²/.test(d)) {
+    expr = 'x^2';
+    xmin = -2.5;
+    xmax = 2.5;
+    ymin = -0.5;
+    ymax = 6;
+    label = 'x²';
+  } else if (/\barctan\b/.test(d)) {
+    expr = 'arctan(x)';
+    xmin = -5;
+    xmax = 5;
+    ymin = -2;
+    ymax = 2;
+    label = 'arctan(x)';
+  }
+
+  if (!expr) return null;
+  const g: Graphe = {
+    type: 'graphe',
+    legende: desc,
+    axes: { x: { min: xmin, max: xmax, label: 'x' }, y: { min: ymin, max: ymax, label: 'y' }, grille: true },
+    courbes: [{ expr, label, style: 'plein' }],
+  };
+  return sanitizeSvg(graphToSvg(g));
+}
+
+function fallbackDiagramSvg(desc: string): string {
+  const W = 680;
+  const H = 148;
+  const short = desc.length > 96 ? `${desc.slice(0, 93)}…` : desc;
+  const inner = [
+    `<rect x="14" y="14" width="${W - 28}" height="${H - 28}" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" stroke-dasharray="6 4"/>`,
+    `<g transform="translate(34, 42)" stroke="#DD0033" stroke-width="2.4" fill="none">`,
+    `<rect x="0" y="0" width="64" height="64" rx="10" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>`,
+    `<polyline points="10,48 24,30 38,38 54,16" stroke="#DD0033" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    `<circle cx="24" cy="30" r="3" fill="#DD0033" stroke="none"/>`,
+    `<circle cx="38" cy="38" r="3" fill="#0A66C2" stroke="none"/>`,
+    `</g>`,
+    `<text x="118" y="64" font-size="13" font-weight="700" letter-spacing="0.04em" fill="#7C011D">SCHÉMA DU COURS</text>`,
+    `<text x="118" y="90" font-size="14.5" font-weight="500" fill="#1E293B">${esc(short)}</text>`,
+  ].join('');
+  return wrapSvg(W, H, `Schéma : ${desc}`, inner);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Points d'entrée publics pour preview.ts
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Synthétise un schéma SVG propre à partir d'une légende `[Figure : ...]`,
+ * `[Schéma : ...]`, `[Graphe : ...]` ou `[Circuit : ...]`.
+ */
+export function descriptionToFigureSvg(description: string): string {
+  const d = norm(description);
+  if (/bode|asymptot|gain.*db|db.*dec|diagramme de phase|phase.*omega/.test(d)) {
+    return bodeToSvg(description);
+  }
+  if (/spectre|fourier|harmonique|raie|peigne|moyenneur/.test(d)) {
+    return spectrumToSvg(description);
+  }
+  if (/creneau|carre|triangul|chronogramme|echelon|indiciel|signal temporel|oscillogram/.test(d)) {
+    return waveformToSvg(description);
+  }
+  if (
+    /circuit|filtre|\brc\b|\brl\b|\brlc\b|\bcr\b|irnf|interrupteur|pont diviseur|suiveur|aop|cascade|quadripole|bobine|condensateur|resistance|impedance/.test(
+      d,
+    )
+  ) {
+    return circuitTextToSvg(description);
+  }
+  const mathSvg = mathCurveFromDesc(description);
+  if (mathSvg) return mathSvg;
+  return fallbackDiagramSvg(description);
+}
+
+/**
+ * Rend un bloc de code spécialisé (`graphe`, `circuit`, `schema`, `svg`) en élément `<figure class="md-figure">`,
+ * ou `null` si le bloc n'est pas un schéma / contient du JSON invalide à afficher en code brut.
+ */
+export function renderCodeFigure(langRaw: string, rawCode: string): HTMLElement | null {
+  const lang = norm(langRaw);
+  const code = rawCode.trim();
+  if (!code) return null;
+
+  if (lang === 'svg') {
+    const clean = sanitizeSvg(code);
+    if (!clean) return null;
+    return buildFigureEl(clean, 'Illustration vectorielle');
+  }
+
+  if (lang === 'graphe' || lang === 'graph') {
+    try {
+      const parsed = JSON.parse(code) as Partial<Graphe>;
+      const g: Graphe = { ...parsed, type: 'graphe' } as Graphe;
+      if (graphProblems(g).length === 0 || (g.axes && g.axes.x?.min < g.axes.x?.max && g.axes.y?.min < g.axes.y?.max)) {
+        const svg = sanitizeSvg(graphToSvg(g));
+        if (svg) return buildFigureEl(svg, parsed.legende ?? 'Graphe');
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  if (lang === 'circuit' || lang === 'schema') {
+    try {
+      const parsed = JSON.parse(code) as CircuitSpec;
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.composants)) {
+        const svg = circuitSpecToSvg(parsed);
+        if (svg) return buildFigureEl(svg, parsed.legende ?? 'Schéma');
+      }
+    } catch {
+      // Si ce n'est pas du JSON, on interprète le texte du bloc comme description de schéma
+      const svg = descriptionToFigureSvg(code);
+      if (svg) return buildFigureEl(svg, code.split('\n')[0] ?? 'Schéma');
+    }
+  }
+
+  return null;
+}
+
+export function buildFigureEl(svgMarkup: string, caption: string): HTMLElement {
+  const fig = document.createElement('figure');
+  fig.className = 'md-figure';
+  const canvas = document.createElement('div');
+  canvas.className = 'md-figure-canvas';
+  canvas.innerHTML = sanitizeSvg(svgMarkup);
+  fig.append(canvas);
+  if (caption.trim()) {
+    const cap = document.createElement('figcaption');
+    cap.className = 'md-figure-cap';
+    cap.textContent = caption.trim();
+    fig.append(cap);
+  }
+  return fig;
+}

@@ -4,8 +4,20 @@ import { coursBrief } from '../src/lib/cours/brief';
 import { buildCoursMd, checkMarkdown } from '../src/lib/cours/checks';
 import { splitPdf, type Lot } from '../src/lib/cours/chunk';
 import { coursJsonPath, coursToJson, jsonSections } from '../src/lib/cours/json';
-import { renderMarkdownPreview } from '../src/lib/cours/preview';
+import { extractCoursToc, renderMarkdownPreview } from '../src/lib/cours/preview';
 import { ImportQueue } from '../src/lib/cours/queue';
+import { captureCoursRenderSnapshot } from '../src/lib/cours/renderSnapshot';
+import {
+  auditAndRepairFinalCours,
+  buildPdfLayoutPrompt,
+  buildRepairPrompt,
+  findIllisibleOffsets,
+  optimizeCoursLayoutForPdf,
+  pickIllisibleLots,
+  quickCleanCoursMarkdown,
+  repairCoursWithGemini,
+  shouldAcceptRepairedMarkdown,
+} from '../src/lib/cours/repair';
 import { saveCours } from '../src/lib/cours/save';
 import { transcribeLot, transcriptionPrompt, transcribeWithGemini } from '../src/lib/cours/transcribe';
 import { checkPageMarkers, coverage, splitByPage, verifyLot } from '../src/lib/cours/verify';
@@ -33,7 +45,7 @@ describe('splitPdf & transcription', () => {
     expect(tailles).toEqual([5, 5, 2]);
   });
 
-  it('le prompt cite la plage de pages et les règles de la spec §7.2', () => {
+  it('le prompt cite la plage de pages et les règles de la spec §7.2 (y compris appui programme & manuels)', () => {
     const p = transcriptionPrompt(lot(1));
     expect(p).toContain('<!-- page N -->');
     expect(p).toContain('de 6 à 10');
@@ -41,6 +53,16 @@ describe('splitPdf & transcription', () => {
     expect(p).toContain("N'invente rien");
     expect(p).toContain('légende entre crochets');
     expect(p).toContain('$');
+
+    const richPrompt = transcriptionPrompt(lot(1), {
+      programme: 'BO MPSI : Filtre passe-bas',
+      referenceLabels: ['Tout-en-un Physique (p. 12–16 / 80)'],
+      referenceSnippets: ['### Tout-en-un\nGain en dB'],
+      compareMode: true,
+    });
+    expect(richPrompt).toContain('PROGRAMME OFFICIEL & BORNES HORS-PROGRAMME');
+    expect(richPrompt).toContain('Tout-en-un Physique');
+    expect(richPrompt).toContain('MODE COMPARAISON CRITIQUE ACTIF');
   });
 
   it('transcribeLot retire les balises de code et transcribeWithGemini envoie le PDF en base64', async () => {
@@ -60,6 +82,131 @@ describe('splitPdf & transcription', () => {
     expect(parts[0].inlineData.data).toBe(btoa(String.fromCharCode(0, 1, 2)));
     expect(parts[1].text).toContain('page');
     expect(body.generationConfig.responseMimeType).toBe('text/plain');
+  });
+
+  it('nettoie les résidus, localise les [illisible], sélectionne les lots source et répare via Gemini', async () => {
+    const dirty = 'de 12 à 12\n<!-- page 7 -->\n2\\text{ème} ordre et $\\text{val}$ puis [illisible]\n\n\nfin';
+    const cleaned = quickCleanCoursMarkdown(dirty, 'Filtrage');
+    expect(cleaned).toContain('# Filtrage');
+    expect(cleaned).not.toContain('de 12 à 12');
+    expect(cleaned).toContain('2ème ordre');
+    expect(cleaned).toContain('$\\text{val}$');
+
+    const mdWithPages = '<!-- page 2 -->\nok\n<!-- page 7 -->\ntexte [illisible] fin\n<!-- page 12 -->\n[lot non transcrit : pages 11 à 15]';
+    const hits = findIllisibleOffsets(mdWithPages);
+    expect(hits).toHaveLength(2);
+    expect(hits[0].page).toBe(7);
+    expect(hits[1].page).toBe(12);
+
+    const matchedLots = pickIllisibleLots(mdWithPages, [lot(0), lot(1), lot(2)], 2);
+    expect(matchedLots.map((l) => l.index)).toEqual([1, 2]);
+
+    const prompt = buildRepairPrompt({
+      md: mdWithPages,
+      problems: [{ code: 'lint', message: '1 passage [illisible] à relire' }],
+      programme: 'BO MPSI Électrocinétique',
+      referenceLabels: ['Manuel MPSI (p. 1–4)'],
+      compareMode: true,
+      userInstruction: 'Déchiffrer les symboles',
+    });
+    expect(prompt).toContain('BO MPSI Électrocinétique');
+    expect(prompt).toContain('Déchiffrer les symboles');
+
+    let sent: any;
+    const fetchMock = vi.fn(async (_u: string, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '```markdown\n# Filtrage\nTexte réparé.\n```' }] } }] }),
+        { status: 200 },
+      );
+    });
+    const repaired = await repairCoursWithGemini({
+      cfg: { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: fetchMock as unknown as typeof fetch },
+      md: mdWithPages,
+      sourceLots: [lot(1)],
+      referenceFiles: [{ mime: 'application/pdf', data: new Uint8Array([9, 8, 7]) }],
+      programme: 'BO MPSI',
+    });
+    expect(repaired).toBe('# Filtrage\nTexte réparé.');
+    expect(sent.contents[0].parts).toHaveLength(3);
+    expect(sent.contents[0].parts[0].inlineData.mimeType).toBe('application/pdf');
+    expect(sent.contents[0].parts[1].inlineData.data).toBe(btoa(String.fromCharCode(9, 8, 7)));
+  });
+
+  it('capture le rendu final (PNG + KaTeX) et auto-corrige avant affichage via auditAndRepairFinalCours', async () => {
+    const raw = '<!-- page 1 -->\n## Intro\nFormule cassée $\\inconnue$ et [illisible]\n<!-- page 2 -->\nSuite du cours.';
+    const snap = await captureCoursRenderSnapshot(raw, {
+      title: 'Optique',
+      matiere: 'physique',
+      capturePngs: async (pages) => pages.map(() => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })),
+    });
+    expect(snap.pageCount).toBeGreaterThanOrEqual(1);
+    expect(snap.problems.some((p) => p.code === 'katex')).toBe(true);
+    expect(snap.renderedImages).toHaveLength(snap.pageCount);
+    expect(snap.renderedImages[0].mime).toBe('image/png');
+
+    // Refuse une réponse tronquée ou qui oublie une page
+    expect(shouldAcceptRepairedMarkdown(raw, '<!-- page 1 -->\nCourt.')).toBe(false);
+    expect(
+      shouldAcceptRepairedMarkdown(
+        raw,
+        '# Optique\n<!-- page 1 -->\n## Intro\nFormule $x^2$ et mot clarifié\n<!-- page 2 -->\nSuite du cours.',
+      ),
+    ).toBe(true);
+
+    let sentAudit: any;
+    const fetchAudit = vi.fn(async (_u: string, init?: RequestInit) => {
+      sentAudit = JSON.parse(String(init?.body));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: '# Optique\n<!-- page 1 -->\n## Intro\nFormule $x^2$ corrigée et indice $n$\n<!-- page 2 -->\nSuite du cours.',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const res = await auditAndRepairFinalCours({
+      cfg: { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: fetchAudit as unknown as typeof fetch },
+      md: raw,
+      title: 'Optique',
+      matiere: 'physique',
+      lots: [lot(0)],
+      captureSnapshot: async () => snap,
+    });
+    expect(res.aiCorrected).toBe(true);
+    expect(res.changed).toBe(true);
+    expect(res.problemsAfter).toEqual([]);
+    expect(res.md).toContain('$x^2$ corrigée');
+
+    // Gemini a reçu à la fois la copie PNG du rendu final, le lot source et les diagnostics KaTeX
+    const parts = sentAudit.contents[0].parts;
+    expect(parts[0].inlineData.mimeType).toBe('image/png');
+    expect(parts[1].inlineData.mimeType).toBe('application/pdf');
+    expect(parts[2].text).toContain('COPIE DU RENDU FINAL JOINTE');
+    expect(parts[2].text).toContain('PROBLÈMES DÉTECTÉS AUTOMATIQUEMENT SUR LE RENDU FINAL');
+
+    // ImportQueue enregistre la version auto-corrigée tout en conservant finalBeforeMd pour annulation
+    const db = await openDb();
+    const q = new ImportQueue(db, async () => '');
+    await q.enqueue('audit-1', [lot(0)]);
+    await q.saveFinalResult('audit-1', res.md, { beforeMd: raw, note: 'Auto-corrigé' });
+    expect(await q.markdown('audit-1')).toBe(res.md);
+    expect(await q.finalAuditInfo('audit-1')).toEqual({
+      audited: true,
+      beforeMd: raw,
+      note: 'Auto-corrigé',
+    });
   });
 });
 
@@ -249,6 +396,58 @@ describe('renderMarkdownPreview', () => {
     expect(quotes[0].querySelectorAll('li')).toHaveLength(1);
     expect(quotes[1].dataset.callout).toBe('piege');
   });
+
+  it('dessine les schémas/graphes SVG dans le cours, nettoie les résidus de lots et accepte \\j, \\jj, \\Arg, \\Arctan', () => {
+    const md = [
+      '# OS9 Filtrage linéaire',
+      'de 15 à 15',
+      '## de 23 à 23',
+      '[de 25 à 25]',
+      '## 1. Régime sinusoïdal',
+      'Impédance $Z_C = \\frac{1}{\\jj C\\omega}$, phase $\\varphi = \\Arg(\\underline{H}) = -\\Arctan(\\omega/\\omega_c)$ et 2\\text{ème} cas.',
+      '',
+      '[Figure : circuit RC passe-bas avec u_e et u_s]',
+      '',
+      '[Schéma : diagramme de Bode en gain et phase passe-bas 1er ordre]',
+      '',
+      '[Figure : spectre harmonique d’un signal créneau]',
+      '',
+      '```circuit',
+      '{ "legende": "RLC passe-bande", "composants": [{ "type": "L", "position": "serie", "label": "L" }, { "type": "R", "position": "parallele", "label": "R" }] }',
+      '```',
+      '',
+      '```graphe',
+      '{ "legende": "Parabole", "axes": { "x": { "min": -2, "max": 2 }, "y": { "min": 0, "max": 4 } }, "courbes": [{ "expr": "x^2", "label": "x²" }] }',
+      '```',
+    ].join('\n');
+
+    const { root, katexErrors } = rend(md);
+    expect(katexErrors).toEqual([]);
+    expect(root.textContent).not.toContain('de 15 à 15');
+    expect(root.textContent).not.toContain('de 23 à 23');
+    expect(root.textContent).not.toContain('de 25 à 25');
+    expect(root.textContent).not.toContain('\\text{ème}');
+    expect(root.textContent).toContain('2ème cas');
+
+    const figs = root.querySelectorAll('figure.md-figure');
+    expect(figs).toHaveLength(5);
+    figs.forEach((f) => {
+      expect(f.querySelector('.md-figure-canvas svg')).not.toBeNull();
+    });
+
+    const toc = extractCoursToc(md);
+    expect(toc).toEqual([
+      { id: 'md-sec-0', level: 1, title: 'OS9 Filtrage linéaire' },
+      { id: 'md-sec-1', level: 2, title: '1. Régime sinusoïdal' },
+    ]);
+    expect(root.querySelector('#md-sec-1')?.textContent).toBe('1. Régime sinusoïdal');
+
+    const ill = rend('# Test\nFormule [illisible] puis [lot non transcrit : pages 4 à 6].');
+    const marks = ill.root.querySelectorAll('mark.md-illisible');
+    expect(marks).toHaveLength(2);
+    expect(marks[0].textContent).toBe('[illisible]');
+    expect(marks[1].textContent).toContain('lot non transcrit');
+  });
 });
 
 describe('saveCours, cours JSON & loadSources', () => {
@@ -325,5 +524,81 @@ describe('saveCours, cours JSON & loadSources', () => {
     expect(s.charte).toBe('CHARTE');
     expect(s.examples.map((f) => f.meta.titre)).toEqual(['Valeurs intermédiaires']);
     expect(s.sections[0]).toContain('validées');
+  });
+
+  it('optimizeCoursLayoutForPdf envoie les captures A4 à Gemini, garde les marqueurs de page et saveCours déplace oldPath', async () => {
+    const prompt = buildPdfLayoutPrompt({
+      md: '# Filtres\n<!-- page 1 -->\nLong paragraphe dense.',
+      title: 'Filtres',
+      matiere: 'physique',
+      pageCount: 2,
+      hasRenderedImages: true,
+    });
+    expect(prompt).toContain('MISE EN PAGE');
+    expect(prompt).toContain('ENCADRÉS PÉDAGOGIQUES STANDARDISÉS');
+    expect(prompt).toContain('2 pages actuelles');
+
+    const seen: any[] = [];
+    const fetchMock = vi.fn(async (_u: string, init?: RequestInit) => {
+      seen.push(JSON.parse(String(init?.body)));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: '# Filtres\n<!-- page 1 -->\n\n## 1. Fonction de transfert\n\n> **Définition.** Filtre passe-bas du 1er ordre.\n\n$$\nH(\\jj\\omega) = \\frac{1}{1 + \\jj \\omega / \\omega_c}\n$$',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+
+    const captureSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce({
+        problems: [],
+        pageCount: 2,
+        renderedImages: [{ mime: 'image/png', data: new Uint8Array([10, 20, 30]), page: 1 }],
+      })
+      .mockResolvedValueOnce({
+        problems: [],
+        pageCount: 1,
+        renderedImages: [],
+      });
+
+    const result = await optimizeCoursLayoutForPdf({
+      cfg: { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: fetchMock as unknown as typeof fetch },
+      md: '<!-- page 1 -->\nUn long bloc compact sur les filtres.',
+      title: 'Filtres',
+      matiere: 'physique',
+      captureSnapshot,
+    });
+
+    expect(result.aiOptimized).toBe(true);
+    expect(result.pagesBefore).toBe(2);
+    expect(result.pagesAfter).toBe(1);
+    expect(result.md).toContain('> **Définition.**');
+    expect(seen[0].contents[0].parts[0].inlineData.mimeType).toBe('image/png');
+    expect(seen[0].contents[0].parts[1].text).toContain('MISE EN PAGE');
+
+    const { CorpusStore } = await import('../src/lib/storage/corpus');
+    const corpus = new CorpusStore(await openDb(), null);
+    const p1 = await saveCours(corpus, { matiere: 'maths', niveau: 'mpsi', chapitre: 'Filtres', source: 'poly', statut: 'verifie' }, '# Filtres\nTexte');
+    const r1 = await corpus.readFile(p1);
+    const p2 = await saveCours(
+      corpus,
+      { matiere: 'physique', niveau: 'pcsi', chapitre: 'Filtres', source: 'poly', statut: 'verifie' },
+      '# Filtres\nTexte',
+      { baseSha: r1.sha, oldPath: p1 },
+    );
+    expect(p2).toBe('corpus/cours/physique/filtres.md');
+    await expect(corpus.readFile(p1)).rejects.toBeInstanceOf(NotFoundError);
   });
 });

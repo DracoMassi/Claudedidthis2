@@ -21,6 +21,12 @@ import { renderFiche } from '../lib/render/renderFiche';
 import schema from '../lib/schema/schema.json';
 import { lintLatex } from '../lib/schema/lint';
 import { validateFiche } from '../lib/schema/validate';
+import {
+  MATIERE_OPTIONS,
+  NIVEAU_OPTIONS,
+  saveLastClassification,
+  withCurrentOption,
+} from '../lib/classification';
 import type { Db, Draft } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Block, Brief, Fiche, Problem } from '../lib/types';
@@ -39,6 +45,8 @@ type Props = {
   repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void;
   /** Appelé quand le brouillon est enregistré sur l'appareil : l'App garde ainsi la dernière version en mémoire. */
   onDraftChange?: (d: Draft) => void;
+  /** Appelé si la validation/reclassification déplace la fiche vers un nouveau chemin. */
+  onPathChange?: (nextPath: string) => void;
   /** Envoie la fiche affichée vers Générer (références + brief) pour en produire une nouvelle version. */
   onGenerateFrom?: (f: Fiche) => void;
 };
@@ -75,16 +83,18 @@ function FieldEditor({ label, value, onChange }: { label: string; value: unknown
   return <JsonFieldEditor label={label} value={value} onChange={onChange} />;
 }
 
-export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onGenerateFrom }: Props) {
+export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onPathChange, onGenerateFrom }: Props) {
   const corpus = useCorpus(db, repo);
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [baseSha, setBaseSha] = useState<string | undefined>();
+  const [activePath, setActivePath] = useState<string | null>(path);
   const [items, setItems] = useState<string[]>(parseChecklist(''));
   const [checked, setChecked] = useState<boolean[]>([]);
   const [checks, setChecks] = useState<Checks>({ schema: [], lint: [], katex: [], overflow: [] });
   const [raw, setRaw] = useState('');
   const [rawMsg, setRawMsg] = useState('');
   const [tab, setTab] = useState<'edit' | 'preview'>('edit');
+  const [desktopLayout, setDesktopLayout] = useState<'split' | 'edit' | 'preview'>('split');
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -94,6 +104,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const [loaded, setLoaded] = useState<string | null>(null);
   const [saved, setSaved] = useState<'' | 'saving' | 'saved'>('');
   const lastSaved = useRef('');
+  const lastValidatedPath = useRef<string | null>(null);
 
   useEffect(() => { setChecked(items.map(() => false)); }, [items]);
   useEffect(() => {
@@ -102,7 +113,12 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   }, [corpus]);
 
   useEffect(() => {
+    if (!draft && path && path === lastValidatedPath.current) {
+      setActivePath(path);
+      return;
+    }
     setMsg(''); setConflict(null); setBaseSha(undefined);
+    setActivePath(path);
     if (draft) {
       setFiche(draft.fiche); setRaw(draft.fiche ? '' : draft.raw ?? '');
       lastSaved.current = draft.fiche ? JSON.stringify(draft.fiche) : draft.raw ?? '';
@@ -144,6 +160,30 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const [dragFrom, setDragFrom] = useState<{ page: number; index: number } | null>(null);
   const [newBlockType, setNewBlockType] = useState<Record<number, EditableBlockType>>({});
 
+  const updateMeta = (patch: Partial<Pick<Fiche['meta'], 'titre' | 'matiere' | 'niveau' | 'chapitre' | 'format'>>) => {
+    if (patch.matiere || patch.niveau) saveLastClassification({ matiere: patch.matiere, niveau: patch.niveau });
+    setFiche((f) => {
+      if (!f) return f;
+      const nextMeta: Fiche['meta'] = {
+        ...f.meta,
+        ...patch,
+        ...(f.meta.brief
+          ? {
+              brief: {
+                ...f.meta.brief,
+                ...(patch.matiere ? { matiere: patch.matiere } : {}),
+                ...(patch.niveau ? { niveau: patch.niveau } : {}),
+                ...(patch.chapitre !== undefined ? { chapitre: patch.chapitre } : {}),
+                ...(patch.titre !== undefined ? { sujet: patch.titre } : {}),
+                ...(patch.format ? { format: patch.format } : {}),
+              },
+            }
+          : {}),
+      };
+      return { ...f, meta: nextMeta };
+    });
+  };
+
   const updateBlock = (i: number, j: number, key: string, value: unknown) =>
     setFiche((f) => f && { ...f, pages: f.pages.map((p, pi) => (pi !== i ? p : { ...p, blocks: p.blocks.map((b, bj) => (bj !== j ? b : { ...b, [key]: value })) })) });
 
@@ -157,11 +197,18 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
     if (!corpus || !fiche) return false;
     setBusy(true); setMsg('');
     try {
-      const savedPath = await validerFiche(corpus, fiche, { baseSha, force });
+      const prevPath = activePath;
+      const savedPath = await validerFiche(corpus, fiche, { baseSha, force, oldPath: prevPath ?? undefined });
       if (draft && db) await db.deleteDraft(draft.id);
+      lastValidatedPath.current = savedPath;
+      setActivePath(savedPath);
       setBaseSha((await corpus.readFile(savedPath)).sha);
+      saveLastClassification({ matiere: fiche.meta.matiere, niveau: fiche.meta.niveau });
+      if (prevPath !== savedPath) onPathChange?.(savedPath);
       setConflict(null);
-      setMsg(`Fiche validée et enregistrée dans ta bibliothèque`);
+      setMsg(prevPath && prevPath !== savedPath
+        ? `Fiche reclassée et enregistrée (${fiche.meta.matiere} · ${fiche.meta.niveau})`
+        : 'Fiche validée et enregistrée dans ta bibliothèque');
       return true;
     } catch (e) {
       if (e instanceof ConflictError) {
@@ -234,6 +281,13 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
         <button className="btn ghost" aria-pressed={tab === 'edit'} onClick={() => setTab('edit')}>Édition</button>
         <button className="btn ghost" aria-pressed={tab === 'preview'} onClick={() => setTab('preview')}>Aperçu</button>
       </div>
+      <div className="review-desktop-bar" role="group" aria-label="Disposition de relecture">
+        <div className="segmented">
+          <button type="button" aria-pressed={desktopLayout === 'split'} onClick={() => setDesktopLayout('split')}>Édition + Aperçu</button>
+          <button type="button" aria-pressed={desktopLayout === 'edit'} onClick={() => setDesktopLayout('edit')}>Édition seule</button>
+          <button type="button" aria-pressed={desktopLayout === 'preview'} onClick={() => setDesktopLayout('preview')}>Lecture seule</button>
+        </div>
+      </div>
       <div className="card checks" role="status" aria-label="Résultat des contrôles">
         {chk('Schéma', checks.schema.length)}
         {chk('LaTeX', checks.lint.length)}
@@ -242,8 +296,56 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
         {[...checks.schema, ...checks.lint].map((p, i) => <div key={i} className="detail">{p.path ? `${p.path} : ` : ''}{p.message}</div>)}
         {checks.katex.map((m, i) => <div key={i} className="detail">Formule : {m}</div>)}
       </div>
-      <div className="review">
+      <div className="review" data-layout={desktopLayout}>
         <div className={`pane card${tab === 'edit' ? '' : ' hidden'}`}>
+          <fieldset className="block-fieldset classification-fieldset">
+            <legend>Classification &amp; métadonnées</legend>
+            <div className="grid2">
+              <TextField
+                label="Titre de la fiche"
+                maxLength={80}
+                value={fiche.meta.titre}
+                onChange={(e) => updateMeta({ titre: e.target.value })}
+              />
+              <TextField
+                label="Chapitre"
+                value={fiche.meta.chapitre}
+                onChange={(e) => updateMeta({ chapitre: e.target.value })}
+              />
+            </div>
+            <div className="grid3">
+              <SelectField
+                label="Matière"
+                value={fiche.meta.matiere}
+                onChange={(e) => updateMeta({ matiere: e.target.value })}
+              >
+                {withCurrentOption(MATIERE_OPTIONS, fiche.meta.matiere).map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </SelectField>
+              <SelectField
+                label="Niveau"
+                value={fiche.meta.niveau}
+                onChange={(e) => updateMeta({ niveau: e.target.value })}
+              >
+                {withCurrentOption(NIVEAU_OPTIONS, fiche.meta.niveau).map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </SelectField>
+              <SelectField
+                label="Format"
+                value={fiche.meta.format ?? 'fiche'}
+                onChange={(e) => updateMeta({ format: e.target.value === 'post' ? 'post' : 'fiche' })}
+              >
+                <option value="fiche">Fiche A4</option>
+                <option value="post">Post 4:5</option>
+              </SelectField>
+            </div>
+            <p className="muted" style={{ margin: '6px 0 0', fontSize: 13 }}>
+              Classement : <code>{ficheSavePath(fiche)}</code>
+              {activePath && activePath !== ficheSavePath(fiche) ? ` (remplacera ${activePath})` : ''}
+            </p>
+          </fieldset>
           {fiche.pages.map((p, i) => {
             const chosenType = newBlockType[i] ?? 'definition';
             return (
@@ -356,7 +458,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
         </div>
         <div className={`pane${tab === 'preview' ? '' : ' hidden'}`}>
           <PaletteQuick />
-          <FitPreview innerRef={preview} />
+          <FitPreview innerRef={preview} title={fiche.meta.titre} />
         </div>
       </div>
 

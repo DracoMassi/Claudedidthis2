@@ -174,7 +174,7 @@ export default function App() {
         {entree === 'Réglages' ? <Settings db={db} />
           : entree === 'Cours' ? <Cours repo={repo} db={db} initialEdit={coursEdit} onEditConsumed={() => setCoursEdit(null)} onCreateAnki={(c) => { setAnkiTarget(c); setEntree('Réviser'); }} />
           : entree === 'Réviser' ? <AnkiDeck repo={repo} db={db} initialTarget={ankiTarget} onGoLibrary={() => setEntree('Bibliothèque')} />
-          : entree === 'Relire' ? <Review repo={repo} db={db} draft={draft} path={editPath} onGoto={(e) => setEntree(e)} onDraftChange={setDraft} onGenerateFrom={generateFrom} />
+          : entree === 'Relire' ? <Review repo={repo} db={db} draft={draft} path={editPath} onGoto={(e) => setEntree(e)} onDraftChange={setDraft} onPathChange={setEditPath} onGenerateFrom={generateFrom} />
           : entree === 'Générer' ? <Generate repo={repo} db={db} initialBrief={redo} refs={refs} onRefsChange={changeRefs} onGoLibrary={() => setEntree('Bibliothèque')} onOpenDraft={(d) => { setDraft(d); setEditPath(null); setEntree('Relire'); }} />
           : <Library repo={repo} db={db} onEdit={(p) => { setEditPath(p); setDraft(null); setEntree('Relire'); }} onEditCours={(seed) => { setCoursEdit(seed); setEntree('Cours'); }} onStudy={(p) => { setAnkiTarget({ path: p }); setEntree('Réviser'); }} onRedo={(b) => { setRedo(b); setEntree('Générer'); }} onSendRefs={sendRef} />}
       </main>

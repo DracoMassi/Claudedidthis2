@@ -1,5 +1,6 @@
 import { ImportQueue } from '../lib/cours/queue';
-import { transcribeLot, transcribeRobust } from '../lib/cours/transcribe';
+import { auditAndRepairFinalCours, quickCleanCoursMarkdown } from '../lib/cours/repair';
+import { transcribeLot, transcribeRobust, type TranscriptionContext } from '../lib/cours/transcribe';
 import { verifyLot } from '../lib/cours/verify';
 import { NetworkError, RateLimitError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
@@ -13,19 +14,98 @@ import { messageFor } from './messages';
 const MAX_AUTO = 3;
 let timer: number | undefined;
 let autoTries = 0;
-let pending: { db: Db; id: string; title: string } | null = null;
+let pending: { db: Db; id: string; title: string; context?: TranscriptionContext } | null = null;
 
 /** File d'import branchée sur Gemini : reprises, modèle de secours, plafonds locaux, contrôle de chaque lot. */
-function buildQueue(db: Db, onErr: (e: unknown) => void, onMessage: (m: string) => void): ImportQueue {
+function buildQueue(
+  db: Db,
+  onErr: (e: unknown) => void,
+  onMessage: (m: string) => void,
+  context?: TranscriptionContext,
+): ImportQueue {
   const s = getSettings();
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
   return new ImportQueue(db, async (lot) => {
     try {
       // Modèles relus à chaque lot : le bouton « Modèle utilisé » agit dès le lot suivant.
       const cfg: RobustCfg = { key: s.geminiKey, models: modelsOf(getSettings()), budget, onEvent: (e) => onMessage(e.message) };
-      return await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l }) });
+      return await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
     } catch (e) { onErr(e); throw e; }
   }, (lot, md) => verifyLot(lot, md));
+}
+
+async function runPostScanFinalAudit(
+  db: Db,
+  q: ImportQueue,
+  id: string,
+  title: string,
+  context?: TranscriptionContext,
+): Promise<{ message: string; outcome: 'ok' | 'warn' }> {
+  const rawMd = await q.markdown(id);
+  const meta = (await db.get(`import-meta:${id}`)) as { chapitre?: string; matiere?: string } | undefined;
+  const s = getSettings();
+  const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+  const cfg: RobustCfg = {
+    key: s.geminiKey,
+    models: modelsOf(s),
+    budget,
+    onEvent: (e) => updateJob('cours', { message: e.message }),
+  };
+
+  updateJob('cours', { message: 'Contrôle du rendu final et auto-correction par Gemini…' });
+  try {
+    const lots = await q.lots(id);
+    const audit = await auditAndRepairFinalCours({
+      cfg,
+      md: rawMd,
+      title: meta?.chapitre || title,
+      matiere: meta?.matiere,
+      lots,
+      programme: context?.programme,
+      referenceLabels: context?.referenceLabels,
+      referenceSnippets: context?.referenceSnippets,
+      referenceFiles: context?.referenceFiles,
+      compareMode: context?.compareMode,
+    });
+
+    const summary = audit.aiCorrected
+      ? `Rendu final inspecté (${audit.snapshotCount > 0 ? `${audit.snapshotCount} page${audit.snapshotCount > 1 ? 's' : ''} visuelle${audit.snapshotCount > 1 ? 's' : ''}` : 'Markdown & KaTeX'}) et auto-corrigé par Gemini avant affichage.`
+      : 'Rendu final contrôlé par Gemini : aucune anomalie majeure restante.';
+
+    if (audit.changed) {
+      await q.saveFinalResult(id, audit.md, {
+        beforeMd: rawMd,
+        note: summary,
+      });
+    } else if (audit.aiCorrected) {
+      await q.saveFinalResult(id, audit.md, { note: summary });
+    }
+
+    if (audit.problemsAfter.length > 0) {
+      return {
+        outcome: 'ok',
+        message: `Transcription terminée et relue par Gemini (${audit.problemsAfter.length} point${audit.problemsAfter.length > 1 ? 's' : ''} à vérifier dans Relire).`,
+      };
+    }
+    return {
+      outcome: 'ok',
+      message: audit.aiCorrected
+        ? 'Transcription terminée et rendu final auto-corrigé par Gemini avant affichage.'
+        : 'Transcription terminée et validée après contrôle du rendu final.',
+    };
+  } catch {
+    const cleaned = quickCleanCoursMarkdown(rawMd, meta?.chapitre || title);
+    if (cleaned !== rawMd) {
+      await q.saveFinalResult(id, cleaned, {
+        beforeMd: rawMd,
+        note: 'Nettoyage automatique appliqué (l’audit visuel Gemini n’a pas pu aboutir).',
+      });
+    }
+    return {
+      outcome: 'ok',
+      message: 'Transcription terminée. Relis les lots marqués « À contrôler »',
+    };
+  }
 }
 
 /** Annule la reprise automatique prévue (la progression reste enregistrée). */
@@ -43,23 +123,30 @@ export function resumeNow(): void {
   const c = pending;
   window.clearTimeout(timer);
   pending = null;
-  void startCoursRun(c.db, c.id, c.title, true);
+  void startCoursRun(c.db, c.id, c.title, true, c.context);
 }
 
 const phaseText = (p: { index: number; total: number }) => `Lot ${p.index + 1} sur ${p.total}`;
 
 /**
- * Transcrit les lots restants d'un import. Continue quand on change d'onglet ; après une pause réseau ou quota court,
+ * Transcrit les lots restants d'un import, puis donne à Gemini une copie du rendu final pour auto-correction
+ * avant affichage à l'utilisateur. Continue quand on change d'onglet ; après une pause réseau ou quota court,
  * repart seul (3 fois au plus). Renvoie false si une transcription est déjà en cours.
  */
-export async function startCoursRun(db: Db, id: string, title: string, auto = false): Promise<boolean> {
+export async function startCoursRun(
+  db: Db,
+  id: string,
+  title: string,
+  auto = false,
+  context?: TranscriptionContext,
+): Promise<boolean> {
   if (isRunning('cours')) return false;
   window.clearTimeout(timer);
   pending = null;
   if (!auto) autoTries = 0;
   startJob('cours', { title, ref: id, steps: 1, message: "Reprise de l'import…" });
   let last: unknown;
-  const q = buildQueue(db, (e) => { last = e; }, (m) => updateJob('cours', { message: m }));
+  const q = buildQueue(db, (e) => { last = e; }, (m) => updateJob('cours', { message: m }), context);
   try {
     const r = await q.run(id, (p) => {
       if (p.phase === 'start') updateJob('cours', { step: p.index + 1, steps: p.total, message: `${phaseText(p)} : transcription par Gemini (${modelsOf(getSettings())[0]})…` });
@@ -67,13 +154,18 @@ export async function startCoursRun(db: Db, id: string, title: string, auto = fa
     });
     if (r === 'done') {
       autoTries = 0;
-      finishJob('cours', { state: 'done', outcome: 'ok', message: 'Transcription terminée. Relis les lots marqués « À contrôler »' });
+      if (context?.autoAudit !== false) {
+        const res = await runPostScanFinalAudit(db, q, id, title, context);
+        finishJob('cours', { state: 'done', outcome: res.outcome, message: res.message });
+      } else {
+        finishJob('cours', { state: 'done', outcome: 'ok', message: 'Transcription terminée. Relis les lots marqués « À contrôler »' });
+      }
     } else if ((last instanceof NetworkError || (last instanceof RateLimitError && last.retryAfterSec <= 120)) && autoTries < MAX_AUTO && navigator.onLine !== false) {
       autoTries += 1;
       const delay = last instanceof RateLimitError ? last.retryAfterSec + 1 : 30;
-      pending = { db, id, title };
+      pending = { db, id, title, context };
       updateJob('cours', { state: 'waiting', resumeAt: Date.now() + delay * 1000, message: `${messageFor(last)}. Nouvel essai automatique (${autoTries}/${MAX_AUTO}). La progression est gardée` });
-      timer = window.setTimeout(() => { pending = null; void startCoursRun(db, id, title, true); }, delay * 1000);
+      timer = window.setTimeout(() => { pending = null; void startCoursRun(db, id, title, true, context); }, delay * 1000);
     } else {
       finishJob('cours', { state: 'error', outcome: 'error', message: `${last ? messageFor(last) : 'En pause'}. La progression est gardée` });
     }
@@ -83,20 +175,46 @@ export async function startCoursRun(db: Db, id: string, title: string, auto = fa
   return true;
 }
 
-/** Relance un seul lot (suspect ou en échec). */
-export async function rerunCoursLot(db: Db, id: string, i: number, title: string): Promise<boolean> {
+/** Relance un seul lot (suspect ou en échec), puis recontrôle le rendu final si tous les lots sont prêts. */
+export async function rerunCoursLot(
+  db: Db,
+  id: string,
+  i: number,
+  title: string,
+  context?: TranscriptionContext,
+): Promise<boolean> {
   if (isRunning('cours')) return false;
   window.clearTimeout(timer);
   pending = null;
   startJob('cours', { title: `${title} · lot ${i + 1}`, ref: id, steps: 1, message: `Relance du lot ${i + 1}…` });
   try {
-    const q = buildQueue(db, () => undefined, (m) => updateJob('cours', { message: m }));
+    const q = buildQueue(db, () => undefined, (m) => updateJob('cours', { message: m }), context);
     const st = await q.rerun(id, i, (p) => updateJob('cours', { step: 1, message: `Lot ${p.index + 1} : transcription par Gemini (${modelsOf(getSettings())[0]})…` }));
-    finishJob('cours', { state: 'done', outcome: st.state === 'ok' ? 'ok' : 'warn', message: st.state === 'ok' ? `Lot ${i + 1} relu et vérifié` : `Lot ${i + 1} retranscrit, mais il reste à contrôler` });
+    const prog = await q.progress(id);
+    if (context?.autoAudit !== false && prog.done >= prog.total) {
+      const res = await runPostScanAuditMessage(db, q, id, title, context, st.state, i);
+      finishJob('cours', { state: 'done', outcome: st.state === 'ok' ? 'ok' : 'warn', message: res });
+    } else {
+      finishJob('cours', { state: 'done', outcome: st.state === 'ok' ? 'ok' : 'warn', message: st.state === 'ok' ? `Lot ${i + 1} relu et vérifié` : `Lot ${i + 1} retranscrit, mais il reste à contrôler` });
+    }
   } catch (e) {
     finishJob('cours', { state: 'error', outcome: 'error', message: messageFor(e) });
   }
   return true;
+}
+
+async function runPostScanAuditMessage(
+  db: Db,
+  q: ImportQueue,
+  id: string,
+  title: string,
+  context: TranscriptionContext | undefined,
+  lotState: 'pending' | 'ok' | 'suspect' | 'failed',
+  i: number,
+): Promise<string> {
+  const res = await runPostScanFinalAudit(db, q, id, title, context);
+  if (lotState === 'ok') return res.message;
+  return `Lot ${i + 1} retranscrit puis auto-contrôlé par Gemini (vérifie le passage dans Relire).`;
 }
 
 export { dismissJob };

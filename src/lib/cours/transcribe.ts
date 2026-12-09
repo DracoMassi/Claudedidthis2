@@ -4,15 +4,47 @@ import { postGemini } from '../gemini/client';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import type { Lot } from './chunk';
 
-/** Consigne de transcription (spec §7.2). */
-export function transcriptionPrompt(lot: Lot): string {
-  return `Transcris fidèlement ces pages de cours en Markdown (pages de ${lot.fromPage} à ${lot.toPage} du document d'origine : écris « de ${lot.fromPage} à ${lot.toPage} » dans tes repères).
-- Commence chaque page par le commentaire <!-- page N --> (N = numéro de la page dans le document d'origine).
+export type TranscriptionContext = {
+  programme?: string;
+  referenceLabels?: string[];
+  referenceSnippets?: string[];
+  referenceFiles?: { mime: string; data: Uint8Array }[];
+  compareMode?: boolean;
+  autoAudit?: boolean;
+};
+
+/** Consigne de transcription (spec §7.2), enrichie optionnellement par le BO MPSI et les manuels joints. */
+export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): string {
+  const parts: string[] = [
+    `Transcris fidèlement les pages de ${lot.fromPage} à ${lot.toPage} de ce cours en Markdown.
+- Commence chaque page par le commentaire <!-- page N --> (N = numéro de la page dans le document d'origine) et n'écris JAMAIS « de N à M » dans le texte visible du cours.
 - Titres : # pour le chapitre, ## pour les sections ; blocs en citation, par exemple > **Définition.** ou > **Théorème (nom).**
-- Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card.
-- N'invente rien : ne complète pas, ne corrige pas ; écris [illisible] dès que tu hésites.
-- Figures : remplace chaque figure par une légende entre crochets, par exemple [Figure : courbe de f sur [a, b]].
-Réponds uniquement par le Markdown.`;
+- Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n'utilise jamais \\text{...} hors des délimiteurs $…$).
+- N'invente rien : ne complète pas au hasard ; exploite d'abord le contexte mathématique/physique et les documents d'appui pour lever les ambiguïtés d'écriture, et n'écris [illisible] qu'en dernier recours si un mot ou symbole reste véritablement indéchiffrable.
+- Figures et schémas : pour chaque courbe, graphe ou circuit, utilise soit un bloc \`\`\`graphe { ...JSON... }\`\`\` (axes, courbes, points, droites), soit un bloc \`\`\`circuit { ...JSON... }\`\`\`, soit une légende entre crochets précise, par exemple [Figure : circuit RC série passe-bas avec R, C, u_e et u_s] ou [Figure : courbe de f sur [a, b]].`,
+  ];
+
+  if (ctx?.programme?.trim()) {
+    parts.push(
+      `=== PROGRAMME OFFICIEL & BORNES HORS-PROGRAMME ===\n${ctx.programme.trim()}\nUtilise ce programme pour orthographier exactement les théorèmes, hypothèses et notations exigibles.`,
+    );
+  }
+  if (ctx?.referenceLabels?.length) {
+    parts.push(
+      `=== MANUELS & DOCUMENTS DE RÉFÉRENCE JOINTS ===\n${ctx.referenceLabels.map((l) => `- ${l}`).join('\n')}`,
+    );
+  }
+  if (ctx?.referenceSnippets?.length) {
+    parts.push(`=== EXTRAITS TEXTE DES RÉFÉRENCES ===\n${ctx.referenceSnippets.join('\n\n')}`);
+  }
+  if (ctx?.compareMode) {
+    parts.push(
+      `MODE COMPARAISON CRITIQUE ACTIF : compare le cours avec le programme officiel et les références fournies pour résoudre les notations ambiguës, éviter les faux [illisible] et ajouter si pertinent une courte remarque (> **Remarque (BO).** ...) sur une hypothèse oubliée ou une borne hors-programme.`,
+    );
+  }
+
+  parts.push('Réponds uniquement par le Markdown.');
+  return parts.join('\n\n');
 }
 
 export async function transcribeLot(lot: Lot, deps: { llm(lot: Lot): Promise<string> }): Promise<string> {
@@ -20,19 +52,41 @@ export async function transcribeLot(lot: Lot, deps: { llm(lot: Lot): Promise<str
   return t.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
 }
 
-export function transcribeWithGemini(o: { key: string; model: string; lot: Lot; fetchImpl?: typeof fetch }): Promise<string> {
+function buildTranscriptionParts(lot: Lot, ctx?: TranscriptionContext): unknown[] {
+  const parts: unknown[] = [
+    { inlineData: { mimeType: lot.mime ?? 'application/pdf', data: toBase64(lot.data) } },
+  ];
+  let totalBytes = lot.data.byteLength;
+  for (const ref of ctx?.referenceFiles ?? []) {
+    if (totalBytes + ref.data.byteLength > MAX_INLINE_BYTES) break;
+    totalBytes += ref.data.byteLength;
+    parts.push({ inlineData: { mimeType: ref.mime, data: toBase64(ref.data) } });
+  }
+  parts.push({ text: transcriptionPrompt(lot, ctx) });
+  return parts;
+}
+
+export function transcribeWithGemini(o: {
+  key: string;
+  model: string;
+  lot: Lot;
+  context?: TranscriptionContext;
+  fetchImpl?: typeof fetch;
+}): Promise<string> {
   return postGemini({
-    key: o.key, model: o.model, fetchImpl: o.fetchImpl,
+    key: o.key,
+    model: o.model,
+    fetchImpl: o.fetchImpl,
     body: {
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: o.lot.mime ?? 'application/pdf', data: toBase64(o.lot.data) } }, { text: transcriptionPrompt(o.lot) }] }],
+      contents: [{ role: 'user', parts: buildTranscriptionParts(o.lot, o.context) }],
       generationConfig: { temperature: 0.1, responseMimeType: 'text/plain' },
     },
   });
 }
 
-function transcriptionBody(lot: Lot): unknown {
+function transcriptionBody(lot: Lot, ctx?: TranscriptionContext): unknown {
   return {
-    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: lot.mime ?? 'application/pdf', data: toBase64(lot.data) } }, { text: transcriptionPrompt(lot) }] }],
+    contents: [{ role: 'user', parts: buildTranscriptionParts(lot, ctx) }],
     generationConfig: { temperature: 0.1, responseMimeType: 'text/plain' },
   };
 }
@@ -41,9 +95,9 @@ function transcriptionBody(lot: Lot): unknown {
 export const MAX_INLINE_BYTES = 18 * 1024 * 1024;
 
 /** Transcription avec reprises, modèle de secours et refus d'une réponse coupée (finishReason MAX_TOKENS). */
-export async function transcribeRobust(o: { cfg: RobustCfg; lot: Lot }): Promise<string> {
+export async function transcribeRobust(o: { cfg: RobustCfg; lot: Lot; context?: TranscriptionContext }): Promise<string> {
   if (o.lot.data.byteLength > MAX_INLINE_BYTES) throw new TruncatedError(`Lot trop lourd (${Math.round(o.lot.data.byteLength / 1048576)} Mo)`);
-  const r = await robustPost(o.cfg, transcriptionBody(o.lot));
+  const r = await robustPost(o.cfg, transcriptionBody(o.lot, o.context));
   if (r.finishReason === 'MAX_TOKENS') throw new TruncatedError();
   return r.text;
 }

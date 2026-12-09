@@ -122,4 +122,12 @@ export class GithubRepo {
     const j = (await (await this.request(`/contents/${encodePath(path)}`, { method: 'PUT', body: JSON.stringify(body) })).json()) as { content: { sha: string } };
     return { sha: j.content.sha };
   }
+
+  async deleteFile(path: string, opts: { message: string; sha?: string }): Promise<void> {
+    const sha = opts.sha ?? (await this.readFile(path)).sha;
+    await this.request(`/contents/${encodePath(path)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ message: opts.message, sha }),
+    });
+  }
 }

@@ -134,6 +134,17 @@ export class CorpusStore implements CorpusRepoLike {
     return true;
   }
 
+  async deleteFile(path: string, opts: { message: string; sha?: string } = { message: 'Suppression' }): Promise<void> {
+    if (this.remote) {
+      try {
+        await this.remote.deleteFile(path, opts);
+      } catch (e) {
+        if (!(e instanceof NotFoundError)) throw e;
+      }
+    }
+    await this.deleteLocalFile(path);
+  }
+
   async countLocalItems(): Promise<{ fiches: number; cours: number }> {
     const local = await readLocalCorpus(this.db);
     let fiches = 0;

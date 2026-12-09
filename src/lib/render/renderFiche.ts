@@ -10,9 +10,11 @@ import { applyTypo, resolveTypoExtra } from './typo';
 
 const MATIERES: Record<string, string> = {
   maths: 'Mathématiques', physique: 'Physique', chimie: 'Chimie', si: "Sciences de l'ingénieur",
-  philosophie: 'Philosophie', histoire: 'Histoire',
+  informatique: 'Informatique', philosophie: 'Philosophie', histoire: 'Histoire', anglais: 'Anglais', autre: 'Autre',
 };
-const NIVEAUX: Record<string, string> = { terminale: 'Terminale', mpsi: 'MPSI' };
+const NIVEAUX: Record<string, string> = {
+  terminale: 'Terminale', mpsi: 'MPSI', pcsi: 'PCSI', ptsi: 'PTSI', mp: 'MP', psi: 'PSI', bcpst: 'BCPST', l1: 'L1', l2: 'L2', autre: 'Autre',
+};
 
 const FULL_WIDTH_BLOCKS = new Set(['theoreme', 'demonstration', 'methode', 'formule', 'graphe', 'figure']);
 

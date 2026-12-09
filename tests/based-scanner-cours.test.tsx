@@ -2,10 +2,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadLastClassification, saveLastClassification } from '../src/lib/classification';
 import { buildCoursMd, parseCoursMd } from '../src/lib/cours/checks';
+import { ImportQueue } from '../src/lib/cours/queue';
 import { buildBody } from '../src/lib/gemini/client';
 import { buildPrompt } from '../src/lib/generate/context';
 import { formatProgramContext, matchProgramEntries } from '../src/lib/generate/programmes';
+import { EMPTY_REFS } from '../src/lib/generate/refs';
 import {
   extractReferenceSlice,
   importReferenceFile,
@@ -22,12 +25,19 @@ import {
   solveHomography,
   warpPerspectivePixels,
 } from '../src/lib/scan/enhance';
+import { loadIndex } from '../src/lib/library';
+import { reclassifyFiche, validerFiche } from '../src/lib/relire/valider';
+import { validateFiche } from '../src/lib/schema/validate';
 import { createBackup, restoreBackup } from '../src/lib/storage/backup';
 import { CorpusStore } from '../src/lib/storage/corpus';
 import { openDb, type Db } from '../src/lib/storage/db';
 import { saveSettings } from '../src/lib/storage/settings';
+import type { Fiche } from '../src/lib/types';
 import Cours from '../src/ui/Cours';
+import Generate from '../src/ui/Generate';
 import Library from '../src/ui/Library';
+import Review from '../src/ui/Review';
+import { cancelAuto, startCoursRun } from '../src/ui/runCours';
 import { runGenerate } from '../src/ui/runGenerate';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -318,5 +328,400 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       meta: { matiere: 'maths', niveau: 'mpsi', chapitre: 'Topologie', source: 'scan.pdf' },
     });
     expect(onEditCours.mock.calls[0][0].md).toContain('Ouvert et fermé.');
+  });
+
+  it('insère + Schéma circuit / + Graphe en SVG dans Cours et active Mode lecture + Sommaire dans Library', async () => {
+    const db = await openDb();
+    await act(async () => {
+      root.render(
+        <Cours
+          repo={null}
+          db={db}
+          initialEdit={{
+            path: 'corpus/cours/physique/filtres.md',
+            meta: { matiere: 'physique', niveau: 'mpsi', chapitre: 'Filtres', source: 'notes' },
+            md: '# Filtres\n## Bode\nAnalyse fréquentielle.',
+          }}
+        />,
+      );
+    });
+
+    const schemaBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('+ Schéma circuit'))!;
+    expect(schemaBtn).toBeTruthy();
+    await act(async () => {
+      schemaBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.cours-live-preview figure.md-figure svg')).not.toBeNull();
+
+    const corpus = new CorpusStore(db, null);
+    await corpus.writeFile(
+      'corpus/cours/physique/filtres.md',
+      buildCoursMd(
+        { matiere: 'physique', niveau: 'mpsi', chapitre: 'Filtres', source: 'poly.pdf', statut: 'verifie' },
+        '# Filtres\n## Passe-bas RC\n[Figure : circuit RC passe-bas]\n## Bode\n[Figure : diagramme de Bode passe-bas]',
+      ),
+      { message: 'save' },
+    );
+
+    await act(async () => {
+      root.render(<Library repo={null} db={db} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const card = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('filtres'))!;
+    await act(async () => {
+      card.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(host.querySelector('.cours-toc')?.textContent).toContain('Sommaire (3 sections)');
+    const plusBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Agrandir la taille du texte"]')!;
+    await act(async () => {
+      plusBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.cours-reader-surface')?.getAttribute('data-font-step')).toBe('3');
+
+    const modeLectureBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Mode lecture')!;
+    await act(async () => {
+      modeLectureBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.reader-modal-overlay')).not.toBeNull();
+    expect(host.querySelectorAll('.reader-modal-body figure.md-figure svg')).toHaveLength(2);
+  });
+
+  it('propose Lecture seule, navigation page par page et Mode lecture dans Relire', async () => {
+    const db = await openDb();
+    const multiFiche: Fiche = {
+      schema_version: '1.1',
+      meta: { titre: 'Filtrage linéaire', matiere: 'physique', niveau: 'mpsi', chapitre: 'OS9', statut: 'a_verifier' },
+      pages: [
+        { titre_page: 'Page 1', blocks: [{ type: 'definition', terme: 'Filtre', enonce: 'Système linéaire.' }] },
+        { titre_page: 'Page 2', blocks: [{ type: 'formule', latex: 'H(\\jj\\omega) = \\frac{1}{1+\\jj\\omega/\\omega_c}' }] },
+      ],
+    };
+
+    await act(async () => {
+      root.render(
+        <Review
+          repo={null}
+          db={db}
+          draft={{ id: 'd-1', title: 'Filtrage linéaire', createdAt: 1, updatedAt: 1, problems: [], fiche: multiFiche }}
+          path={null}
+        />,
+      );
+    });
+
+    const lectureBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Lecture seule')!;
+    await act(async () => {
+      lectureBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.review')?.getAttribute('data-layout')).toBe('preview');
+
+    const nextPageBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Page suivante"]')!;
+    await act(async () => {
+      nextPageBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Page 1 / 2');
+
+    const readerBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Mode lecture')!;
+    await act(async () => {
+      readerBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.reader-modal-overlay')).not.toBeNull();
+  });
+
+  it('intègre Programme MPSI & manuels dans Cours, saute au prochain [illisible], répare avec Gemini et permet Annuler', async () => {
+    localStorage.clear();
+    saveSettings({
+      geminiKey: 'K',
+      model: 'gemini-2.5-flash',
+      modelSecours: '',
+      modeleActif: 'principal',
+      maxPerMinute: 100,
+      maxPerDay: 1000,
+    });
+    const db = await openDb();
+    const sentBodies: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init?: RequestInit) => {
+      sentBodies.push(String(init?.body ?? ''));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: '# Équations différentielles\nThéorème de Cauchy-Lipschitz résolu.' }] },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }));
+
+    await act(async () => {
+      root.render(
+        <Cours
+          repo={null}
+          db={db}
+          initialEdit={{
+            path: 'corpus/cours/maths/equadiff.md',
+            meta: { matiere: 'maths', niveau: 'mpsi', chapitre: 'Équations différentielles', source: 'poly.pdf' },
+            md: '## Suite\nPassage [illisible] ici.',
+          }}
+        />,
+      );
+    });
+
+    // Le panneau Programme officiel MPSI & manuels est présent dans Cours
+    expect(host.textContent).toContain('Programme officiel MPSI');
+    expect(host.querySelector('.cours-live-preview mark.md-illisible')?.textContent).toBe('[illisible]');
+
+    // Bouton Aller au prochain [illisible] sélectionne [illisible] dans l'éditeur
+    const jumpBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Aller au prochain [illisible]'))!;
+    expect(jumpBtn).toBeTruthy();
+    await act(async () => {
+      jumpBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const textarea = host.querySelector<HTMLTextAreaElement>('.cours-md-textarea')!;
+    expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe('[illisible]');
+
+    // Réparer / Enrichir avec Gemini remplace le contenu et active Annuler la réparation
+    const repairBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Réparer / Enrichir avec Gemini')!;
+    await act(async () => {
+      repairBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(sentBodies[0]).toContain('PROGRAMME OFFICIEL MPSI');
+    expect(textarea.value).toContain('Cauchy-Lipschitz résolu');
+
+    const undoBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Annuler la réparation')!;
+    expect(undoBtn).toBeTruthy();
+    await act(async () => {
+      undoBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(textarea.value).toContain('[illisible]');
+    vi.unstubAllGlobals();
+  });
+
+  it('auto-corrige le rendu final après scan dans startCoursRun avant ouverture dans Relire', async () => {
+    localStorage.clear();
+    resetJobs();
+    saveSettings({
+      geminiKey: 'K',
+      model: 'gemini-2.5-flash',
+      modelSecours: '',
+      modeleActif: 'principal',
+      maxPerMinute: 100,
+      maxPerDay: 1000,
+    });
+    const db = await openDb();
+    const q = new ImportQueue(db, async () => '');
+    await q.enqueue('scan-auto', [
+      { index: 0, fromPage: 1, toPage: 1, data: new Uint8Array([1, 2, 3]), mime: 'image/png' },
+    ]);
+    await db.put('import-meta:scan-auto', {
+      matiere: 'physique',
+      niveau: 'mpsi',
+      chapitre: 'Filtrage',
+      source: 'scan.pdf',
+    });
+
+    const fetchBodies: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init?: RequestInit) => {
+      const bodyStr = String(init?.body ?? '');
+      fetchBodies.push(bodyStr);
+      // 1er appel : transcription brute avec un [illisible] et une erreur KaTeX
+      if (fetchBodies.length === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: '<!-- page 1 -->\nTexte avec [illisible] et $\\cmdcassée$.' }] },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      // 2e appel : audit/auto-correction automatique du rendu final avant affichage
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: '# Filtrage\n<!-- page 1 -->\nTexte avec fréquence de coupure et $H(\\jj\\omega)$.',
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }));
+
+    expect(await startCoursRun(db, 'scan-auto', 'Filtrage')).toBe(true);
+    expect(fetchBodies).toHaveLength(2);
+    expect(fetchBodies[1]).toContain('PROBLÈMES DÉTECTÉS AUTOMATIQUEMENT SUR LE RENDU FINAL');
+    expect(getJob('cours')).toMatchObject({ state: 'done', outcome: 'ok' });
+
+    // Quand l'utilisateur ouvre Relire dans Cours, il voit directement la version auto-corrigée + le bouton Annuler
+    await act(async () => {
+      root.render(<Cours repo={null} db={db} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const relireBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Relire')!;
+    expect(relireBtn).toBeTruthy();
+    await act(async () => {
+      relireBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const textarea = host.querySelector<HTMLTextAreaElement>('.cours-md-textarea')!;
+    expect(textarea.value).toContain('fréquence de coupure');
+    expect(textarea.value).not.toContain('[illisible]');
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Annuler la réparation')).toBe(true);
+
+    cancelAuto();
+    resetJobs();
+    vi.unstubAllGlobals();
+  });
+
+  it('permet de reclasser une fiche plusieurs fois dans Relire et Bibliothèque, mémorise matière/niveau et optimise le PDF d’un cours', async () => {
+    localStorage.clear();
+    const db = await openDb();
+    const corpus = new CorpusStore(db, null);
+
+    // 1. Reclassement multiple sur fiche : maths/mpsi -> physique/pcsi -> informatique/mp
+    const baseFiche: Fiche = {
+      schema_version: '1.2',
+      meta: { titre: 'Filtre passe-bas', matiere: 'maths', niveau: 'mpsi', chapitre: 'OS9', statut: 'a_verifier' },
+      pages: [{ blocks: [{ type: 'definition', terme: 'Passe-bas', enonce: 'Atténue les hautes fréquences.' }] }],
+    };
+    expect(validateFiche({ ...baseFiche, meta: { ...baseFiche.meta, matiere: 'informatique', niveau: 'mp' } })).toEqual([]);
+
+    const p1 = await validerFiche(corpus, baseFiche);
+    expect(p1).toBe('corpus/json/maths/filtre-passe-bas.json');
+
+    const r1 = await reclassifyFiche(corpus, p1, { matiere: 'physique', niveau: 'pcsi' });
+    expect(r1.path).toBe('corpus/json/physique/filtre-passe-bas.json');
+    expect(r1.fiche.meta).toMatchObject({ matiere: 'physique', niveau: 'pcsi', statut: 'verifie' });
+
+    const r2 = await reclassifyFiche(corpus, r1.path, { matiere: 'informatique', niveau: 'mp', titre: 'Filtre numérique' });
+    expect(r2.path).toBe('corpus/json/informatique/filtre-numerique.json');
+    expect(r2.fiche.meta).toMatchObject({ matiere: 'informatique', niveau: 'mp', titre: 'Filtre numérique' });
+
+    const idx = await loadIndex(corpus, db);
+    expect(idx.filter((i) => i.kind === 'fiche')).toHaveLength(1);
+    expect(idx[0].path).toBe('corpus/json/informatique/filtre-numerique.json');
+
+    // 2. Relire expose la section Classification & métadonnées
+    const onPathChange = vi.fn();
+    await act(async () => {
+      root.render(<Review repo={null} db={db} draft={null} path={r2.path} onPathChange={onPathChange} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(host.querySelector('.classification-fieldset')).not.toBeNull();
+    const selectMatiere = [...host.querySelectorAll('select')].find((s) => s.value === 'informatique')!;
+    expect(selectMatiere).toBeTruthy();
+
+    // 3. Generate mémorise la dernière matière et niveau choisis
+    saveLastClassification({ matiere: 'physique', niveau: 'pcsi' });
+    expect(loadLastClassification()).toEqual({ matiere: 'physique', niveau: 'pcsi' });
+    await act(async () => {
+      root.render(
+        <Generate
+          repo={null}
+          db={db}
+          onOpenDraft={vi.fn()}
+          refs={EMPTY_REFS}
+          onRefsChange={vi.fn()}
+          onGoLibrary={vi.fn()}
+        />,
+      );
+    });
+    expect([...host.querySelectorAll('select')].some((s) => s.value === 'physique')).toBe(true);
+    expect([...host.querySelectorAll('select')].some((s) => s.value === 'pcsi')).toBe(true);
+
+    // 4. Library : Reclasser une fiche + Optimiser mise en page PDF (IA) sur un cours + Annuler
+    saveSettings({
+      geminiKey: 'K',
+      model: 'gemini-2.5-flash',
+      modelSecours: '',
+      modeleActif: 'principal',
+      maxPerMinute: 100,
+      maxPerDay: 1000,
+    });
+    await corpus.writeFile(
+      'corpus/cours/maths/series.md',
+      buildCoursMd(
+        { matiere: 'maths', niveau: 'mpsi', chapitre: 'Séries', source: 'notes', statut: 'verifie' },
+        '# Séries\n\nParagraphe compact à structurer pour le PDF.',
+      ),
+      { message: 'save cours' },
+    );
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: { parts: [{ text: '# Séries\n\n## 1. Critères\n\n> **Théorème.** Série géométrique.' }] },
+          },
+        ],
+      }),
+      { status: 200 },
+    )));
+
+    await act(async () => {
+      root.render(<Library repo={null} db={db} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const coursCard = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('series'))!;
+    await act(async () => {
+      coursCard.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const optBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Optimiser mise en page PDF (IA)')!;
+    expect(optBtn).toBeTruthy();
+    await act(async () => {
+      optBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Mise en page PDF optimisée par Gemini');
+    expect(host.querySelector('.cours-reader-surface')?.textContent).toContain('Série géométrique');
+
+    const undoLayoutBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Annuler mise en page')!;
+    expect(undoLayoutBtn).toBeTruthy();
+    await act(async () => {
+      undoLayoutBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.cours-reader-surface')?.textContent).toContain('Paragraphe compact');
+
+    // Reclasser depuis Library
+    const reclassBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Reclasser')!;
+    await act(async () => {
+      reclassBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector('.reclass-panel')).not.toBeNull();
+    vi.unstubAllGlobals();
   });
 });

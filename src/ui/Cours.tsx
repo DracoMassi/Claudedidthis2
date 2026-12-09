@@ -1,42 +1,59 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  loadLastClassification,
+  MATIERE_OPTIONS,
+  NIVEAU_OPTIONS,
+  saveLastClassification,
+  withCurrentOption,
+} from '../lib/classification';
 import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, type CoursMeta } from '../lib/cours/checks';
 import { renderMarkdownPreview } from '../lib/cours/preview';
 import { ImportQueue, type LotInfo } from '../lib/cours/queue';
+import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
+import {
+  findIllisibleOffsets,
+  optimizeCoursLayoutForPdf,
+  pickIllisibleLots,
+  quickCleanCoursMarkdown,
+  repairCoursWithGemini,
+} from '../lib/cours/repair';
 import { saveCours } from '../lib/cours/save';
 import { verifyLot } from '../lib/cours/verify';
 import { ConflictError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
+import { modelsOf, type RobustCfg } from '../lib/gemini/robust';
 import type { GithubRepo } from '../lib/github/repo';
+import { dismissJob } from '../lib/jobs/store';
 import { slugify } from '../lib/slug';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Problem } from '../lib/types';
 import AsyncButton from './AsyncButton';
 import DocumentScanner from './DocumentScanner';
-import { TextArea, SelectField, TextField } from './Field';
+import DrivePickerPanel from './DrivePickerPanel';
+import { SelectField, TextArea, TextField } from './Field';
 import { FxButton } from './fx';
 import { useCorpus } from './hooks';
-import { dismissJob } from '../lib/jobs/store';
+import { Empty, Notice, Quota, Section } from './kit';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
-import DrivePickerPanel from './DrivePickerPanel';
+import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
 import { cancelRemote, coursSpec, sendRemote } from './remoteJob';
 import { cancelAuto, rerunCoursLot, resumeNow, startCoursRun } from './runCours';
+import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useJob } from './useJobs';
-import { Empty, Notice, Quota, Section } from './kit';
-import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type Meta = Omit<CoursMeta, 'statut'>;
 export type CoursEditSeed = { path: string; sha?: string; meta: Meta; md: string };
-type View = { id: string | null; baseSha?: string; meta: Meta; md: string };
+type View = { id: string | null; originalPath?: string; baseSha?: string; meta: Meta; md: string };
 type Row = { id: string; done: number; total: number; lots: LotInfo[]; meta?: Meta };
 
 const QUICK_INSERTS: { label: string; snippet: string }[] = [
@@ -47,6 +64,16 @@ const QUICK_INSERTS: { label: string; snippet: string }[] = [
   { label: 'Propriété', snippet: '\n> **Propriété.** ...\n' },
   { label: 'Exemple', snippet: '\n> **Exemple.** ...\n' },
   { label: 'Formule $$', snippet: '\n$$\n\\begin{aligned}\n  ...\n\\end{aligned}\n$$\n' },
+  {
+    label: 'Schéma circuit',
+    snippet:
+      '\n```circuit\n{\n  "legende": "Filtre RC passe-bas",\n  "entree": "uₑ(t)",\n  "sortie": "uₛ(t)",\n  "composants": [\n    { "type": "R", "position": "serie", "label": "R" },\n    { "type": "C", "position": "parallele", "label": "C" }\n  ]\n}\n```\n',
+  },
+  {
+    label: 'Graphe',
+    snippet:
+      '\n```graphe\n{\n  "legende": "Courbe de f(x)",\n  "axes": { "x": { "min": -3, "max": 3, "label": "x" }, "y": { "min": -1, "max": 5, "label": "y" }, "grille": true },\n  "courbes": [{ "expr": "x^2", "label": "x²", "style": "plein" }]\n}\n```\n',
+  },
   { label: 'Tableau', snippet: '\n| Hypothèse | Résultat | Condition |\n| --- | --- | --- |\n| ... | ... | ... |\n' },
 ];
 
@@ -74,10 +101,16 @@ export default function Cours({
 }) {
   const corpus = useCorpus(db, repo);
   const canRemote = getSettings().modeAvance && !!repo;
-  const [meta, setMeta] = useState<Meta>({ matiere: 'maths', niveau: 'mpsi', chapitre: '', source: '' });
+  const [meta, setMeta] = useState<Meta>(() => ({ ...loadLastClassification(), chapitre: '', source: '' }));
   const [rows, setRows] = useState<Row[]>([]);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [repairBusy, setRepairBusy] = useState(false);
+  const [layoutBusy, setLayoutBusy] = useState(false);
+  const [repairInstruction, setRepairInstruction] = useState('');
+  const [undoMd, setUndoMd] = useState<string | null>(null);
+  const [illisibleCursor, setIllisibleCursor] = useState(0);
+  const [autoAuditFinal, setAutoAuditFinal] = useState(true);
   const [pasted, setPasted] = useState('');
   const [view, setView] = useState<View | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -95,6 +128,20 @@ export default function Cours({
   const [rightPane, setRightPane] = useState<'rendu' | 'source'>('rendu');
   const [mobilePane, setMobilePane] = useState<'editer' | 'rendu' | 'source'>('editer');
   const drive = useDriveAuth();
+
+  const activeMatiere = view ? view.meta.matiere : meta.matiere;
+  const activeNiveau = view ? view.meta.niveau : meta.niveau;
+  const activeQuery = view
+    ? `${view.meta.chapitre} ${view.md.slice(0, 600)}`
+    : `${meta.chapitre} ${pasted.slice(0, 400)}`;
+  const programCtrl = useProgramAndRefs({
+    db,
+    matiere: activeMatiere,
+    niveau: activeNiveau,
+    query: activeQuery,
+    onNotice: setMsg,
+  });
+
   // La transcription vit hors de ce composant : elle continue quand on change d'onglet, et son état est relu ici au retour.
   const job = useJob('cours');
   const jobBusy = job?.state === 'running';
@@ -124,12 +171,15 @@ export default function Cours({
     if (!initialEdit) return;
     setView({
       id: null,
+      originalPath: initialEdit.path,
       baseSha: initialEdit.sha,
       meta: initialEdit.meta,
       md: initialEdit.md,
     });
     setLots([]);
     setConflict(null);
+    setUndoMd(null);
+    setIllisibleCursor(0);
     setMsg('');
     setRightPane('rendu');
     setMobilePane('editer');
@@ -162,6 +212,8 @@ export default function Cours({
         // Enregistrés sans conversion : pas de transcription, relecture directe.
         setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || f.name.replace(/\.[^.]+$/, ''), source: f.name }, md: await f.text() });
         setLots([]);
+        setUndoMd(null);
+        setIllisibleCursor(0);
         setRightPane('rendu');
       }
       await refresh();
@@ -172,7 +224,15 @@ export default function Cours({
     if (!getSettings().geminiKey) { setMsg('Ajoute ta clé Gemini dans Réglages'); return; }
     if (!db) return;
     setMsg('');
-    void startCoursRun(db, id, title);
+    const ctx = await programCtrl.resolveContext();
+    void startCoursRun(db, id, title, false, {
+      programme: ctx.programme,
+      referenceLabels: ctx.referenceLabels,
+      referenceSnippets: ctx.referenceSnippets,
+      referenceFiles: ctx.referenceFiles,
+      compareMode: ctx.compareMode,
+      autoAudit: autoAuditFinal,
+    });
   };
 
   const sendPdfs = async (files: FileList | null) => {
@@ -189,14 +249,34 @@ export default function Cours({
     if (!getSettings().geminiKey) { setMsg('Ajoute ta clé Gemini dans Réglages'); return; }
     if (!db) return;
     setMsg('');
-    void rerunCoursLot(db, id, i, title);
+    const ctx = await programCtrl.resolveContext();
+    void rerunCoursLot(db, id, i, title, {
+      programme: ctx.programme,
+      referenceLabels: ctx.referenceLabels,
+      referenceSnippets: ctx.referenceSnippets,
+      referenceFiles: ctx.referenceFiles,
+      compareMode: ctx.compareMode,
+      autoAudit: autoAuditFinal,
+    });
   };
 
   const openReview = async (id: string) => {
     if (!db) return;
     const q = queue();
-    setView({ id, meta: ((await db.get(`import-meta:${id}`)) as Meta | undefined) ?? meta, md: await q.markdown(id) });
-    setLots(await q.lots(id)); setPage(1); setConflict(null); setRightPane('rendu'); setMobilePane('editer');
+    const [loadedMd, loadedLots, audit] = await Promise.all([
+      q.markdown(id),
+      q.lots(id),
+      q.finalAuditInfo(id),
+    ]);
+    setView({ id, meta: ((await db.get(`import-meta:${id}`)) as Meta | undefined) ?? meta, md: loadedMd });
+    setLots(loadedLots);
+    setPage(1);
+    setConflict(null);
+    setUndoMd(audit.beforeMd && audit.beforeMd !== loadedMd ? audit.beforeMd : null);
+    setMsg(audit.note ?? '');
+    setIllisibleCursor(0);
+    setRightPane('rendu');
+    setMobilePane('editer');
   };
 
   const insertAtCursor = (snippet: string) => {
@@ -215,6 +295,136 @@ export default function Cours({
       const pos = start + snippet.length;
       el.setSelectionRange(pos, pos);
     });
+  };
+
+  const illisibleHits = useMemo(() => (view ? findIllisibleOffsets(view.md) : []), [view]);
+
+  const jumpToNextIllisible = () => {
+    if (!view || !illisibleHits.length) return;
+    const hit = illisibleHits.find((h) => h.start >= illisibleCursor) ?? illisibleHits[0];
+    setIllisibleCursor(hit.end);
+    setMobilePane('editer');
+    if (hit.page && lots.some((l) => hit.page! >= l.fromPage && hit.page! <= l.toPage)) {
+      setPage(hit.page);
+    }
+    const el = editorRef.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(hit.start, hit.end);
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(hit.start, hit.end);
+      });
+    }
+  };
+
+  const cleanCoursQuick = () => {
+    if (!view) return;
+    const next = quickCleanCoursMarkdown(view.md, view.meta.chapitre || 'Cours');
+    if (next === view.md) {
+      setMsg('Aucun résidu mécanique détecté dans le Markdown.');
+      return;
+    }
+    setUndoMd(view.md);
+    setView({ ...view, md: next });
+    setMsg('Résidus nettoyés (lignes parasites, \\text{} hors maths, titre).');
+  };
+
+  const runRepairWithGemini = async () => {
+    if (!view) return;
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour réparer le cours.');
+      return;
+    }
+    setRepairBusy(true);
+    setMsg('');
+    try {
+      const ctx = await programCtrl.resolveContext();
+      const snapshot = await captureCoursRenderSnapshot(view.md, {
+        title: view.meta.chapitre || 'Cours Séquentia',
+        matiere: view.meta.matiere,
+        maxPages: 4,
+      });
+      const sourceLots = pickIllisibleLots(view.md, lots, 2);
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: modelsOf(s),
+        budget,
+        onEvent: (e) => setMsg(e.message),
+      };
+      const repaired = await repairCoursWithGemini({
+        cfg,
+        md: view.md,
+        problems: snapshot.problems.length ? snapshot.problems : problems,
+        programme: ctx.programme,
+        referenceLabels: ctx.referenceLabels,
+        referenceSnippets: ctx.referenceSnippets,
+        compareMode: ctx.compareMode,
+        userInstruction: repairInstruction,
+        sourceLots,
+        referenceFiles: ctx.referenceFiles,
+        renderedImages: snapshot.renderedImages,
+      });
+      if (!repaired) {
+        setMsg('Gemini n’a renvoyé aucun texte.');
+        return;
+      }
+      setUndoMd(view.md);
+      setView((prev) => (prev ? { ...prev, md: repaired } : prev));
+      setIllisibleCursor(0);
+      const u = budget.used();
+      setUsed(`${u.day}/${u.limit}`);
+      setMsg('Cours réparé et vérifié avec Gemini. Tu peux annuler en un clic si besoin.');
+    } catch (e) {
+      setMsg(messageFor(e));
+    } finally {
+      setRepairBusy(false);
+    }
+  };
+
+  const runPdfLayoutWithGemini = async () => {
+    if (!view) return;
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour optimiser la mise en page PDF.');
+      return;
+    }
+    setLayoutBusy(true);
+    setMsg('');
+    try {
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: modelsOf(s),
+        budget,
+        onEvent: (e) => setMsg(e.message),
+      };
+      const res = await optimizeCoursLayoutForPdf({
+        cfg,
+        md: view.md,
+        title: view.meta.chapitre || 'Cours Séquentia',
+        matiere: view.meta.matiere,
+        userInstruction: repairInstruction,
+      });
+      const u = budget.used();
+      setUsed(`${u.day}/${u.limit}`);
+      if (!res.changed) {
+        setMsg(`Mise en page déjà équilibrée (${res.pagesAfter} page${res.pagesAfter > 1 ? 's' : ''} A4).`);
+        return;
+      }
+      setUndoMd(view.md);
+      setView((prev) => (prev ? { ...prev, md: res.md } : prev));
+      setIllisibleCursor(0);
+      setMsg(
+        `Mise en page PDF optimisée par Gemini (${res.pagesBefore} → ${res.pagesAfter} page${res.pagesAfter > 1 ? 's' : ''} A4). Exporte le PDF ou annule en un clic.`,
+      );
+    } catch (e) {
+      setMsg(messageFor(e));
+    } finally {
+      setLayoutBusy(false);
+    }
   };
 
   const total = lots.length ? lots[lots.length - 1].toPage : 0;
@@ -246,12 +456,17 @@ export default function Cours({
     if (!corpus || !view) return;
     setBusy(true); setMsg('');
     try {
-      const savedPath = await saveCours(corpus, { ...view.meta, statut }, view.md, { baseSha: view.baseSha, force });
+      const savedPath = await saveCours(corpus, { ...view.meta, statut }, view.md, {
+        baseSha: view.baseSha,
+        force,
+        oldPath: view.originalPath,
+      });
+      saveLastClassification({ matiere: view.meta.matiere, niveau: view.meta.niveau });
       let nextSha = view.baseSha;
       try {
         nextSha = (await corpus.readFile(savedPath)).sha;
       } catch { /* ignore */ }
-      setView((prev) => (prev ? { ...prev, baseSha: nextSha } : prev));
+      setView((prev) => (prev ? { ...prev, originalPath: savedPath, baseSha: nextSha } : prev));
       if (view.id && db) { await queue().remove(view.id); await refresh(); }
       setConflict(null);
       setMsg(`Cours enregistré dans ta bibliothèque (${statut === 'verifie' ? 'vérifié' : 'à vérifier'})`);
@@ -283,7 +498,6 @@ export default function Cours({
     }
   };
 
-  const MATIERES = ['maths', 'physique', 'chimie', 'si', 'philosophie', 'histoire'];
   if (!db) return <div className="card muted">Chargement…</div>;
 
   if (view) {
@@ -291,11 +505,78 @@ export default function Cours({
     return (
       <div>
         <div className="card">
-          <div className="grid2">
-            <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => setView({ ...view, meta: { ...view.meta, matiere: e.target.value } })}>{MATIERES.map((m) => <option key={m}>{m}</option>)}</SelectField>
+          <div className="grid3">
+            <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => { saveLastClassification({ matiere: e.target.value }); setView({ ...view, meta: { ...view.meta, matiere: e.target.value } }); }}>{withCurrentOption(MATIERE_OPTIONS, view.meta.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
+            <SelectField label="Niveau" value={view.meta.niveau} onChange={(e) => { saveLastClassification({ niveau: e.target.value }); setView({ ...view, meta: { ...view.meta, niveau: e.target.value } }); }}>{withCurrentOption(NIVEAU_OPTIONS, view.meta.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
             <TextField label="Chapitre" value={view.meta.chapitre} onChange={(e) => setView({ ...view, meta: { ...view.meta, chapitre: e.target.value } })} />
           </div>
           {problems.length === 0 ? <Notice kind="ok">Tous les contrôles sont au vert.</Notice> : <Notice kind="error"><ul style={{ margin: 0, paddingLeft: 18 }}>{problems.map((p, i) => <li key={i}>{p.message}</li>)}</ul></Notice>}
+
+          <div className="cours-repair-bar" role="region" aria-label="Outils de réparation et appui programme">
+            <div className="cours-repair-row">
+              {illisibleHits.length > 0 && (
+                <button type="button" className="btn ghost" onClick={jumpToNextIllisible}>
+                  Aller au prochain [illisible] ({illisibleHits.length})
+                </button>
+              )}
+              <button type="button" className="btn ghost" onClick={cleanCoursQuick}>
+                Nettoyer résidus
+              </button>
+              <input
+                type="text"
+                className="cours-repair-input"
+                aria-label="Consigne de réparation ou de mise en page"
+                placeholder="Consigne (optionnel) : ex. déchiffrer [illisible], aérer pour PDF A4…"
+                value={repairInstruction}
+                onChange={(e) => setRepairInstruction(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn"
+                disabled={repairBusy || layoutBusy}
+                onClick={() => void runRepairWithGemini()}
+              >
+                {repairBusy ? 'Réparation Gemini…' : 'Réparer / Enrichir avec Gemini'}
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={repairBusy || layoutBusy}
+                onClick={() => void runPdfLayoutWithGemini()}
+              >
+                {layoutBusy ? 'Mise en page PDF…' : 'Mise en page PDF (IA)'}
+              </button>
+              {undoMd !== null && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    setView({ ...view, md: undoMd });
+                    setUndoMd(null);
+                    setMsg('Version précédente restaurée.');
+                  }}
+                >
+                  Annuler la réparation
+                </button>
+              )}
+            </div>
+          </div>
+
+          <details className="adv">
+            <summary>
+              Programme officiel MPSI & manuels de référence
+              {programCtrl.selectedProgramEntries.length > 0 || programCtrl.activeReferenceSelections.length > 0
+                ? ` (${programCtrl.selectedProgramEntries.length} BO · ${programCtrl.activeReferenceSelections.length} PDF)`
+                : ''}
+            </summary>
+            <div style={{ marginTop: 12 }}>
+              <ProgramAndRefsPanel
+                ctrl={programCtrl}
+                niveau={view.meta.niveau}
+                compareLabel="Croise le cours avec le BO MPSI et les manuels joints pour lever les [illisible], corriger les hypothèses et signaler le hors-programme."
+              />
+            </div>
+          </details>
         </div>
 
         <div className="cours-mobile-tabs segmented" role="tablist" aria-label="Vue de l’éditeur">
@@ -367,9 +648,9 @@ export default function Cours({
               )}
               <span className="sp" />
               {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
-              <button onClick={() => { setView(null); setLots([]); }}>Fermer</button>
+              <button onClick={() => { setView(null); setLots([]); setUndoMd(null); }}>Fermer</button>
             </div>
-            {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') ? 'ok' : 'info'}>{msg}</Notice>}
+            {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') || msg.includes('réparé') || msg.includes('auto-corrigé') || msg.includes('optimisée') ? 'ok' : 'info'}>{msg}</Notice>}
           </div>
 
           <div className={`card cours-live-pane${mobilePane === 'editer' ? ' is-mobile-hidden' : ''}`}>
@@ -410,8 +691,8 @@ export default function Cours({
       <div className="card">
         <Section title="Quel cours ?">
           <div className="grid3">
-            <SelectField label="Matière" value={meta.matiere} onChange={(e) => setMeta({ ...meta, matiere: e.target.value })}>{MATIERES.map((m) => <option key={m}>{m}</option>)}</SelectField>
-            <SelectField label="Niveau" value={meta.niveau} onChange={(e) => setMeta({ ...meta, niveau: e.target.value })}><option>mpsi</option><option>terminale</option></SelectField>
+            <SelectField label="Matière" value={meta.matiere} onChange={(e) => { saveLastClassification({ matiere: e.target.value }); setMeta({ ...meta, matiere: e.target.value }); }}>{withCurrentOption(MATIERE_OPTIONS, meta.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
+            <SelectField label="Niveau" value={meta.niveau} onChange={(e) => { saveLastClassification({ niveau: e.target.value }); setMeta({ ...meta, niveau: e.target.value }); }}>{withCurrentOption(NIVEAU_OPTIONS, meta.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
             <TextField label="Chapitre" value={meta.chapitre} onChange={(e) => setMeta({ ...meta, chapitre: e.target.value })} />
           </div>
         </Section>
@@ -459,12 +740,42 @@ export default function Cours({
           )}
           <TextArea label="Ou coller du texte" rows={4} value={pasted} onChange={(e) => setPasted(e.target.value)} />
           <div className="toolbar" style={{ marginBottom: 0 }}>
-            <button className="btn" disabled={!pasted.trim()} onClick={() => { setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || 'Cours collé', source: 'texte collé' }, md: pasted }); setLots([]); setRightPane('rendu'); }}>Utiliser ce texte</button>
+            <button className="btn" disabled={!pasted.trim()} onClick={() => { setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || 'Cours collé', source: 'texte collé' }, md: pasted }); setLots([]); setUndoMd(null); setIllisibleCursor(0); setRightPane('rendu'); }}>Utiliser ce texte</button>
             <span className="sp" />
             <ModelSwitch compact />
             <Quota used={used} />
           </div>
         </Section>
+
+        <label className="check-row" style={{ marginTop: 12 }}>
+          <input
+            type="checkbox"
+            checked={autoAuditFinal}
+            onChange={(e) => setAutoAuditFinal(e.target.checked)}
+          />
+          <span>
+            <b>Auto-contrôle du rendu final par Gemini après le scan</b>
+            <small className="muted" style={{ display: 'block' }}>
+              Transmet automatiquement à l’IA une copie du rendu final avant affichage pour qu’elle corrige d’elle-même les formules, résidus et passages [illisible].
+            </small>
+          </span>
+        </label>
+
+        <details className="adv">
+          <summary>
+            Programme officiel MPSI & manuels de référence (appui transcription)
+            {programCtrl.selectedProgramEntries.length > 0 || programCtrl.activeReferenceSelections.length > 0
+              ? ` · ${programCtrl.selectedProgramEntries.length} BO · ${programCtrl.activeReferenceSelections.length} PDF`
+              : ''}
+          </summary>
+          <div style={{ marginTop: 12 }}>
+            <ProgramAndRefsPanel
+              ctrl={programCtrl}
+              niveau={meta.niveau}
+              compareLabel="Fournit le BO MPSI et tes manuels à Gemini pendant la transcription pour résoudre les symboles ambigus et réduire les [illisible]."
+            />
+          </div>
+        </details>
       </div>
       {msg && <Notice kind={/impossible|refus|échec|erreur/i.test(msg) ? 'error' : 'info'}>{msg}</Notice>}
       {!msg && finished && (

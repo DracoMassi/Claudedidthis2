@@ -15,7 +15,15 @@ export type LotInfo = LotStatus & { index: number; fromPage: number; toPage: num
 export type Verify = (lot: Lot, md: string) => Promise<LotCheck>;
 /** Événement de progression : un lot commence (`start`) ou vient d'être traité (`done`, avec son verdict). */
 export type QueueProgress = { index: number; total: number; phase: 'start' | 'done'; state?: LotStatus['state'] };
-type State = { lots: StoredLot[]; results: string[]; next: number; status?: LotStatus[] };
+type State = {
+  lots: StoredLot[];
+  results: string[];
+  next: number;
+  status?: LotStatus[];
+  finalMd?: string;
+  finalBeforeMd?: string;
+  finalAuditNote?: string;
+};
 const key = (id: string) => `import:${id}`;
 const INDEX = 'import:index';
 
@@ -110,6 +118,9 @@ export class ImportQueue {
     if (i < 0 || i >= st.next) throw new Error(`Lot ${i} pas encore traité`);
     onProgress?.({ index: i, total: st.lots.length, phase: 'start' });
     await this.process(st, i);
+    st.finalMd = undefined;
+    st.finalBeforeMd = undefined;
+    st.finalAuditNote = undefined;
     await this.save(id, st);
     return st.status?.[i] ?? { state: 'ok' };
   }
@@ -119,6 +130,29 @@ export class ImportQueue {
     await this.save(id, { lots: [{ index: 0, fromPage: 1, toPage: 1, b64: '' }], results: [md], next: 1, status: [{ state: 'ok' }] });
     const ids = await this.ids();
     if (!ids.includes(id)) await this.db.put(INDEX, [...ids, id]);
+  }
+
+  /** Enregistre le Markdown final auto-corrigé après contrôle du rendu par Gemini. */
+  async saveFinalResult(
+    id: string,
+    finalMd: string,
+    meta?: { beforeMd?: string; note?: string },
+  ): Promise<void> {
+    const st = await this.load(id);
+    st.finalMd = finalMd;
+    if (meta?.beforeMd !== undefined) st.finalBeforeMd = meta.beforeMd;
+    if (meta?.note !== undefined) st.finalAuditNote = meta.note;
+    await this.save(id, st);
+  }
+
+  /** Retourne les informations de contrôle/auto-correction IA effectuées avant ouverture dans Relire. */
+  async finalAuditInfo(id: string): Promise<{ audited: boolean; beforeMd?: string; note?: string }> {
+    const st = await this.load(id);
+    return {
+      audited: Boolean(st.finalMd || st.finalAuditNote),
+      beforeMd: st.finalBeforeMd,
+      note: st.finalAuditNote,
+    };
   }
 
   async progress(id: string): Promise<{ done: number; total: number }> {
@@ -139,7 +173,7 @@ export class ImportQueue {
   }
   async markdown(id: string): Promise<string> {
     const st = await this.load(id);
-    return st.results.slice(0, st.next).join('\n\n');
+    return st.finalMd ?? st.results.slice(0, st.next).join('\n\n');
   }
   async remove(id: string): Promise<void> {
     await this.db.put(key(id), undefined);
