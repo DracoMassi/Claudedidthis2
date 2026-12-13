@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 
 /** Échelle d'affichage : la page entière tient dans la largeur disponible (jamais agrandie, jamais sous `min`). */
 export function fitScale(available: number, natural: number, min = 0.2): number {
@@ -33,7 +34,7 @@ export default function FitPreview({
   const [pageCount, setPageCount] = useState(0);
   const [activePage, setActivePage] = useState<'all' | number>('all');
   const [readerOpen, setReaderOpen] = useState(false);
-  const [modalDim, setModalDim] = useState({ k: 1, w: 0, h: 0 });
+  const [modalDim, setModalDim] = useState({ k: 1, w: 0, h: 0, avail: 0 });
 
   const applyPageFilter = useCallback((container: HTMLElement | null, filter: 'all' | number) => {
     if (!container) return 0;
@@ -81,14 +82,25 @@ export default function FitPreview({
     };
   }, [fit, manualZoom, fitToViewportHeight, innerRef, activePage, applyPageFilter]);
 
+  // Verrouille le scroll de la page derrière la modale et gère Échap + flèches clavier
   useEffect(() => {
     if (!readerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setReaderOpen(false);
+      else if (e.key === 'ArrowLeft' && pageCount > 1) {
+        setActivePage((p) => (p === 'all' ? 1 : Math.max(1, p - 1)));
+      } else if (e.key === 'ArrowRight' && pageCount > 1) {
+        setActivePage((p) => (p === 'all' ? 1 : Math.min(pageCount, p + 1)));
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [readerOpen]);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [readerOpen, pageCount]);
 
   // Synchronise un clone propre dans la modale plein écran sans perturber le DOM source
   useEffect(() => {
@@ -102,9 +114,15 @@ export default function FitPreview({
     const computeModalSize = () => {
       const natW = stage.scrollWidth || 1240;
       const natH = stage.scrollHeight || 1754;
-      const avail = Math.max(260, viewport.clientWidth - 24);
-      const nextScale = fit ? fitScale(avail, natW, 0.2) : manualZoom;
-      setModalDim({ k: nextScale, w: natW, h: natH });
+      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(viewport) : null;
+      const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 32;
+      const avail = Math.max(220, viewport.clientWidth - padX - 8);
+      const nextScale = fit ? fitScale(avail, natW, 0.16) : manualZoom;
+      setModalDim((d) =>
+        d.k === nextScale && d.w === natW && d.h === natH && d.avail === avail
+          ? d
+          : { k: nextScale, w: natW, h: natH, avail },
+      );
     };
 
     const syncClone = () => {
@@ -122,10 +140,18 @@ export default function FitPreview({
       while (clone.firstChild) stage.appendChild(clone.firstChild);
       applyPageFilter(stage, activePage);
       computeModalSize();
+      requestAnimationFrame(computeModalSize);
     };
+
     syncClone();
     window.addEventListener('resize', computeModalSize);
-    return () => window.removeEventListener('resize', computeModalSize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(computeModalSize) : null;
+    ro?.observe(viewport);
+    ro?.observe(stage);
+    return () => {
+      window.removeEventListener('resize', computeModalSize);
+      ro?.disconnect();
+    };
   }, [readerOpen, innerRef, activePage, fit, manualZoom, applyPageFilter]);
 
   const toggle = (v: boolean) => {
@@ -135,7 +161,7 @@ export default function FitPreview({
   };
 
   const stepZoom = (delta: number) => {
-    const base = fit ? dim.k : manualZoom;
+    const base = fit ? (readerOpen ? modalDim.k : dim.k) : manualZoom;
     setFit(false);
     setManualZoom(clampZoom(base + delta));
   };
@@ -144,7 +170,8 @@ export default function FitPreview({
   const scaledH = dim.h > 0 ? Math.ceil(dim.h * dim.k) : undefined;
   const modalScaledW = modalDim.w > 0 ? Math.ceil(modalDim.w * modalDim.k) : undefined;
   const modalScaledH = modalDim.h > 0 ? Math.ceil(modalDim.h * modalDim.k) : undefined;
-  const currentZoomPct = Math.round((fit ? dim.k : manualZoom) * 100);
+  const modalCanCenter = !modalScaledW || !modalDim.avail || modalScaledW <= modalDim.avail;
+  const currentZoomPct = Math.round((fit ? (readerOpen ? modalDim.k : dim.k) : manualZoom) * 100);
   const currentPageNum = typeof activePage === 'number' ? activePage : 1;
 
   const renderControls = (inModal = false) => (
@@ -201,6 +228,46 @@ export default function FitPreview({
     </div>
   );
 
+  const modalNode = readerOpen ? (
+    <div
+      className="reader-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title ? `Mode lecture : ${title}` : 'Mode lecture de la fiche'}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setReaderOpen(false);
+      }}
+    >
+      <div className="reader-modal">
+        <div className="reader-modal-head">
+          <div className="reader-modal-title">
+            <b>{title || 'Lecture de la fiche'}</b>
+            <span className="reader-meta-text">{Math.round(modalDim.k * 100)} %</span>
+          </div>
+          {renderControls(true)}
+          <button type="button" className="btn reader-close-btn" onClick={() => setReaderOpen(false)}>Fermer</button>
+        </div>
+        <div ref={modalBox} className="reader-modal-body">
+          <div
+            ref={modalWrap}
+            className="reader-stage-wrap"
+            style={
+              modalScaledW && modalScaledH
+                ? { width: modalScaledW, height: modalScaledH, marginInline: modalCanCenter ? 'auto' : 0 }
+                : undefined
+            }
+          >
+            <div
+              ref={modalStage}
+              className="fit-inner reader-fiche-stage"
+              style={{ transform: `scale(${modalDim.k})`, transformOrigin: 'top left', width: 'max-content' }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="previewbox">
       {renderControls(false)}
@@ -213,41 +280,7 @@ export default function FitPreview({
           />
         </div>
       </div>
-      {readerOpen && (
-        <div
-          className="reader-modal-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label={title ? `Mode lecture : ${title}` : 'Mode lecture de la fiche'}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setReaderOpen(false);
-          }}
-        >
-          <div className="reader-modal">
-            <div className="reader-modal-head">
-              <div className="reader-modal-title">
-                <b>{title || 'Lecture de la fiche'}</b>
-                <span className="reader-meta-text">{Math.round(modalDim.k * 100)} %</span>
-              </div>
-              {renderControls(true)}
-              <button type="button" className="btn" onClick={() => setReaderOpen(false)}>Fermer</button>
-            </div>
-            <div ref={modalBox} className="reader-modal-body">
-              <div
-                ref={modalWrap}
-                className="reader-stage-wrap"
-                style={modalScaledW && modalScaledH ? { width: modalScaledW, height: modalScaledH, marginInline: 'auto' } : undefined}
-              >
-                <div
-                  ref={modalStage}
-                  className="fit-inner reader-fiche-stage"
-                  style={{ transform: `scale(${modalDim.k})`, transformOrigin: 'top left', width: 'max-content' }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {modalNode && (typeof document !== 'undefined' ? createPortal(modalNode, document.body) : modalNode)}
     </div>
   );
 }

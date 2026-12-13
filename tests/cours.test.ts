@@ -4,7 +4,9 @@ import { coursBrief } from '../src/lib/cours/brief';
 import { buildCoursMd, checkMarkdown } from '../src/lib/cours/checks';
 import { splitPdf, type Lot } from '../src/lib/cours/chunk';
 import { coursJsonPath, coursToJson, jsonSections } from '../src/lib/cours/json';
-import { extractCoursToc, renderMarkdownPreview } from '../src/lib/cours/preview';
+import { extractCoursTitle, extractCoursToc, mergePdfScanPageBreaks, renderMarkdownPreview } from '../src/lib/cours/preview';
+import { paginateCoursNodes, resolveCoursPdfTheme } from '../src/lib/export/coursPdf';
+import { renderRich } from '../src/lib/render/rich';
 import { ImportQueue } from '../src/lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../src/lib/cours/renderSnapshot';
 import {
@@ -14,6 +16,7 @@ import {
   findIllisibleOffsets,
   optimizeCoursLayoutForPdf,
   pickIllisibleLots,
+  proofreadScannedCoursWithGemini,
   quickCleanCoursMarkdown,
   repairCoursWithGemini,
   shouldAcceptRepairedMarkdown,
@@ -21,6 +24,12 @@ import {
 import { saveCours } from '../src/lib/cours/save';
 import { transcribeLot, transcriptionPrompt, transcribeWithGemini } from '../src/lib/cours/transcribe';
 import { checkPageMarkers, coverage, splitByPage, verifyLot } from '../src/lib/cours/verify';
+import {
+  buildWikipediaLinkPrompt,
+  enrichCoursWikipediaWithGemini,
+  isWikipediaFriendlyMatiere,
+  splitTextWithWikipediaLinks,
+} from '../src/lib/cours/wikipedia';
 import { BlockedError, ConflictError, NotFoundError, RateLimitError, ServerBusyError, TruncatedError } from '../src/lib/errors';
 import { pickCourseSections } from '../src/lib/generate/context';
 import { coursStatut, loadSources } from '../src/lib/generate/sources';
@@ -600,5 +609,254 @@ describe('saveCours, cours JSON & loadSources', () => {
     );
     expect(p2).toBe('corpus/cours/physique/filtres.md');
     await expect(corpus.readFile(p1)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('lie automatiquement les références philo/histoire à Wikipédia (1re occurrence, hors titres/formules) et enrichit via Gemini', async () => {
+    expect(isWikipediaFriendlyMatiere('philosophie')).toBe(true);
+    expect(isWikipediaFriendlyMatiere('histoire')).toBe(true);
+    expect(isWikipediaFriendlyMatiere('lettres')).toBe(true);
+    expect(isWikipediaFriendlyMatiere('maths')).toBe(false);
+    expect(isWikipediaFriendlyMatiere('physique')).toBe(false);
+
+    const seen = new Set<string>();
+    const segs = splitTextWithWikipediaLinks(
+      "Emmanuel Kant formule l'impératif catégorique. Kant s'oppose à Hegel mais Kant reste central.",
+      seen,
+    );
+    const wikiLinks = segs.filter((s) => s.kind === 'wiki');
+    expect(wikiLinks.map((w) => [w.label, w.url])).toEqual([
+      ['Emmanuel Kant', 'https://fr.wikipedia.org/wiki/Emmanuel_Kant'],
+      ['impératif catégorique', 'https://fr.wikipedia.org/wiki/Imp%C3%A9ratif_cat%C3%A9gorique'],
+      ['Hegel', 'https://fr.wikipedia.org/wiki/Georg_Wilhelm_Friedrich_Hegel'],
+    ]);
+
+    const philoMd = [
+      '# Emmanuel Kant et la morale',
+      'Pour Emmanuel Kant, la Révolution française éclaire la Guerre froide des idées. Kant écrit aussi $x + Kant$.',
+      'Déjà lié : [Platon](https://fr.wikipedia.org/wiki/Platon) et encore Platon.',
+    ].join('\n');
+
+    const rootPhilo = document.createElement('div');
+    const rPhilo = renderMarkdownPreview(rootPhilo, philoMd, { matiere: 'philosophie' });
+    expect(rPhilo.katexErrors).toEqual([]);
+    // Les titres # et formules $...$ ne sont pas transformés en liens
+    expect(rootPhilo.querySelector('h1 a')).toBeNull();
+    expect(rootPhilo.querySelector('.katex a')).toBeNull();
+    // 1re occurrence liée, 2e occurrence de Kant / Platon non dupliquée
+    const anchors = [...rootPhilo.querySelectorAll<HTMLAnchorElement>('a.wiki-link')];
+    expect(anchors.map((a) => a.href)).toEqual([
+      'https://fr.wikipedia.org/wiki/Emmanuel_Kant',
+      'https://fr.wikipedia.org/wiki/R%C3%A9volution_fran%C3%A7aise',
+      'https://fr.wikipedia.org/wiki/Guerre_froide',
+      'https://fr.wikipedia.org/wiki/Platon',
+    ]);
+    expect(rPhilo.wikiLinkCount).toBe(4);
+
+    // En maths par défaut, pas d'auto-liens (sauf activation explicite wikipediaLinks: true)
+    const rootMaths = document.createElement('div');
+    const rMaths = renderMarkdownPreview(rootMaths, 'Blaise Pascal et Descartes en géométrie.', { matiere: 'maths' });
+    expect(rMaths.wikiLinkCount).toBe(0);
+    expect(rootMaths.querySelectorAll('a.wiki-link')).toHaveLength(0);
+
+    const rootMathsForced = document.createElement('div');
+    const rMathsForced = renderMarkdownPreview(rootMathsForced, 'Blaise Pascal et Descartes.', { matiere: 'maths', wikipediaLinks: true });
+    expect(rMathsForced.wikiLinkCount).toBe(2);
+
+    // Enrichissement Gemini ciblant des auteurs/œuvres de niche + garde shouldAcceptRepairedMarkdown
+    const prompt = buildWikipediaLinkPrompt({
+      md: '# Morale\nChez Lévinas, autrui prime.',
+      title: 'Morale',
+      matiere: 'philosophie',
+    });
+    expect(prompt).toContain('https://fr.wikipedia.org/wiki/');
+    expect(prompt).toContain('PREMIÈRE occurrence');
+
+    const baseMd = '# Éthique et altérité\n<!-- page 1 -->\nChez Vladimir Jankélévitch, le presque-rien éclaire la morale contemporaine.';
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                {
+                  text: '# Éthique et altérité\n<!-- page 1 -->\nChez [Vladimir Jankélévitch](https://fr.wikipedia.org/wiki/Vladimir_Jank%C3%A9l%C3%A9vitch), le presque-rien éclaire la morale contemporaine.',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    ));
+    const enriched = await enrichCoursWikipediaWithGemini({
+      cfg: { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: fetchMock as unknown as typeof fetch },
+      md: baseMd,
+      title: 'Altérité',
+      matiere: 'philosophie',
+    });
+    expect(enriched.changed).toBe(true);
+    expect(enriched.linkedCount).toBe(1);
+    expect(enriched.md).toContain('https://fr.wikipedia.org/wiki/Vladimir_Jank%C3%A9l%C3%A9vitch');
+  });
+
+  it('exige phrases compréhensibles, majuscules et correction des [illisible] lors de la relecture de scan', async () => {
+    const tPrompt = transcriptionPrompt(lot(0));
+    expect(tPrompt).toContain('majuscules');
+    expect(tPrompt).toContain('compréhensible');
+
+    const rPrompt = buildRepairPrompt({ md: 'texte sans majuscule [illisible].' });
+    expect(rPrompt).toContain('RELECTURE PHRASE PAR PHRASE');
+    expect(rPrompt).toContain('majuscules');
+
+    const fetchProof = vi.fn(async () => new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                {
+                  text: '# Révolution française\nLa Déclaration des droits de l’homme pose les principes d’égalité devant la loi.',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    ));
+
+    const res = await proofreadScannedCoursWithGemini({
+      cfg: { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: fetchProof as unknown as typeof fetch },
+      md: 'la declaration des droits de l’homme pose [illisible] d’égalité devant la loi.',
+      title: 'Révolution française',
+      matiere: 'histoire',
+      captureSnapshot: async () => ({ problems: [], pageCount: 1, renderedImages: [] }),
+    });
+    expect(res.changed).toBe(true);
+    expect(res.remainingIllisibles).toBe(0);
+    expect(res.md).toContain('La Déclaration des droits de l’homme');
+  });
+
+  it('masque les repères Page N en PDF en recollant les phrases coupées, accepte € dans KaTeX et rend les notes en marge/schémas', () => {
+    const splitScan = [
+      '---',
+      'matiere: anglais',
+      'niveau: cpge',
+      'chapitre: A Room of One’s Own — Virginia Woolf',
+      '---',
+      '# A Room of One’s Own',
+      '',
+      '<!-- page 1 -->',
+      'Pour écrire, une femme doit disposer d’environ $\\approx 4000\\text{€ par mois}$ ainsi',
+      '<!-- page 2 -->',
+      'que d’une chambre à soi.',
+      '',
+      '<!-- page 3 -->',
+      '[Note en marge : Citation de Woolf, 1929]',
+      '',
+      '[Schéma généalogique]',
+    ].join('\n');
+
+    expect(extractCoursTitle(splitScan, 'virginia-woolf')).toBe('A Room of One’s Own');
+
+    const merged = mergePdfScanPageBreaks(splitScan);
+    expect(merged).not.toContain('<!-- page');
+    expect(merged).toContain('ainsi que d’une chambre à soi.');
+
+    const katexErrs: string[] = [];
+    renderRich('Budget : $\\approx 4000\\text{€}$ et à l’été.', katexErrs);
+    expect(katexErrs).toEqual([]);
+    expect(checkMarkdown(splitScan).some((p) => p.code === 'katex')).toBe(false);
+
+    // En édition/aperçu normal, Page N reste visible ; en mode PDF (hidePageMarkers: true), Page N disparaît et la phrase est recollée
+    const rootEditor = document.createElement('div');
+    renderMarkdownPreview(rootEditor, splitScan, { matiere: 'anglais', hidePageMarkers: false });
+    expect(rootEditor.querySelectorAll('.page-marker').length).toBeGreaterThanOrEqual(2);
+    expect(rootEditor.querySelector('.md-margin-note')?.textContent).toContain('Citation de Woolf, 1929');
+    expect(rootEditor.querySelector('.md-figure svg')).not.toBeNull();
+
+    const rootPdf = document.createElement('div');
+    const resPdf = renderMarkdownPreview(rootPdf, splitScan, { matiere: 'anglais', hidePageMarkers: true, wikipediaLinks: false });
+    expect(resPdf.katexErrors).toEqual([]);
+    expect(rootPdf.querySelectorAll('.page-marker')).toHaveLength(0);
+    expect(rootPdf.textContent).toContain('ainsi que d’une chambre à soi.');
+  });
+
+  it('choisit la typographie PDF et les prompts selon la matière, et découpe un long paragraphe sans page quasi vide', () => {
+    expect(resolveCoursPdfTheme('philosophie', 'auto')).toBe('serif');
+    expect(resolveCoursPdfTheme('anglais', 'auto')).toBe('serif');
+    expect(resolveCoursPdfTheme('maths', 'auto')).toBe('sans');
+    expect(resolveCoursPdfTheme('physique', 'auto')).toBe('sans');
+    expect(resolveCoursPdfTheme('philosophie', 'hybride')).toBe('hybride');
+    expect(resolveCoursPdfTheme('maths', 'serif')).toBe('serif');
+
+    const humPrompt = buildPdfLayoutPrompt({
+      md: '# Virginia Woolf\nTexte.',
+      title: 'Virginia Woolf',
+      matiere: 'anglais',
+      niveau: 'cpge',
+      pageCount: 6,
+      hasRenderedImages: false,
+    });
+    expect(humPrompt).toContain('lettres & sciences humaines');
+    expect(humPrompt).toContain('4000\\text{€}');
+    expect(humPrompt).not.toContain('prépa MPSI');
+
+    const stemPrompt = buildPdfLayoutPrompt({
+      md: '# Optique\nTexte.',
+      title: 'Optique',
+      matiere: 'physique',
+      niveau: 'mpsi',
+      pageCount: 3,
+      hasRenderedImages: false,
+    });
+    expect(stemPrompt).toContain('polycopiés scientifiques A4');
+    expect(stemPrompt).toContain('ENCADRÉS PÉDAGOGIQUES');
+
+    // Pagination avec découpage de long paragraphe dans jsdom (hauteurs mesurées via getBoundingClientRect)
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('cours-pdf-flow')) {
+        const total = [...this.children].reduce((sum, ch) => sum + ch.getBoundingClientRect().height, 0);
+        return { height: total, width: 674, top: 0, left: 0, bottom: total, right: 674, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (/^H[1-4]$/.test(this.tagName)) {
+        return { height: 44, width: 674, top: 0, left: 0, bottom: 44, right: 674, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.tagName === 'P') {
+        const words = (this.textContent ?? '').trim().split(/\s+/).filter(Boolean).length;
+        const h = Math.max(28, words * 7);
+        return { height: h, width: 674, top: 0, left: 0, bottom: h, right: 674, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return { height: 0, width: 0, top: 0, left: 0, bottom: 0, right: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+
+    try {
+      const stage = document.createElement('div');
+      const h2 = document.createElement('h2');
+      h2.textContent = '1. Contexte historique';
+
+      const longP = document.createElement('p');
+      const sentences = Array.from({ length: 24 }, (_, idx) => `Phrase numéro ${idx + 1} sur la liberté financière et littéraire.`);
+      longP.textContent = sentences.join(' ');
+
+      const p2 = document.createElement('p');
+      p2.textContent = 'Paragraphe final autonome.';
+
+      const shells = paginateCoursNodes([h2, longP, p2], stage, {
+        title: 'A Room of One’s Own',
+        matiere: 'anglais',
+        theme: 'serif',
+      });
+
+      expect(shells.length).toBeGreaterThanOrEqual(2);
+      expect(shells[0].flow.querySelector('h2')?.textContent).toBe('1. Contexte historique');
+      expect(shells[0].flow.querySelector('p')?.textContent).toContain('Phrase numéro 1');
+      expect(shells[1].flow.querySelector('p')?.classList.contains('is-split-tail')).toBe(true);
+      expect(shells.at(-1)?.flow.textContent).toContain('Paragraphe final autonome.');
+    } finally {
+      rectSpy.mockRestore();
+    }
   });
 });

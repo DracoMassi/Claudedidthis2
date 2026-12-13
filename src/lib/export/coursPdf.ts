@@ -1,30 +1,75 @@
-import { renderMarkdownPreview } from '../cours/preview';
+import { MATIERE_OPTIONS } from '../classification';
+import { extractCoursTitle, renderMarkdownPreview } from '../cours/preview';
+import { getSettings, type CoursPdfStyle } from '../storage/settings';
 import { buildPdfFromPngs, blobIsBlank, verifyPdf, type PdfReport } from './pdfBuild';
 import { exportPng, isLikelyBlank } from './png';
 
-const A4_W = 794;
-const A4_H = 1123;
-const PAD_X = 54;
-const HEAD_H = 38;
-const FOOT_H = 34;
-const PAD_TOP = 36;
-const PAD_BOTTOM = 30;
-const MAX_BODY_H = A4_H - PAD_TOP - HEAD_H - PAD_BOTTOM - FOOT_H;
+export const COURS_A4_W = 794;
+export const COURS_A4_H = 1123;
+const PAD_X = 60;
+const HEAD_H = 34;
+const FOOT_H = 30;
+const PAD_TOP = 46;
+const PAD_BOTTOM = 40;
+const MAX_BODY_H = COURS_A4_H - PAD_TOP - HEAD_H - PAD_BOTTOM - FOOT_H;
+const MIN_SPLIT_BLOCK_PX = 42;
 
-function makePageShell(o: { title: string; matiere?: string; pageIndex: number }): {
+export type ResolvedCoursPdfTheme = 'serif' | 'sans' | 'hybride';
+
+const SERIF_MATIERES = new Set([
+  'philosophie',
+  'philo',
+  'histoire',
+  'anglais',
+  'lettres',
+  'francais',
+  'français',
+  'langues',
+  'espagnol',
+  'allemand',
+  'culture',
+  'autre',
+]);
+
+/** Détermine le thème typographique du PDF selon la préférence utilisateur et la matière. */
+export function resolveCoursPdfTheme(matiere?: string, pref?: CoursPdfStyle): ResolvedCoursPdfTheme {
+  if (pref === 'serif' || pref === 'sans' || pref === 'hybride') return pref;
+  const key = (matiere ?? '').trim().toLowerCase();
+  return SERIF_MATIERES.has(key) ? 'serif' : 'sans';
+}
+
+function matiereHeaderLabel(matiere?: string): string {
+  const key = (matiere ?? '').trim().toLowerCase();
+  if (!key) return '';
+  const found = MATIERE_OPTIONS.find((m) => m.value === key);
+  return found ? found.label : matiere!.trim();
+}
+
+export type CoursPageShell = {
   page: HTMLDivElement;
+  head: HTMLDivElement;
   body: HTMLDivElement;
   flow: HTMLDivElement;
   footer: HTMLDivElement;
-} {
+};
+
+export function makeCoursPdfPageShell(o: {
+  title: string;
+  matiere?: string;
+  pageIndex: number;
+  theme: ResolvedCoursPdfTheme;
+}): CoursPageShell {
   const page = document.createElement('div');
-  page.className = 'cours-pdf-page';
-  page.style.width = `${A4_W}px`;
-  page.style.height = `${A4_H}px`;
+  page.className = `cours-pdf-page${o.pageIndex === 0 ? ' is-first-page' : ''}`;
+  page.dataset.pdfTheme = o.theme;
+  page.lang = 'fr';
+  page.style.width = `${COURS_A4_W}px`;
+  page.style.height = `${COURS_A4_H}px`;
 
   const head = document.createElement('div');
   head.className = 'cours-pdf-head';
-  head.textContent = [o.matiere?.toUpperCase(), o.title].filter(Boolean).join(' · ') || 'Cours Séquentia';
+  const mat = matiereHeaderLabel(o.matiere);
+  head.textContent = [mat, o.title].filter(Boolean).join(' · ') || 'Cours';
 
   const body = document.createElement('div');
   body.className = 'cours-pdf-body';
@@ -35,18 +80,307 @@ function makePageShell(o: { title: string; matiere?: string; pageIndex: number }
 
   const footer = document.createElement('div');
   footer.className = 'cours-pdf-foot';
-  footer.textContent = `Page ${o.pageIndex + 1}`;
+  footer.textContent = `${o.title} · Page ${o.pageIndex + 1}`;
 
   page.append(head, body, footer);
-  return { page, body, flow, footer };
+  return { page, head, body, flow, footer };
 }
 
 function measureHeight(el: HTMLElement): number {
   const rect = el.getBoundingClientRect();
-  const cs = window.getComputedStyle(el);
-  const mt = parseFloat(cs.marginTop) || 0;
-  const mb = parseFloat(cs.marginBottom) || 0;
+  const cs = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+  const mt = cs ? parseFloat(cs.marginTop) || 0 : 0;
+  const mb = cs ? parseFloat(cs.marginBottom) || 0 : 0;
   return (rect.height || el.offsetHeight || 24) + mt + mb;
+}
+
+type InlineToken = {
+  node: Node;
+  sentenceEnd: boolean;
+  clauseEnd: boolean;
+};
+
+function tokenizeParagraph(p: HTMLParagraphElement): InlineToken[] {
+  const tokens: InlineToken[] = [];
+  for (const child of [...p.childNodes]) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const txt = child.textContent ?? '';
+      const chunks = txt.match(/\s*\S+\s*/g);
+      if (!chunks) {
+        if (txt) tokens.push({ node: document.createTextNode(txt), sentenceEnd: false, clauseEnd: false });
+        continue;
+      }
+      for (const chunk of chunks) {
+        const trimmed = chunk.trimEnd();
+        const sentenceEnd = /[.!?…»]['")»]*$/.test(trimmed);
+        const clauseEnd = sentenceEnd || /[,;:)\]]$/.test(trimmed);
+        tokens.push({ node: document.createTextNode(chunk), sentenceEnd, clauseEnd });
+      }
+    } else {
+      const txt = (child.textContent ?? '').trimEnd();
+      const sentenceEnd = /[.!?…»]['")»]*$/.test(txt);
+      const clauseEnd = sentenceEnd || /[,;:)\]]$/.test(txt);
+      tokens.push({ node: child.cloneNode(true), sentenceEnd, clauseEnd });
+    }
+  }
+  return tokens;
+}
+
+function buildParagraphSlice(tokens: InlineToken[], trimStart: boolean, trimEnd: boolean): HTMLParagraphElement {
+  const p = document.createElement('p');
+  for (let i = 0; i < tokens.length; i++) {
+    const clone = tokens[i].node.cloneNode(true);
+    if (clone.nodeType === Node.TEXT_NODE) {
+      let t = clone.textContent ?? '';
+      if (trimStart && i === 0) t = t.replace(/^\s+/, '');
+      if (trimEnd && i === tokens.length - 1) t = t.replace(/\s+$/, '');
+      clone.textContent = t;
+    }
+    if (clone.nodeType !== Node.TEXT_NODE || (clone.textContent ?? '').length > 0) {
+      p.appendChild(clone);
+    }
+  }
+  return p;
+}
+
+/**
+ * Découpe un paragraphe trop grand pour le bas de page sans orpheline ni veuve (< 2 lignes),
+ * en privilégiant les fins de phrases avant les coupures entre mots.
+ */
+function splitParagraphToFit(
+  p: HTMLParagraphElement,
+  current: CoursPageShell,
+  bodyOverflows: (sh: CoursPageShell) => boolean,
+  bodyLimit: (sh: CoursPageShell) => number,
+  flowHeight: (sh: CoursPageShell) => number,
+): { head: HTMLParagraphElement; tail: HTMLParagraphElement } | null {
+  const remaining = bodyLimit(current) - flowHeight(current);
+  if (remaining < MIN_SPLIT_BLOCK_PX + 10) return null;
+
+  const tokens = tokenizeParagraph(p);
+  if (tokens.length < 10) return null;
+
+  const fitsCount = (count: number): boolean => {
+    const testEl = buildParagraphSlice(tokens.slice(0, count), true, true);
+    current.flow.appendChild(testEl);
+    const ok = !bodyOverflows(current);
+    const h = measureHeight(testEl);
+    testEl.remove();
+    return ok && h >= MIN_SPLIT_BLOCK_PX;
+  };
+
+  // Borne haute par dichotomie sur le nombre de jetons qui tiennent dans la page courante
+  let lo = 1;
+  let hi = tokens.length - 1;
+  let maxFit = -1;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const testEl = buildParagraphSlice(tokens.slice(0, mid), true, true);
+    current.flow.appendChild(testEl);
+    const over = bodyOverflows(current);
+    testEl.remove();
+    if (!over) {
+      maxFit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  if (maxFit < 4 || maxFit >= tokens.length - 3) return null;
+
+  // 1. Cherche la dernière fin de phrase qui tient et laisse au moins ~2 lignes en bas et en haut
+  let cut = -1;
+  for (let k = maxFit; k >= 4; k--) {
+    if (tokens[k - 1].sentenceEnd && fitsCount(k)) {
+      cut = k;
+      break;
+    }
+  }
+  // 2. Sinon une coupure de proposition (virgule / point-virgule) si l'espace restant est conséquent
+  if (cut === -1 && remaining >= 64) {
+    for (let k = maxFit; k >= 4; k--) {
+      if (tokens[k - 1].clauseEnd && fitsCount(k)) {
+        cut = k;
+        break;
+      }
+    }
+  }
+  // 3. Sinon coupure mot à mot si le bloc fait vraiment perdre beaucoup de place (> 76 px)
+  if (cut === -1 && remaining >= 76 && fitsCount(maxFit)) {
+    cut = maxFit;
+  }
+  if (cut === -1) return null;
+
+  const head = buildParagraphSlice(tokens.slice(0, cut), true, true);
+  const tail = buildParagraphSlice(tokens.slice(cut), true, true);
+
+  // Vérifie que la queue fait aussi au moins ~2 lignes pour éviter une veuve d'une ligne
+  current.flow.appendChild(tail);
+  const tailH = measureHeight(tail);
+  tail.remove();
+  if (tailH < MIN_SPLIT_BLOCK_PX - 6) return null;
+
+  // Si on coupe au milieu d'une phrase, conserve la justification de la dernière ligne en mode serif
+  const endsSentence = tokens[cut - 1].sentenceEnd;
+  if (!endsSentence) head.classList.add('is-split-head');
+  tail.classList.add('is-split-tail');
+  return { head, tail };
+}
+
+/**
+ * Pagine les blocs HTML d'un cours Markdown rendu sur des feuilles A4 successives,
+ * partagé entre l'export PDF final et l'aperçu de contrôle IA.
+ */
+export function paginateCoursNodes(
+  nodes: HTMLElement[],
+  pagesWrap: HTMLElement,
+  opts: { title: string; matiere?: string; theme: ResolvedCoursPdfTheme },
+): CoursPageShell[] {
+  const shells: CoursPageShell[] = [];
+  const newPage = () => {
+    const sh = makeCoursPdfPageShell({
+      title: opts.title,
+      matiere: opts.matiere,
+      pageIndex: shells.length,
+      theme: opts.theme,
+    });
+    shells.push(sh);
+    pagesWrap.appendChild(sh.page);
+    return sh;
+  };
+
+  let current = newPage();
+  const bodyLimit = (sh: CoursPageShell) => sh.body.clientHeight || MAX_BODY_H;
+  const flowHeight = (sh: CoursPageShell) => sh.flow.scrollHeight || sh.flow.getBoundingClientRect().height || 0;
+  const bodyOverflows = (sh: CoursPageShell) => flowHeight(sh) > bodyLimit(sh) + 2;
+
+  const appendBlock = (node: HTMLElement, idx: number): void => {
+    const h = measureHeight(node);
+    const isHeading = /^H[1-4]$/.test(node.tagName);
+
+    // Solidarité des titres avec le bloc suivant (et deux titres consécutifs)
+    if (isHeading && current.flow.children.length > 0) {
+      let nextH = idx + 1 < nodes.length ? Math.min(measureHeight(nodes[idx + 1]), 96) : 0;
+      if (idx + 1 < nodes.length && /^H[1-4]$/.test(nodes[idx + 1].tagName) && idx + 2 < nodes.length) {
+        nextH += Math.min(measureHeight(nodes[idx + 2]), 72);
+      }
+      if (flowHeight(current) + h + nextH > bodyLimit(current)) {
+        current = newPage();
+      }
+    }
+
+    const cloned = node.cloneNode(true) as HTMLElement;
+    current.flow.appendChild(cloned);
+    if (!bodyOverflows(current)) return;
+
+    // 1. Paragraphe trop haut : tentative de découpe phrastique propre
+    if (cloned.tagName === 'P' && current.flow.children.length > 1) {
+      cloned.remove();
+      const split = splitParagraphToFit(cloned as HTMLParagraphElement, current, bodyOverflows, bodyLimit, flowHeight);
+      if (split) {
+        current.flow.appendChild(split.head);
+        current = newPage();
+        // Le reliquat peut lui-même dépasser une page entière très dense : récursion maîtrisée
+        current.flow.appendChild(split.tail);
+        if (!bodyOverflows(current)) return;
+        let rem: HTMLParagraphElement | null = split.tail;
+        while (rem && bodyOverflows(current)) {
+          rem.remove();
+          const nextSplit = splitParagraphToFit(rem, current, bodyOverflows, bodyLimit, flowHeight);
+          if (!nextSplit) {
+            current.flow.appendChild(rem);
+            break;
+          }
+          current.flow.appendChild(nextSplit.head);
+          current = newPage();
+          current.flow.appendChild(nextSplit.tail);
+          rem = nextSplit.tail;
+        }
+        return;
+      }
+      current = newPage();
+      current.flow.appendChild(cloned);
+    } else if (cloned.tagName === 'BLOCKQUOTE' && cloned.children.length >= 2) {
+      // 2. Encadré pédagogique multi-paragraphes : si petit, passe entier sur la page suivante ; sinon se découpe
+      const fitsFreshPage = h <= bodyLimit(current);
+      if (current.flow.children.length > 1 && fitsFreshPage && bodyLimit(current) - flowHeight(current) < 150) {
+        cloned.remove();
+        current = newPage();
+        current.flow.appendChild(cloned);
+        return;
+      }
+      cloned.remove();
+      const inner = [...cloned.children] as HTMLElement[];
+      let activeQuote = document.createElement('blockquote');
+      if (cloned.dataset.callout) activeQuote.dataset.callout = cloned.dataset.callout;
+      current.flow.appendChild(activeQuote);
+
+      for (const child of inner) {
+        activeQuote.appendChild(child);
+        if (bodyOverflows(current)) {
+          if (activeQuote.children.length > 1) {
+            child.remove();
+            activeQuote.classList.add('is-split-head');
+            current = newPage();
+            activeQuote = document.createElement('blockquote');
+            if (cloned.dataset.callout) activeQuote.dataset.callout = cloned.dataset.callout;
+            activeQuote.classList.add('is-split-tail');
+            activeQuote.appendChild(child);
+            current.flow.appendChild(activeQuote);
+          } else if (current.flow.children.length > 1) {
+            activeQuote.remove();
+            current = newPage();
+            current.flow.appendChild(activeQuote);
+          }
+        }
+      }
+      if (activeQuote.children.length === 0) activeQuote.remove();
+      return;
+    } else if (current.flow.children.length > 1) {
+      cloned.remove();
+      current = newPage();
+      current.flow.appendChild(cloned);
+    }
+
+    // 3. Liste à puces ou numérotée dépassant une page : découpe par élément <li>
+    if (bodyOverflows(current) && (cloned.tagName === 'UL' || cloned.tagName === 'OL')) {
+      const items = [...cloned.children] as HTMLElement[];
+      let activeList: HTMLElement = cloned;
+      let nextStart = cloned.tagName === 'OL' ? Number((cloned as HTMLOListElement).start || 1) : 1;
+      activeList.replaceChildren();
+      for (const li of items) {
+        activeList.appendChild(li);
+        if (bodyOverflows(current) && activeList.children.length > 1) {
+          li.remove();
+          current = newPage();
+          activeList = document.createElement(cloned.tagName.toLowerCase());
+          if (cloned.tagName === 'OL') {
+            (activeList as HTMLOListElement).start = nextStart;
+          }
+          activeList.appendChild(li);
+          current.flow.appendChild(activeList);
+        }
+        nextStart++;
+      }
+    }
+  };
+
+  for (let i = 0; i < nodes.length; i++) {
+    appendBlock(nodes[i], i);
+  }
+
+  // Supprime une éventuelle page totalement vide en fin de document
+  for (let i = shells.length - 1; i > 0; i--) {
+    if (shells[i].flow.children.length === 0) {
+      shells[i].page.remove();
+      shells.pop();
+    } else {
+      break;
+    }
+  }
+
+  return shells;
 }
 
 /**
@@ -57,18 +391,26 @@ export async function exportCoursPdf(o: {
   title: string;
   matiere?: string;
   md: string;
+  pdfStyle?: CoursPdfStyle;
 }): Promise<{ bytes?: Uint8Array; report: PdfReport }> {
+  const naturalTitle = extractCoursTitle(o.md, o.title);
+  const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? getSettings().coursPdfStyle);
+
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content';
 
-  const measureShell = makePageShell({ title: o.title, matiere: o.matiere, pageIndex: 0 });
+  const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: o.matiere, pageIndex: 0, theme });
   const measureBox = measureShell.flow;
-  measureBox.style.width = `${A4_W - PAD_X * 2}px`;
+  measureBox.style.width = `${COURS_A4_W - PAD_X * 2}px`;
   host.appendChild(measureShell.page);
   document.body.appendChild(host);
 
   try {
-    renderMarkdownPreview(measureBox, o.md);
+    renderMarkdownPreview(measureBox, o.md, {
+      matiere: o.matiere,
+      hidePageMarkers: true,
+      wikipediaLinks: false,
+    });
     await document.fonts?.ready;
 
     const nodes = [...measureBox.children] as HTMLElement[];
@@ -82,65 +424,15 @@ export async function exportCoursPdf(o: {
     pagesWrap.className = 'cours-pdf-stage';
     host.appendChild(pagesWrap);
 
-    const shells: ReturnType<typeof makePageShell>[] = [];
-    const newPage = () => {
-      const sh = makePageShell({ title: o.title, matiere: o.matiere, pageIndex: shells.length });
-      shells.push(sh);
-      pagesWrap.appendChild(sh.page);
-      return sh;
-    };
-    let current = newPage();
-
-    const bodyLimit = (sh: ReturnType<typeof makePageShell>) => sh.body.clientHeight || MAX_BODY_H;
-    const flowHeight = (sh: ReturnType<typeof makePageShell>) => sh.flow.scrollHeight || sh.flow.getBoundingClientRect().height || 0;
-    const bodyOverflows = (sh: ReturnType<typeof makePageShell>) => flowHeight(sh) > bodyLimit(sh) + 2;
-
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      const h = measureHeight(node);
-      const isHeading = /^H[1-4]$/.test(node.tagName);
-      const nextH = isHeading && i + 1 < nodes.length ? measureHeight(nodes[i + 1]) : 0;
-
-      // Évite les titres orphelins en bas de page tout en gardant la hauteur réelle du contenu (flow)
-      if (isHeading && current.flow.children.length > 0) {
-        const curH = flowHeight(current);
-        const limit = bodyLimit(current);
-        if (curH + h + Math.min(nextH, 110) > limit) {
-          current = newPage();
-        }
-      }
-
-      const cloned = node.cloneNode(true) as HTMLElement;
-      current.flow.appendChild(cloned);
-
-      if (bodyOverflows(current)) {
-        if (current.flow.children.length > 1) {
-          cloned.remove();
-          current = newPage();
-          current.flow.appendChild(cloned);
-        }
-        // Si une grande liste à puces/numérotée dépasse à elle seule une page, on la découpe par élément <li>
-        if (bodyOverflows(current) && (cloned.tagName === 'UL' || cloned.tagName === 'OL')) {
-          const items = [...cloned.children] as HTMLElement[];
-          let activeList: HTMLElement = cloned;
-          activeList.replaceChildren();
-          for (const li of items) {
-            activeList.appendChild(li);
-            if (bodyOverflows(current) && activeList.children.length > 1) {
-              li.remove();
-              current = newPage();
-              activeList = document.createElement(cloned.tagName.toLowerCase());
-              activeList.appendChild(li);
-              current.flow.appendChild(activeList);
-            }
-          }
-        }
-      }
-    }
+    const shells = paginateCoursNodes(nodes, pagesWrap, {
+      title: naturalTitle,
+      matiere: o.matiere,
+      theme,
+    });
 
     const total = shells.length;
     shells.forEach((s, idx) => {
-      s.footer.textContent = `Séquentia · Page ${idx + 1} / ${total}`;
+      s.footer.textContent = `${naturalTitle} · Page ${idx + 1} / ${total}`;
     });
 
     const pageEls = shells.map((s) => s.page);
@@ -172,21 +464,34 @@ export async function exportCoursPdf(o: {
 }
 
 /** Impression vectorielle d'un cours rendu (Enregistrer au format PDF dans Safari / navigateur). */
-export function printCours(o: { title: string; matiere?: string; md: string }, onAfter?: () => void): void {
+export function printCours(
+  o: { title: string; matiere?: string; md: string; pdfStyle?: CoursPdfStyle },
+  onAfter?: () => void,
+): void {
   const existing = document.getElementById('cours-print-host');
   existing?.remove();
+
+  const naturalTitle = extractCoursTitle(o.md, o.title);
+  const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? getSettings().coursPdfStyle);
+  const mat = matiereHeaderLabel(o.matiere);
 
   const host = document.createElement('div');
   host.id = 'cours-print-host';
   host.className = 'cours-print-host';
+  host.dataset.pdfTheme = theme;
+  host.lang = 'fr';
 
   const header = document.createElement('div');
   header.className = 'cours-pdf-head';
-  header.textContent = [o.matiere?.toUpperCase(), o.title].filter(Boolean).join(' · ') || 'Cours Séquentia';
+  header.textContent = [mat, naturalTitle].filter(Boolean).join(' · ') || 'Cours';
 
   const body = document.createElement('div');
   body.className = 'cours-pdf-body md-preview';
-  renderMarkdownPreview(body, o.md);
+  renderMarkdownPreview(body, o.md, {
+    matiere: o.matiere,
+    hidePageMarkers: true,
+    wikipediaLinks: false,
+  });
 
   host.append(header, body);
   document.body.appendChild(host);
@@ -197,7 +502,7 @@ export function printCours(o: { title: string; matiere?: string; md: string }, o
     style.id = 'print-page-style';
     document.head.appendChild(style);
   }
-  style.textContent = '@page { size: A4 portrait; margin: 14mm; }';
+  style.textContent = '@page { size: A4 portrait; margin: 16mm 16mm 15mm; }';
 
   const cleanup = () => {
     host.remove();

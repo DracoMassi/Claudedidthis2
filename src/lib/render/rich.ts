@@ -13,7 +13,7 @@ export function renderRich(text: string, errors: string[]): DocumentFragment {
     const display = m[1] !== undefined;
     try {
       katex.render(display ? m[1] : m[2], span, {
-        displayMode: display, macros: { ...MACROS }, throwOnError: true, strict: 'error',
+        displayMode: display, macros: { ...MACROS }, throwOnError: true, strict: 'ignore',
       });
     } catch (e) {
       errors.push(String((e as Error).message ?? e));

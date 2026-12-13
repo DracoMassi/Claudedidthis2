@@ -10,8 +10,8 @@ import {
 } from '../lib/classification';
 import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
-import { checkMarkdown, type CoursMeta } from '../lib/cours/checks';
-import { renderMarkdownPreview } from '../lib/cours/preview';
+import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
+import { extractCoursTitle, renderMarkdownPreview } from '../lib/cours/preview';
 import { ImportQueue, type LotInfo } from '../lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
 import {
@@ -21,6 +21,7 @@ import {
   quickCleanCoursMarkdown,
   repairCoursWithGemini,
 } from '../lib/cours/repair';
+import { enrichCoursWikipediaWithGemini, isWikipediaFriendlyMatiere } from '../lib/cours/wikipedia';
 import { saveCours } from '../lib/cours/save';
 import { verifyLot } from '../lib/cours/verify';
 import { ConflictError } from '../lib/errors';
@@ -107,6 +108,9 @@ export default function Cours({
   const [busy, setBusy] = useState(false);
   const [repairBusy, setRepairBusy] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
+  const [wikiBusy, setWikiBusy] = useState(false);
+  const [wikiOverride, setWikiOverride] = useState<boolean | null>(null);
+  const [wikiLinkCount, setWikiLinkCount] = useState(0);
   const [repairInstruction, setRepairInstruction] = useState('');
   const [undoMd, setUndoMd] = useState<string | null>(null);
   const [illisibleCursor, setIllisibleCursor] = useState(0);
@@ -179,6 +183,7 @@ export default function Cours({
     setLots([]);
     setConflict(null);
     setUndoMd(null);
+    setWikiOverride(null);
     setIllisibleCursor(0);
     setMsg('');
     setRightPane('rendu');
@@ -210,7 +215,23 @@ export default function Cours({
       }
       for (const f of arr.filter((x) => /\.(md|tex|txt)$/i.test(x.name))) {
         // Enregistrés sans conversion : pas de transcription, relecture directe.
-        setView({ id: null, meta: { ...meta, chapitre: meta.chapitre || f.name.replace(/\.[^.]+$/, ''), source: f.name }, md: await f.text() });
+        const raw = await f.text();
+        const stem = f.name.replace(/\.[^.]+$/, '');
+        const parsed = parseCoursMd(raw, {
+          matiere: meta.matiere,
+          niveau: meta.niveau,
+          chapitre: meta.chapitre || extractCoursTitle(raw, stem),
+          source: f.name,
+        });
+        setView({
+          id: null,
+          meta: {
+            ...parsed.meta,
+            chapitre: parsed.meta.chapitre || meta.chapitre || stem,
+            source: parsed.meta.source || f.name,
+          },
+          md: parsed.body,
+        });
         setLots([]);
         setUndoMd(null);
         setIllisibleCursor(0);
@@ -357,6 +378,8 @@ export default function Cours({
       const repaired = await repairCoursWithGemini({
         cfg,
         md: view.md,
+        matiere: view.meta.matiere,
+        niveau: view.meta.niveau,
         problems: snapshot.problems.length ? snapshot.problems : problems,
         programme: ctx.programme,
         referenceLabels: ctx.referenceLabels,
@@ -406,6 +429,7 @@ export default function Cours({
         md: view.md,
         title: view.meta.chapitre || 'Cours Séquentia',
         matiere: view.meta.matiere,
+        niveau: view.meta.niveau,
         userInstruction: repairInstruction,
       });
       const u = budget.used();
@@ -427,6 +451,52 @@ export default function Cours({
     }
   };
 
+  const runWikiEnrichWithGemini = async () => {
+    if (!view) return;
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour ajouter des liens Wikipédia.');
+      return;
+    }
+    setWikiBusy(true);
+    setMsg('');
+    try {
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: modelsOf(s),
+        budget,
+        onEvent: (e) => setMsg(e.message),
+      };
+      const res = await enrichCoursWikipediaWithGemini({
+        cfg,
+        md: view.md,
+        title: view.meta.chapitre || 'Cours Séquentia',
+        matiere: view.meta.matiere,
+      });
+      const u = budget.used();
+      setUsed(`${u.day}/${u.limit}`);
+      setWikiOverride(true);
+      if (!res.changed) {
+        setMsg('Les références principales sont déjà liées à Wikipédia.');
+        return;
+      }
+      setUndoMd(view.md);
+      setView((prev) => (prev ? { ...prev, md: res.md } : prev));
+      setMsg(
+        res.linkedCount > 0
+          ? `${res.linkedCount} lien${res.linkedCount > 1 ? 's' : ''} Wikipédia ajouté${res.linkedCount > 1 ? 's' : ''} par Gemini.`
+          : 'Liens Wikipédia mis à jour par Gemini.',
+      );
+    } catch (e) {
+      setMsg(messageFor(e));
+    } finally {
+      setWikiBusy(false);
+    }
+  };
+
+  const wikiLinksActive = view ? (wikiOverride ?? isWikipediaFriendlyMatiere(view.meta.matiere)) : false;
+
   const total = lots.length ? lots[lots.length - 1].toPage : 0;
   const lotOf = lots.find((l) => page >= l.fromPage && page <= l.toPage);
 
@@ -434,12 +504,16 @@ export default function Cours({
     if (!view) return;
     const baseChecks = checkMarkdown(view.md);
     if (preview.current) {
-      const r = renderMarkdownPreview(preview.current, view.md);
+      const r = renderMarkdownPreview(preview.current, view.md, {
+        wikipediaLinks: wikiLinksActive,
+        matiere: view.meta.matiere,
+      });
+      setWikiLinkCount(r.wikiLinkCount);
       setProblems([...baseChecks.filter((p) => p.code !== 'katex'), ...r.katexErrors.map((message): Problem => ({ code: 'katex', message }))]);
     } else {
       setProblems(baseChecks);
     }
-  }, [view, rightPane, mobilePane]);
+  }, [view, rightPane, mobilePane, wikiLinksActive]);
 
   useEffect(() => {
     setImgUrl('');
@@ -480,8 +554,13 @@ export default function Cours({
     if (!view) return false;
     setMsg('');
     try {
-      const title = view.meta.chapitre || 'Cours Séquentia';
-      const res = await exportCoursPdf({ title, matiere: view.meta.matiere, md: view.md });
+      const title = extractCoursTitle(view.md, view.meta.chapitre || 'Cours Séquentia');
+      const res = await exportCoursPdf({
+        title,
+        matiere: view.meta.matiere,
+        md: view.md,
+        pdfStyle: getSettings().coursPdfStyle,
+      });
       if (!res.bytes) {
         setMsg(res.report.problems.join(' ; ') || 'Impossible de générer le PDF du cours.');
         return false;
@@ -506,7 +585,7 @@ export default function Cours({
       <div>
         <div className="card">
           <div className="grid3">
-            <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => { saveLastClassification({ matiere: e.target.value }); setView({ ...view, meta: { ...view.meta, matiere: e.target.value } }); }}>{withCurrentOption(MATIERE_OPTIONS, view.meta.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
+            <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => { saveLastClassification({ matiere: e.target.value }); setWikiOverride(null); setView({ ...view, meta: { ...view.meta, matiere: e.target.value } }); }}>{withCurrentOption(MATIERE_OPTIONS, view.meta.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
             <SelectField label="Niveau" value={view.meta.niveau} onChange={(e) => { saveLastClassification({ niveau: e.target.value }); setView({ ...view, meta: { ...view.meta, niveau: e.target.value } }); }}>{withCurrentOption(NIVEAU_OPTIONS, view.meta.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
             <TextField label="Chapitre" value={view.meta.chapitre} onChange={(e) => setView({ ...view, meta: { ...view.meta, chapitre: e.target.value } })} />
           </div>
@@ -533,7 +612,7 @@ export default function Cours({
               <button
                 type="button"
                 className="btn"
-                disabled={repairBusy || layoutBusy}
+                disabled={repairBusy || layoutBusy || wikiBusy}
                 onClick={() => void runRepairWithGemini()}
               >
                 {repairBusy ? 'Réparation Gemini…' : 'Réparer / Enrichir avec Gemini'}
@@ -541,10 +620,18 @@ export default function Cours({
               <button
                 type="button"
                 className="btn ghost"
-                disabled={repairBusy || layoutBusy}
+                disabled={repairBusy || layoutBusy || wikiBusy}
                 onClick={() => void runPdfLayoutWithGemini()}
               >
                 {layoutBusy ? 'Mise en page PDF…' : 'Mise en page PDF (IA)'}
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={repairBusy || layoutBusy || wikiBusy}
+                onClick={() => void runWikiEnrichWithGemini()}
+              >
+                {wikiBusy ? 'Liens Wikipédia…' : 'Lier à Wikipédia (IA)'}
               </button>
               {undoMd !== null && (
                 <button
@@ -564,7 +651,7 @@ export default function Cours({
 
           <details className="adv">
             <summary>
-              Programme officiel MPSI & manuels de référence
+              {view.meta.niveau === 'mpsi' ? 'Programme officiel MPSI' : 'Programme officiel'} &amp; manuels de référence
               {programCtrl.selectedProgramEntries.length > 0 || programCtrl.activeReferenceSelections.length > 0
                 ? ` (${programCtrl.selectedProgramEntries.length} BO · ${programCtrl.activeReferenceSelections.length} PDF)`
                 : ''}
@@ -573,7 +660,11 @@ export default function Cours({
               <ProgramAndRefsPanel
                 ctrl={programCtrl}
                 niveau={view.meta.niveau}
-                compareLabel="Croise le cours avec le BO MPSI et les manuels joints pour lever les [illisible], corriger les hypothèses et signaler le hors-programme."
+                compareLabel={
+                  view.meta.niveau === 'mpsi'
+                    ? 'Croise le cours avec le BO MPSI et les manuels joints pour lever les [illisible], corriger les hypothèses et signaler le hors-programme.'
+                    : 'Croise le cours avec les manuels ou programmes joints pour lever les [illisible] et vérifier la précision des notions.'
+                }
               />
             </div>
           </details>
@@ -636,7 +727,20 @@ export default function Cours({
               <FxButton fx="shine" className="btn" disabled={busy || !corpus || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
               <button className="btn ghost" disabled={busy || !corpus || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
               <AsyncButton className="btn ghost" successLabel="PDF exporté" run={exportViewPdf}>Exporter le rendu en PDF</AsyncButton>
-              <button type="button" className="btn ghost" onClick={() => printCours({ title: view.meta.chapitre || 'Cours', matiere: view.meta.matiere, md: view.md })}>Imprimer</button>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() =>
+                  printCours({
+                    title: extractCoursTitle(view.md, view.meta.chapitre || 'Cours'),
+                    matiere: view.meta.matiere,
+                    md: view.md,
+                    pdfStyle: getSettings().coursPdfStyle,
+                  })
+                }
+              >
+                Imprimer
+              </button>
               {onCreateAnki && (
                 <button
                   type="button"
@@ -650,7 +754,7 @@ export default function Cours({
               {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
               <button onClick={() => { setView(null); setLots([]); setUndoMd(null); }}>Fermer</button>
             </div>
-            {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') || msg.includes('réparé') || msg.includes('auto-corrigé') || msg.includes('optimisée') ? 'ok' : 'info'}>{msg}</Notice>}
+            {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') || msg.includes('réparé') || msg.includes('auto-corrigé') || msg.includes('optimisée') || msg.includes('Wikipédia') ? 'ok' : 'info'}>{msg}</Notice>}
           </div>
 
           <div className={`card cours-live-pane${mobilePane === 'editer' ? ' is-mobile-hidden' : ''}`}>
@@ -658,6 +762,14 @@ export default function Cours({
               <h3 className="page-title" style={{ margin: 0 }}>
                 {rightPane === 'source' && showSourceTab ? 'Page source' : 'Rendu KaTeX en direct'}
               </h3>
+              <button
+                type="button"
+                className="btn ghost expert-mini-btn"
+                aria-pressed={wikiLinksActive}
+                onClick={() => setWikiOverride(!wikiLinksActive)}
+              >
+                {wikiLinksActive ? `Wikipédia (${wikiLinkCount})` : 'Wikipédia : non'}
+              </button>
               {showSourceTab && (
                 <div className="segmented" role="group" aria-label="Panneau de droite">
                   <button type="button" aria-pressed={rightPane === 'rendu'} onClick={() => { setRightPane('rendu'); setMobilePane('rendu'); }}>Rendu</button>
@@ -763,7 +875,7 @@ export default function Cours({
 
         <details className="adv">
           <summary>
-            Programme officiel MPSI & manuels de référence (appui transcription)
+            {meta.niveau === 'mpsi' ? 'Programme officiel MPSI' : 'Programme officiel'} &amp; manuels de référence (appui transcription)
             {programCtrl.selectedProgramEntries.length > 0 || programCtrl.activeReferenceSelections.length > 0
               ? ` · ${programCtrl.selectedProgramEntries.length} BO · ${programCtrl.activeReferenceSelections.length} PDF`
               : ''}
@@ -772,7 +884,11 @@ export default function Cours({
             <ProgramAndRefsPanel
               ctrl={programCtrl}
               niveau={meta.niveau}
-              compareLabel="Fournit le BO MPSI et tes manuels à Gemini pendant la transcription pour résoudre les symboles ambigus et réduire les [illisible]."
+              compareLabel={
+                meta.niveau === 'mpsi'
+                  ? 'Fournit le BO MPSI et tes manuels à Gemini pendant la transcription pour résoudre les symboles ambigus et réduire les [illisible].'
+                  : 'Fournit tes manuels et programmes à Gemini pendant la transcription pour clarifier les notions et réduire les [illisible].'
+              }
             />
           </div>
         </details>

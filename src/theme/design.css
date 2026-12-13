@@ -144,8 +144,10 @@
 
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 16px; }
 .toolbar .sp { flex: 1; }
-.search { display: flex; gap: 12px; flex-wrap: wrap; }
+.search { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
 .search .field { margin: 0; flex: 1 1 220px; }
+.lib-import-btn { white-space: nowrap; flex: none; min-height: 44px; padding: 0 18px; }
+.lib-empty-acts { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .previewbox { margin-top: 8px; padding: 16px; border-radius: var(--r-field); background: var(--page-bg); overflow: auto; max-width: 100%; }
 .cours-text { white-space: pre-wrap; font-size: 15px; line-height: 1.55; max-width: 80ch; }
 
@@ -532,44 +534,240 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .scan-page-foot { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .scan-page-acts { display: flex; flex-wrap: wrap; gap: 4px; }
 
-/* ───────── Export PDF Cours rendu & Impression vectorielle ───────── */
+/* ───────── Export PDF Cours rendu & Impression vectorielle (Éditorial) ───────── */
 .cours-pdf-page {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  padding: 36px 54px 30px;
+  padding: 46px 60px 40px;
   background: #ffffff;
-  color: #1b1b1b;
-  --text: #1b1b1b;
+  color: #1e1e20;
+  --text: #1e1e20;
   --card: #ffffff;
-  --page-bg: #f8f8fa;
-  --muted: #52525b;
-  --hair: rgba(0, 0, 0, .12);
-  --tint: rgba(0, 0, 0, .05);
-  --accent: #dd0033;
-  --accent-text: #dd0033;
-  --accent-dark: #7c011d;
-  --badge-bg: #f3d9df;
-  --success: #1f8a3b;
-  --danger: #d70015;
-  --warn: #a15c00;
+  --page-bg: #faf9f7;
+  --muted: #525866;
+  --hair: rgba(15, 23, 42, .11);
+  --tint: rgba(15, 23, 42, .04);
+  --accent: #1e3a5f;
+  --accent-text: #1e3a5f;
+  --accent-dark: #162a45;
+  --badge-bg: #eef2f6;
+  --success: #1b6b3a;
+  --danger: #9b1c1c;
+  --warn: #8a5300;
+  --pdf-font-body: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --pdf-font-head: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --pdf-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--pdf-font-body);
 }
+.cours-pdf-page[data-pdf-theme="serif"],
+.cours-print-host[data-pdf-theme="serif"] {
+  --pdf-font-body: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+  --pdf-font-head: 'Source Serif 4 Variable', Georgia, serif;
+  --accent: #1e3a5f;
+  --accent-text: #1e3a5f;
+  --accent-dark: #142842;
+}
+.cours-pdf-page[data-pdf-theme="sans"],
+.cours-print-host[data-pdf-theme="sans"] {
+  --pdf-font-body: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --pdf-font-head: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --accent: #0f4c81;
+  --accent-text: #0f4c81;
+  --accent-dark: #0a365c;
+}
+.cours-pdf-page[data-pdf-theme="hybride"],
+.cours-print-host[data-pdf-theme="hybride"] {
+  --pdf-font-body: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
+  --pdf-font-head: 'Source Serif 4 Variable', Georgia, serif;
+  --accent: #1e3a5f;
+  --accent-text: #1e3a5f;
+  --accent-dark: #142842;
+}
+
 .cours-pdf-head {
-  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-  color: #7c011d; padding-bottom: 10px; margin-bottom: 16px; border-bottom: 1px solid rgba(0, 0, 0, .12);
+  font-family: 'IBM Plex Sans', 'Inter Variable', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-bottom: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid rgba(15, 23, 42, .09);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.cours-pdf-body { flex: 1 1 auto; overflow: hidden; font-size: 14px; line-height: 1.55; max-width: none; }
-.cours-pdf-body h1 { font-size: 24px; margin-bottom: 12px; }
-.cours-pdf-body h2 { font-size: 18px; margin: 18px 0 8px; }
-.cours-pdf-body h3 { font-size: 15.5px; margin: 14px 0 6px; }
+.cours-pdf-page.is-first-page .cours-pdf-head {
+  display: none;
+}
+
+.cours-pdf-body {
+  flex: 1 1 auto;
+  overflow: hidden;
+  font-family: var(--pdf-font-body);
+  font-size: 14.5px;
+  line-height: 1.56;
+  color: #1e1e20;
+  max-width: none;
+}
+.cours-pdf-body h1,
+.cours-pdf-body h2,
+.cours-pdf-body h3,
+.cours-pdf-body h4 {
+  font-family: var(--pdf-font-head);
+  text-wrap: balance;
+  break-after: avoid;
+  page-break-after: avoid;
+  break-inside: avoid;
+  color: var(--accent-dark);
+}
+.cours-pdf-body h1 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.01em;
+  margin: 0 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 1.5px solid rgba(30, 58, 95, .22);
+}
+.cours-pdf-body h2 {
+  font-size: 17.5px;
+  font-weight: 700;
+  line-height: 1.28;
+  margin: 20px 0 8px;
+  color: var(--accent-text);
+}
+.cours-pdf-body h3 {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.32;
+  margin: 14px 0 6px;
+  color: #1e1e20;
+}
+.cours-pdf-body h4 {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 12px 0 5px;
+}
+
+.cours-pdf-body p {
+  margin: 0 0 9px;
+  orphans: 2;
+  widows: 2;
+}
+.cours-pdf-page[data-pdf-theme="serif"] .cours-pdf-body p,
+.cours-print-host[data-pdf-theme="serif"] .cours-pdf-body p {
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+.cours-pdf-page[data-pdf-theme="serif"] .cours-pdf-body p.is-split-head {
+  text-align-last: justify;
+  margin-bottom: 0;
+}
+.cours-pdf-body p.is-split-tail {
+  margin-top: 0;
+}
+.cours-pdf-body ul,
+.cours-pdf-body ol {
+  margin: 6px 0 11px;
+  padding-left: 1.4em;
+}
+.cours-pdf-body li {
+  margin: 3px 0;
+  line-height: 1.52;
+}
+.cours-pdf-body code,
+.cours-pdf-body pre {
+  font-family: var(--pdf-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.cours-pdf-body pre {
+  font-size: 12.5px;
+  line-height: 1.48;
+  background: #f8fafc;
+  border: 1px solid rgba(15, 23, 42, .10);
+  border-radius: 6px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+.cours-pdf-body blockquote {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border: 1px solid rgba(15, 23, 42, .12);
+  border-left: 1px solid rgba(15, 23, 42, .12);
+  border-radius: 6px;
+  background: #f8fafc;
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.cours-pdf-page[data-pdf-theme="serif"] .cours-pdf-body blockquote {
+  background: #faf8f5;
+}
+.cours-pdf-body blockquote.is-split-head {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  margin-bottom: 0;
+}
+.cours-pdf-body blockquote.is-split-tail {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  margin-top: 0;
+}
+.cours-pdf-body blockquote[data-callout="theoreme"] { background: #f5f8fc; border-color: rgba(15, 76, 129, .22); }
+.cours-pdf-body blockquote[data-callout="definition"] { background: #f8fafc; border-color: rgba(30, 58, 95, .20); }
+.cours-pdf-body blockquote[data-callout="methode"] { background: #f4faf6; border-color: rgba(27, 107, 58, .22); }
+.cours-pdf-body blockquote[data-callout="piege"] { background: #fdf6f6; border-color: rgba(155, 28, 28, .22); }
+.cours-pdf-body blockquote[data-callout="remarque"] { background: #fcfaf4; border-color: rgba(138, 83, 0, .20); }
+
+.cours-pdf-body table {
+  font-family: 'IBM Plex Sans', system-ui, sans-serif;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  break-inside: avoid;
+}
+.cours-pdf-body .md-math-block,
+.cours-pdf-body .md-figure {
+  break-inside: avoid;
+}
+.cours-pdf-body .md-margin-note {
+  margin: 8px 0 10px;
+  padding: 6px 12px;
+  border-top: 1px solid rgba(15, 23, 42, .08);
+  border-bottom: 1px solid rgba(15, 23, 42, .08);
+  font-size: 13px;
+  font-style: italic;
+  color: var(--muted);
+}
+.cours-pdf-body .md-margin-note-label {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
 .cours-pdf-foot {
-  margin-top: auto; padding-top: 10px; border-top: 1px solid rgba(0, 0, 0, .09);
-  font-size: 11px; color: #52525b; text-align: right;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid rgba(15, 23, 42, .08);
+  font-family: 'IBM Plex Sans', 'Inter Variable', system-ui, sans-serif;
+  font-size: 10px;
+  color: #525866;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .cours-print-host { display: none; }
 @media print {
-  .cours-print-host { display: block !important; position: static !important; background: #ffffff; color: #1b1b1b; padding: 0; }
+  .cours-print-host { display: block !important; position: static !important; background: #ffffff; color: #1e1e20; padding: 0; }
   .cours-print-host, .cours-print-host * { visibility: visible !important; }
+  .cours-print-host .page-marker { display: none !important; }
   body:has(.cours-print-host) .app { display: none !important; }
 }
 
@@ -836,13 +1034,27 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 }
 .cours-pdf-flow {
   max-width: none;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 14.5px;
+  line-height: 1.56;
 }
 .cours-pdf-body .md-figure { margin: 10px 0; }
-.cours-pdf-body .md-figure-canvas { padding: 8px 10px; border-color: rgba(0, 0, 0, .14); }
+.cours-pdf-body .md-figure-canvas { padding: 8px 10px; border-color: rgba(15, 23, 42, .12); }
 .cours-pdf-body .md-figure-canvas svg { max-height: 290px; }
-.cours-pdf-body .page-marker { margin: 10px 0 6px; font-size: 11px; padding: 1px 8px; }
+.cours-pdf-body .page-marker { display: none !important; }
+.md-margin-note {
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  font-size: 14px;
+  font-style: italic;
+  color: var(--muted);
+}
+.md-margin-note-label {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--accent-text);
+}
 
 /* ───────── Lecture confortable dans Relire & Bibliothèque ───────── */
 [data-fiche] .fiche-page[data-reader-hidden="1"] { display: none; }
@@ -946,20 +1158,22 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .reader-modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 100;
   background: color-mix(in srgb, var(--page-bg) 88%, rgba(0, 0, 0, 0.45));
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  display: grid;
-  padding: env(safe-area-inset-top) 10px env(safe-area-inset-bottom);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom));
 }
 .reader-modal {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 1120px;
   height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
-  margin: auto;
+  min-height: 0;
   border-radius: var(--r-card);
   background: var(--card);
   border: 1px solid var(--hair);
@@ -967,39 +1181,181 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   overflow: hidden;
 }
 .reader-modal-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--hair);
   background: color-mix(in srgb, var(--page-bg) 35%, var(--card));
 }
 .reader-modal-head .fit-toolbar { margin-bottom: 0; }
+.reader-modal-head .btn { min-height: 36px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
 .reader-modal-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.reader-modal-title b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34ch; }
+.reader-modal-title b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32ch; }
+.reader-close-btn { margin-left: auto; flex: none; }
 .reader-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  padding: 18px 16px 32px;
+  padding: 20px 16px 36px;
   background: var(--page-bg);
 }
 .reader-cours-body {
+  display: block;
   background: var(--card);
-  display: grid;
-  gap: 16px;
-  align-content: start;
-  justify-items: center;
 }
 .reader-cours-body > * {
   width: 100%;
   max-width: 78ch;
+  min-width: 0;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.reader-cours-body > .cours-toc {
+  margin-bottom: 18px;
 }
 .reader-stage-wrap {
   position: relative;
   overflow: visible;
+}
+@media (max-width: 640px) {
+  .reader-modal-overlay { padding: 0; }
+  .reader-modal {
+    height: 100dvh;
+    border-radius: 0;
+    border: 0;
+  }
+  .reader-modal-head { padding: 10px 12px; gap: 8px; }
+  .reader-modal-body { padding: 14px 12px 28px; }
+}
+
+/* ───────── Bibliothèque épurée (en-tête & menu Plus d'actions) ───────── */
+.lib-doc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.lib-doc-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.lib-primary-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lib-primary-acts > .btn,
+.lib-actions-wrap > .btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+.lib-actions-wrap {
+  position: relative;
+}
+.lib-actions-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  min-width: 264px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 8px;
+  border-radius: var(--r-card);
+  background: var(--card);
+  border: 1px solid var(--hair);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.18);
+  display: grid;
+  gap: 8px;
+}
+.lib-menu-group {
+  display: grid;
+  gap: 2px;
+}
+.lib-menu-group + .lib-menu-group {
+  border-top: 1px solid var(--hair);
+  padding-top: 8px;
+}
+.lib-menu-title {
+  padding: 4px 10px 2px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.lib-actions-menu .lib-menu-group > button,
+.lib-actions-menu .lib-menu-group > .lib-menu-btn {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.lib-actions-menu .lib-menu-group > button:hover:not(:disabled),
+.lib-actions-menu .lib-menu-group > button:focus-visible:not(:disabled) {
+  background: var(--tint);
+  outline: none;
+}
+.lib-actions-menu .lib-menu-group > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.lib-actions-menu .lib-menu-group > button.is-danger {
+  color: var(--danger);
+}
+.lib-menu-pdf {
+  display: grid;
+  gap: 6px;
+  padding: 6px 10px 2px;
+}
+.lib-menu-pdf > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.lib-menu-pdf .segmented {
+  width: 100%;
+  justify-content: space-between;
+}
+.lib-menu-pdf .segmented button {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  flex: 1 1 0;
+}
+.lib-notice-acts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 
 /* ───────── Marqueurs [illisible] & barre de réparation Cours ───────── */
@@ -1052,6 +1408,45 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   border: 1px solid var(--hair);
   background: color-mix(in srgb, var(--page-bg) 45%, var(--card));
 }
+.md-preview a.wiki-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+.md-preview a.wiki-link:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  text-decoration-style: solid;
+}
+.md-preview a.wiki-link::after {
+  content: 'W';
+  font-size: 0.65em;
+  font-weight: 700;
+  vertical-align: super;
+  margin-left: 2px;
+  opacity: 0.72;
+}
+.cours-pdf-body .md-preview a.wiki-link {
+  color: inherit;
+  text-decoration: none;
+}
+.cours-pdf-body .md-preview a.wiki-link::after {
+  content: none;
+}
+@media print {
+  .md-preview a.wiki-link {
+    color: inherit;
+    text-decoration: none;
+  }
+  .md-preview a.wiki-link::after {
+    content: none;
+  }
+}
+
+
 
 
 

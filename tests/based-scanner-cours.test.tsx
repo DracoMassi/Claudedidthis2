@@ -32,11 +32,13 @@ import { createBackup, restoreBackup } from '../src/lib/storage/backup';
 import { CorpusStore } from '../src/lib/storage/corpus';
 import { openDb, type Db } from '../src/lib/storage/db';
 import { saveSettings } from '../src/lib/storage/settings';
+import { buildAppShareMessage, GEMINI_STUDIO_KEY_URL, importSharedDocuments } from '../src/lib/storage/share';
 import type { Fiche } from '../src/lib/types';
 import Cours from '../src/ui/Cours';
 import Generate from '../src/ui/Generate';
 import Library from '../src/ui/Library';
 import Review from '../src/ui/Review';
+import Settings from '../src/ui/Settings';
 import { cancelAuto, startCoursRun } from '../src/ui/runCours';
 import { runGenerate } from '../src/ui/runGenerate';
 
@@ -389,8 +391,8 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     await act(async () => {
       modeLectureBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(host.querySelector('.reader-modal-overlay')).not.toBeNull();
-    expect(host.querySelectorAll('.reader-modal-body figure.md-figure svg')).toHaveLength(2);
+    expect(document.body.querySelector('.reader-modal-overlay')).not.toBeNull();
+    expect(document.body.querySelectorAll('.reader-modal-body figure.md-figure svg')).toHaveLength(2);
   });
 
   it('propose Lecture seule, navigation page par page et Mode lecture dans Relire', async () => {
@@ -431,7 +433,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     await act(async () => {
       readerBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(host.querySelector('.reader-modal-overlay')).not.toBeNull();
+    expect(document.body.querySelector('.reader-modal-overlay')).not.toBeNull();
   });
 
   it('intègre Programme MPSI & manuels dans Cours, saute au prochain [illisible], répare avec Gemini et permet Annuler', async () => {
@@ -701,6 +703,18 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       await new Promise((r) => setTimeout(r, 20));
     });
 
+    // Barre principale épurée : <= 5 boutons visibles + menu Plus d’actions
+    expect(host.querySelectorAll('.lib-primary-acts > button, .lib-primary-acts > .lib-actions-wrap > button').length).toBeLessThanOrEqual(5);
+
+    const openMoreMenu = async () => {
+      const moreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Plus d’actions'))!;
+      expect(moreBtn).toBeTruthy();
+      await act(async () => {
+        moreBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+    };
+
+    await openMoreMenu();
     const optBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Optimiser mise en page PDF (IA)')!;
     expect(optBtn).toBeTruthy();
     await act(async () => {
@@ -709,19 +723,234 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     expect(host.textContent).toContain('Mise en page PDF optimisée par Gemini');
     expect(host.querySelector('.cours-reader-surface')?.textContent).toContain('Série géométrique');
 
-    const undoLayoutBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Annuler mise en page')!;
+    const undoLayoutBtn = [...host.querySelectorAll('.lib-notice-acts button')].find((b) => b.textContent === 'Annuler')!;
     expect(undoLayoutBtn).toBeTruthy();
     await act(async () => {
       undoLayoutBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(host.querySelector('.cours-reader-surface')?.textContent).toContain('Paragraphe compact');
 
-    // Reclasser depuis Library
+    // Relire & corriger le scan (IA) dans Library
+    await openMoreMenu();
+    const proofBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Relire & corriger le scan (IA)')!;
+    expect(proofBtn).toBeTruthy();
+    await act(async () => {
+      proofBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Scan relu et corrigé par Gemini');
+
+    // Reclasser depuis Library (via Plus d’actions)
+    await openMoreMenu();
     const reclassBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Reclasser')!;
     await act(async () => {
       reclassBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(host.querySelector('.reclass-panel')).not.toBeNull();
     vi.unstubAllGlobals();
+  });
+
+  it('active automatiquement les liens Wikipédia en philo/histoire dans Cours et Bibliothèque, avec bascule et IA, et isole Mode lecture en portal', async () => {
+    localStorage.clear();
+    saveSettings({
+      geminiKey: 'K',
+      model: 'gemini-2.5-flash',
+      modelSecours: '',
+      modeleActif: 'principal',
+      maxPerMinute: 100,
+      maxPerDay: 1000,
+    });
+    const db = await openDb();
+
+    // 1. Dans Cours en philosophie : liens Wikipédia automatiques dans l'aperçu + bascule + IA
+    await act(async () => {
+      root.render(
+        <Cours
+          repo={null}
+          db={db}
+          initialEdit={{
+            path: 'corpus/cours/philosophie/morale.md',
+            meta: { matiere: 'philosophie', niveau: 'mpsi', chapitre: 'Morale', source: 'cours' },
+            md: '# Morale\n\nEmmanuel Kant et Hannah Arendt analysent la banalité du mal et le contrat social.',
+          }}
+        />,
+      );
+    });
+
+    const liveLinks = host.querySelectorAll<HTMLAnchorElement>('.cours-live-preview a.wiki-link');
+    expect(liveLinks.length).toBeGreaterThanOrEqual(4);
+    expect([...liveLinks].some((a) => a.href === 'https://fr.wikipedia.org/wiki/Emmanuel_Kant')).toBe(true);
+
+    const wikiToggle = [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Wikipédia ('))!;
+    expect(wikiToggle).toBeTruthy();
+    await act(async () => {
+      wikiToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(wikiToggle.textContent).toBe('Wikipédia : non');
+    expect(host.querySelectorAll('.cours-live-preview a.wiki-link')).toHaveLength(0);
+
+    await act(async () => {
+      wikiToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelectorAll('.cours-live-preview a.wiki-link').length).toBeGreaterThanOrEqual(4);
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            finishReason: 'STOP',
+            content: {
+              parts: [
+                {
+                  text: '# Morale\n\n[Emmanuel Kant](https://fr.wikipedia.org/wiki/Emmanuel_Kant) et [Hannah Arendt](https://fr.wikipedia.org/wiki/Hannah_Arendt) analysent la [banalité du mal](https://fr.wikipedia.org/wiki/Banalit%C3%A9_du_mal) et le [contrat social](https://fr.wikipedia.org/wiki/Contrat_social).',
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    )));
+
+    const wikiAiBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Lier à Wikipédia (IA)')!;
+    await act(async () => {
+      wikiAiBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.querySelector<HTMLTextAreaElement>('.cours-md-textarea')!.value).toContain('https://fr.wikipedia.org/wiki/Hannah_Arendt');
+
+    // 2. Dans Library en histoire : liens Wikipédia automatiques + Mode lecture rendu en portal sur document.body
+    const corpus = new CorpusStore(db, null);
+    await corpus.writeFile(
+      'corpus/cours/histoire/guerre-froide.md',
+      buildCoursMd(
+        { matiere: 'histoire', niveau: 'mpsi', chapitre: 'Guerre froide', source: 'cours', statut: 'verifie' },
+        '# Guerre froide\n\nLa Guerre froide oppose les blocs après la Conférence de Yalta et le Plan Marshall.',
+      ),
+      { message: 'save histoire' },
+    );
+
+    await act(async () => {
+      root.render(<Library repo={null} db={db} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const histCard = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('guerre-froide'))!;
+    await act(async () => {
+      histCard.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const readerLinks = host.querySelectorAll<HTMLAnchorElement>('.cours-reader-surface a.wiki-link');
+    expect(readerLinks.length).toBeGreaterThanOrEqual(3);
+    expect([...readerLinks].some((a) => a.href === 'https://fr.wikipedia.org/wiki/Plan_Marshall')).toBe(true);
+
+    const libToggle = [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Wikipédia ('))!;
+    await act(async () => {
+      libToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(libToggle.textContent).toBe('Wikipédia : non');
+    expect(host.querySelectorAll('.cours-reader-surface a.wiki-link')).toHaveLength(0);
+
+    await act(async () => {
+      libToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const modeLectureBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Mode lecture')!;
+    await act(async () => {
+      modeLectureBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    // Portal sur document.body et verrouillage du scroll de la page derrière la modale
+    expect(host.querySelector('.reader-modal-overlay')).toBeNull();
+    const overlay = document.body.querySelector('.reader-modal-overlay')!;
+    expect(overlay).not.toBeNull();
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(overlay.querySelectorAll('.reader-modal-body a.wiki-link').length).toBeGreaterThanOrEqual(3);
+
+    const closeBtn = overlay.querySelector<HTMLButtonElement>('.reader-close-btn')!;
+    await act(async () => {
+      closeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(document.body.querySelector('.reader-modal-overlay')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+    vi.unstubAllGlobals();
+  });
+
+  it('permet de partager l’application à un ami, d’importer un cours .md ou une fiche .json sans écraser, et de régler la typo PDF', async () => {
+    localStorage.clear();
+    const db = await openDb();
+    const corpus = new CorpusStore(db, null);
+
+    // 1. Message d'invitation avec lien AI Studio & notice de clé personnelle
+    const msg = buildAppShareMessage('https://exemple.fr/sequentia/');
+    expect(msg).toContain('https://exemple.fr/sequentia/');
+    expect(msg).toContain(GEMINI_STUDIO_KEY_URL);
+
+    // 2. Import de cours .md et de fiche .json partagés sans écrasement en cas de doublon
+    const mdCours = new File(
+      ['---\nmatiere: anglais\nniveau: cpge\nchapitre: Virginia Woolf\n---\n# A Room of One’s Own\n\nEssai littéraire.'],
+      'woolf.md',
+      { type: 'text/markdown' },
+    );
+    const mdCoursDup = new File(
+      ['---\nmatiere: anglais\nniveau: cpge\nchapitre: Virginia Woolf\n---\n# A Room of One’s Own\n\nDeuxième version.'],
+      'woolf-2.md',
+      { type: 'text/markdown' },
+    );
+    const sharedFiche: Fiche = {
+      schema_version: '1.1',
+      meta: { titre: 'Kant en bref', matiere: 'philosophie', niveau: 'cpge', chapitre: 'Morale', statut: 'verifie' },
+      pages: [{ blocks: [{ type: 'definition', terme: 'Impératif', enonce: 'Loi morale.' }] }],
+    };
+    const jsonFiche = new File([JSON.stringify(sharedFiche)], 'kant.fiche.json', { type: 'application/json' });
+
+    const imported = await importSharedDocuments(corpus, [mdCours, mdCoursDup, jsonFiche]);
+    expect(imported).toEqual({ cours: 2, fiches: 1, drafts: 0, skipped: 0 });
+    const tree = await corpus.listTree();
+    expect(tree.filter((t) => t.path.startsWith('corpus/cours/anglais/'))).toHaveLength(2);
+    expect(tree.some((t) => t.path === 'corpus/json/philosophie/kant-en-bref.json')).toBe(true);
+
+    // 3. Settings expose la section Partage ami + choix Typographie PDF
+    await act(async () => {
+      root.render(<Settings db={db} />);
+    });
+    expect(host.textContent).toContain('Partager l’application à un ami');
+    expect(host.textContent).toContain('Mise en page des PDF de cours');
+    const serifRadio = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Classique serif (Source Serif 4)'),
+    )!;
+    expect(serifRadio).toBeTruthy();
+    await act(async () => {
+      serifRadio.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(serifRadio.getAttribute('aria-pressed')).toBe('true');
+
+    // 4. Library expose Importer (.md, .json), Partager ce cours (.md) et Typo PDF dans Plus d'actions
+    await act(async () => {
+      root.render(<Library repo={null} db={db} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Importer (.md, .json)')).toBe(true);
+
+    const woolfCard = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('virginia-woolf'))!;
+    await act(async () => {
+      woolfCard.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    const moreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Plus d’actions'))!;
+    await act(async () => {
+      moreBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Partager ce cours (.md)');
+    expect(host.textContent).toContain('Copier en Markdown');
+    expect(host.textContent).toContain('Typo PDF');
   });
 });

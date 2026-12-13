@@ -42,7 +42,7 @@ async function runPostScanFinalAudit(
   context?: TranscriptionContext,
 ): Promise<{ message: string; outcome: 'ok' | 'warn' }> {
   const rawMd = await q.markdown(id);
-  const meta = (await db.get(`import-meta:${id}`)) as { chapitre?: string; matiere?: string } | undefined;
+  const meta = (await db.get(`import-meta:${id}`)) as { chapitre?: string; matiere?: string; niveau?: string } | undefined;
   const s = getSettings();
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
   const cfg: RobustCfg = {
@@ -60,6 +60,7 @@ async function runPostScanFinalAudit(
       md: rawMd,
       title: meta?.chapitre || title,
       matiere: meta?.matiere,
+      niveau: meta?.niveau,
       lots,
       programme: context?.programme,
       referenceLabels: context?.referenceLabels,

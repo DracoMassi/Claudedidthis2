@@ -12,6 +12,7 @@ import {
 
 export type UiStyle = 'studio' | 'classique';
 export type UiBg = 'aurore' | 'quadrille' | 'points' | 'papier';
+export type CoursPdfStyle = 'auto' | 'serif' | 'sans' | 'hybride';
 export type AppLogoConfig = {
   mode: 'texte' | 'monogramme' | 'image';
   texte: string;
@@ -57,6 +58,8 @@ export type Settings = {
   modeAvance: boolean;
   /** Horodatage (ms) de la dernière sauvegarde locale exportée. */
   lastBackupAt?: number;
+  /** Typographie éditoriale des PDF de cours (auto selon matière, serif, sans-serif ou hybride). */
+  coursPdfStyle?: CoursPdfStyle;
   /** Masquer le guide de démarrage rapide. */
   onboardingDismissed?: boolean;
 };
@@ -80,6 +83,7 @@ const defaults = (): Settings => ({
   ficheProfils: [],
   generationDistante: false,
   modeAvance: false,
+  coursPdfStyle: 'auto',
   onboardingDismissed: false,
 });
 

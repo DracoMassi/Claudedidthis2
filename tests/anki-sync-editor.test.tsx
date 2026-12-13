@@ -320,10 +320,14 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
     await act(async () => { coursCard!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
 
+    expect(buttonByText('Mode lecture')).toBeDefined();
     expect(buttonByText('Exporter en PDF')).toBeDefined();
+    expect(buttonByText('Réviser (Anki)')).toBeDefined();
+    const moreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Plus d’actions'));
+    expect(moreBtn).toBeDefined();
+    await act(async () => { moreBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(buttonByText('Enregistrer sur Drive (PDF)')).toBeDefined();
     expect(buttonByText('Imprimer')).toBeDefined();
-    expect(buttonByText('Réviser (Anki)')).toBeDefined();
   });
 
   it('Cours propose le scanner iPhone/iPad et l’export PDF sur le cours rendu', async () => {

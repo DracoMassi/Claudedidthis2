@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  loadLastClassification,
   MATIERE_OPTIONS,
   NIVEAU_OPTIONS,
   saveLastClassification,
   withCurrentOption,
 } from '../lib/classification';
-import { optimizeCoursLayoutForPdf } from '../lib/cours/repair';
+import { optimizeCoursLayoutForPdf, proofreadScannedCoursWithGemini } from '../lib/cours/repair';
 import { saveCours } from '../lib/cours/save';
+import { enrichCoursWikipediaWithGemini, isWikipediaFriendlyMatiere } from '../lib/cours/wikipedia';
 import { RequestBudget } from '../lib/gemini/budget';
 import { modelsOf, type RobustCfg } from '../lib/gemini/robust';
 import { reclassifyFiche } from '../lib/relire/valider';
 import { slugify } from '../lib/slug';
-import { getSettings } from '../lib/storage/settings';
+import { getSettings, saveSettings, type CoursPdfStyle } from '../lib/storage/settings';
+import {
+  copyTextToClipboard,
+  exportSingleCoursFile,
+  exportSingleFicheFile,
+  importSharedDocuments,
+} from '../lib/storage/share';
 import AsyncButton from './AsyncButton';
 import { SelectField, TextField } from './Field';
 import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
@@ -19,7 +28,7 @@ import { printPages } from '../lib/export/pdf';
 import { exportPng, isLikelyBlank } from '../lib/export/png';
 import { exportVerifiedPdf, type PdfReport } from '../lib/export/pdfBuild';
 import { buildCoursMd, parseCoursMd } from '../lib/cours/checks';
-import { extractCoursToc, renderMarkdownPreview } from '../lib/cours/preview';
+import { extractCoursTitle, extractCoursToc, renderMarkdownPreview } from '../lib/cours/preview';
 import type { CoursEditSeed } from './Cours';
 import { ensureSequentiaFolder, findDriveFileInFolder, uploadDriveFile } from '../lib/drive/client';
 import { AuthError, ConflictError } from '../lib/errors';
@@ -73,10 +82,15 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     }
   });
   const [coursReaderOpen, setCoursReaderOpen] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const [coursUndo, setCoursUndo] = useState<string | null>(null);
   const [coursLayoutBusy, setCoursLayoutBusy] = useState(false);
+  const [coursProofBusy, setCoursProofBusy] = useState(false);
   const [coursLayoutNote, setCoursLayoutNote] = useState('');
   const [coursLayoutDirty, setCoursLayoutDirty] = useState(false);
+  const [coursWikiOverride, setCoursWikiOverride] = useState<boolean | null>(null);
+  const [coursWikiCount, setCoursWikiCount] = useState(0);
+  const [coursWikiBusy, setCoursWikiBusy] = useState(false);
   const [reclassOpen, setReclassOpen] = useState(false);
   const [reclassBusy, setReclassBusy] = useState(false);
   const [reclassDraft, setReclassDraft] = useState<{
@@ -90,7 +104,11 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   const [canDeleteLocal, setCanDeleteLocal] = useState(false);
   const [drivePending, setDrivePending] = useState<DriveUploadPending | null>(null);
   const [driveBusy, setDriveBusy] = useState(false);
+  const [pdfStyle, setPdfStyle] = useState<CoursPdfStyle>(() => getSettings().coursPdfStyle ?? 'auto');
+  const [importing, setImporting] = useState(false);
   const readerRef = useRef<HTMLDivElement>(null);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const coursPreview = useRef<HTMLDivElement>(null);
   const coursModalPreview = useRef<HTMLDivElement>(null);
@@ -105,10 +123,32 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     reloadIndex();
   }, [reloadIndex]);
 
+  useEffect(() => {
+    if (!actionsMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActionsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [actionsMenuOpen]);
+
   const shown = useMemo(() => filterItems(items, { matiere: matiere || undefined, text }), [items, matiere, text]);
   const matieres = useMemo(() => [...new Set(items.map((i) => i.matiere))], [items]);
 
   const coursToc = useMemo(() => (cours ? extractCoursToc(cours) : []), [cours]);
+  const coursMeta = useMemo(
+    () => (sel?.kind === 'cours' && cours ? parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug }).meta : null),
+    [sel, cours],
+  );
 
   const setFontStep = (next: number) => {
     const clamped = Math.max(0, Math.min(4, next));
@@ -126,7 +166,8 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   const open = async (item: LibraryItem) => {
     if (!corpus || !db) return;
     setSel(item); setFiche(null); setCours(''); setCoursSha(undefined); setCoursReaderOpen(false);
-    setCoursUndo(null); setCoursLayoutNote(''); setCoursLayoutDirty(false); setReclassOpen(false);
+    setActionsMenuOpen(false);
+    setCoursUndo(null); setCoursLayoutNote(''); setCoursLayoutDirty(false); setCoursWikiOverride(null); setReclassOpen(false);
     setMsg(''); setDriveOk(''); setReport(null); setConfirmDelete(false);
     try {
       const localMap = await readLocalCorpus(db);
@@ -227,6 +268,52 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     }
   };
 
+  const proofreadSelectedCours = async () => {
+    if (!sel || sel.kind !== 'cours' || !cours) return;
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour relire et corriger ce scan.');
+      return;
+    }
+    setCoursProofBusy(true);
+    setActionsMenuOpen(false);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: modelsOf(s),
+        budget,
+        onEvent: (e) => setCoursLayoutNote(e.message),
+      };
+      const res = await proofreadScannedCoursWithGemini({
+        cfg,
+        md: parsed.body,
+        title: parsed.meta.chapitre || sel.slug,
+        matiere: parsed.meta.matiere,
+        niveau: parsed.meta.niveau,
+      });
+      if (!res.changed) {
+        setCoursLayoutNote('Phrases, majuscules et formules déjà propres après relecture Gemini.');
+        return;
+      }
+      setCoursUndo(cours);
+      setCours(buildCoursMd(parsed.meta, res.md));
+      setCoursLayoutDirty(true);
+      setCoursLayoutNote(
+        res.remainingIllisibles > 0
+          ? `Scan relu et corrigé par Gemini (${res.remainingIllisibles} passage${res.remainingIllisibles > 1 ? 's' : ''} encore incertain${res.remainingIllisibles > 1 ? 's' : ''}).`
+          : 'Scan relu et corrigé par Gemini : phrases clarifiées, majuscules rétablies et [illisible] résolus.',
+      );
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setCoursProofBusy(false);
+    }
+  };
+
   const optimizeSelectedCoursPdf = async () => {
     if (!sel || sel.kind !== 'cours' || !cours) return;
     const s = getSettings();
@@ -235,6 +322,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       return;
     }
     setCoursLayoutBusy(true);
+    setActionsMenuOpen(false);
     setMsg('');
     setDriveOk('');
     try {
@@ -251,6 +339,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
         md: parsed.body,
         title: parsed.meta.chapitre || sel.slug,
         matiere: parsed.meta.matiere,
+        niveau: parsed.meta.niveau,
       });
       if (!res.changed) {
         setCoursLayoutNote(`Mise en page PDF déjà équilibrée (${res.pagesAfter} page${res.pagesAfter > 1 ? 's' : ''} A4).`);
@@ -283,7 +372,8 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       setCoursSha(after.sha);
       setCoursLayoutDirty(false);
       setCoursUndo(null);
-      setDriveOk('Mise en page enregistrée dans la bibliothèque.');
+      setCoursLayoutNote('');
+      setDriveOk('Modifications enregistrées dans la bibliothèque.');
       reloadIndex();
     } catch (e) {
       setMsg(libraryMessage(e));
@@ -291,6 +381,52 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       setReclassBusy(false);
     }
   };
+
+  const enrichSelectedCoursWikipedia = async () => {
+    if (!sel || sel.kind !== 'cours' || !cours) return;
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour ajouter des liens Wikipédia.');
+      return;
+    }
+    setCoursWikiBusy(true);
+    setActionsMenuOpen(false);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: modelsOf(s),
+        budget,
+        onEvent: (e) => setCoursLayoutNote(e.message),
+      };
+      const res = await enrichCoursWikipediaWithGemini({
+        cfg,
+        md: parsed.body,
+        title: parsed.meta.chapitre || sel.slug,
+        matiere: parsed.meta.matiere,
+      });
+      setCoursWikiOverride(true);
+      if (!res.changed) {
+        setCoursLayoutNote('Les références principales sont déjà liées à Wikipédia.');
+        return;
+      }
+      setCoursUndo(cours);
+      setCours(buildCoursMd(parsed.meta, res.md));
+      setCoursLayoutDirty(true);
+      setCoursLayoutNote(
+        `${res.linkedCount > 0 ? `${res.linkedCount} lien${res.linkedCount > 1 ? 's' : ''} Wikipédia ajouté${res.linkedCount > 1 ? 's' : ''}` : 'Liens Wikipédia mis à jour'} par Gemini. Tu peux enregistrer dans la bibliothèque.`,
+      );
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setCoursWikiBusy(false);
+    }
+  };
+
+  const coursWikiActive = coursWikiOverride ?? isWikipediaFriendlyMatiere(sel?.matiere);
 
   const supprimerLocal = async () => {
     if (!corpus || !sel) return;
@@ -310,27 +446,110 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     return true;
   };
 
+  const handlePdfStyleChange = (next: CoursPdfStyle) => {
+    setPdfStyle(next);
+    saveSettings({ coursPdfStyle: next });
+  };
+
+  const handleImportShared = async (files: FileList | null) => {
+    if (!corpus || !files?.length) return;
+    setImporting(true);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const defaults = loadLastClassification();
+      const res = await importSharedDocuments(corpus, files, defaults);
+      reloadIndex();
+      const parts: string[] = [];
+      if (res.cours > 0) parts.push(`${res.cours} cours`);
+      if (res.fiches > 0) parts.push(`${res.fiches} fiche${res.fiches > 1 ? 's' : ''}`);
+      if (res.drafts > 0) parts.push(`${res.drafts} brouillon${res.drafts > 1 ? 's' : ''}`);
+      if (parts.length > 0) {
+        setDriveOk(
+          `Importé : ${parts.join(', ')}.${res.skipped ? ` ${res.skipped} fichier${res.skipped > 1 ? 's' : ''} ignoré${res.skipped > 1 ? 's' : ''}.` : ''}`,
+        );
+      } else {
+        setMsg('Aucun fichier .md, .tex, .txt ou .json compatible détecté.');
+      }
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleShareCoursFile = async () => {
+    if (!sel || !cours) return;
+    setActionsMenuOpen(false);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const outcome = await exportSingleCoursFile(cours, sel.slug);
+      if (outcome === 'shared') setDriveOk('Cours partagé.');
+      else if (outcome === 'downloaded') setDriveOk(`Cours téléchargé (${sel.slug}.md) pour envoi à un ami.`);
+    } catch {
+      setMsg('Impossible de partager ce cours.');
+    }
+  };
+
+  const handleCopyCoursMarkdown = async () => {
+    if (!cours) return;
+    setActionsMenuOpen(false);
+    setMsg('');
+    setDriveOk('');
+    const ok = await copyTextToClipboard(cours);
+    if (ok) setDriveOk('Texte Markdown du cours copié dans le presse-papiers.');
+    else setMsg('Impossible de copier automatiquement le texte.');
+  };
+
+  const handleShareFicheFile = async () => {
+    if (!sel || !fiche) return;
+    setActionsMenuOpen(false);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const outcome = await exportSingleFicheFile(fiche, sel.slug);
+      if (outcome === 'shared') setDriveOk('Fiche partagée.');
+      else if (outcome === 'downloaded') setDriveOk(`Fiche téléchargée (${sel.slug}.fiche.json) pour envoi à un ami.`);
+    } catch {
+      setMsg('Impossible de partager cette fiche.');
+    }
+  };
+
   const style = useFicheStyle();
   useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, style); }, [fiche, style]);
   useEffect(() => {
     if (cours && coursMode === 'rendu' && coursPreview.current) {
-      renderMarkdownPreview(coursPreview.current, cours);
+      const r = renderMarkdownPreview(coursPreview.current, cours, {
+        wikipediaLinks: coursWikiActive,
+        matiere: sel?.matiere,
+      });
+      setCoursWikiCount(r.wikiLinkCount);
     }
-  }, [cours, coursMode]);
+  }, [cours, coursMode, coursWikiActive, sel?.matiere]);
 
   useEffect(() => {
     if (cours && coursReaderOpen && coursModalPreview.current) {
-      renderMarkdownPreview(coursModalPreview.current, cours);
+      const r = renderMarkdownPreview(coursModalPreview.current, cours, {
+        wikipediaLinks: coursWikiActive,
+        matiere: sel?.matiere,
+      });
+      setCoursWikiCount(r.wikiLinkCount);
     }
-  }, [cours, coursReaderOpen]);
+  }, [cours, coursReaderOpen, coursWikiActive, sel?.matiere]);
 
   useEffect(() => {
     if (!coursReaderOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setCoursReaderOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [coursReaderOpen]);
 
   const [report, setReport] = useState<PdfReport | null>(null);
@@ -342,7 +561,12 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       const result = fiche
         ? await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'))
         : cours
-          ? await exportCoursPdf({ title: sel.slug, matiere: sel.matiere, md: cours })
+          ? await exportCoursPdf({
+            title: extractCoursTitle(cours, sel.slug),
+            matiere: sel.matiere,
+            md: cours,
+            pdfStyle,
+          })
           : null;
       if (!result) return false;
       setReport(result.report);
@@ -358,6 +582,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
 
   const exporterPng = async (): Promise<boolean> => {
     if (!sel || !fiche) return false;
+    setActionsMenuOpen(false);
     try {
       const blobs = await withOffscreenPages(fiche, style, (pages) => exportPng(pages));
       if (blobs.some(isLikelyBlank)) { setMsg("L'image semble vide. Utilise l'export PDF"); return false; }
@@ -374,13 +599,19 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
 
   const preparerEnvoiDrive = async (): Promise<boolean> => {
     if (!sel || (!fiche && !cours)) return false;
+    setActionsMenuOpen(false);
     setReport(null); setMsg(''); setDriveOk('');
     try {
       const token = drive.token ?? await drive.signIn();
       if (!token) return false;
       const result = fiche
         ? await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'))
-        : await exportCoursPdf({ title: sel.slug, matiere: sel.matiere, md: cours });
+        : await exportCoursPdf({
+          title: extractCoursTitle(cours, sel.slug),
+          matiere: sel.matiere,
+          md: cours,
+          pdfStyle,
+        });
       setReport(result.report);
       if (!result.bytes) return false;
       const folder = await ensureSequentiaFolder(token, 'Séquentia');
@@ -444,6 +675,64 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
 
   if (!corpus) return <div className="card muted">Chargement de ton espace…</div>;
 
+  const anyAiBusy = coursProofBusy || coursLayoutBusy || coursWikiBusy;
+
+  const coursModalNode = coursReaderOpen && sel ? (
+    <div
+      className="reader-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Mode lecture : ${sel.slug}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setCoursReaderOpen(false);
+      }}
+    >
+      <div className="reader-modal">
+        <div className="reader-modal-head">
+          <div className="reader-modal-title">
+            <b>{coursMeta?.chapitre || sel.slug}</b>
+            <span className="reader-meta-text">{sel.matiere}</span>
+          </div>
+          <div className="reader-zoom-group">
+            <button type="button" className="btn ghost" aria-label="Réduire la taille du texte" disabled={coursFontStep <= 0} onClick={() => setFontStep(coursFontStep - 1)}>A−</button>
+            <span className="reader-meta-text">{[14, 15, 16, 18, 20][coursFontStep]} px</span>
+            <button type="button" className="btn ghost" aria-label="Agrandir la taille du texte" disabled={coursFontStep >= 4} onClick={() => setFontStep(coursFontStep + 1)}>A+</button>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-pressed={coursWikiActive}
+              onClick={() => setCoursWikiOverride(!coursWikiActive)}
+            >
+              {coursWikiActive ? `Wikipédia (${coursWikiCount})` : 'Wikipédia : non'}
+            </button>
+          </div>
+          <button type="button" className="btn reader-close-btn" onClick={() => setCoursReaderOpen(false)}>Fermer</button>
+        </div>
+        <div className="reader-modal-body reader-cours-body">
+          {coursToc.length >= 2 && (
+            <details className="cours-toc">
+              <summary>Sommaire ({coursToc.length} sections)</summary>
+              <div className="cours-toc-list">
+                {coursToc.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className="cours-toc-link"
+                    data-level={entry.level}
+                    onClick={() => scrollToHeading(coursModalPreview.current, entry.id)}
+                  >
+                    {entry.title}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+          <div ref={coursModalPreview} className="md-preview cours-reader-surface" data-font-step={coursFontStep} />
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div>
       <div className="card search">
@@ -452,6 +741,26 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           <option value="">Toutes les matières</option>
           {matieres.map((m) => <option key={m}>{m}</option>)}
         </SelectField>
+        <input
+          ref={importInputRef}
+          type="file"
+          multiple
+          hidden
+          accept=".md,.markdown,.txt,.tex,.json,application/json,text/markdown,text/plain"
+          aria-label="Importer des fiches ou des cours partagés"
+          onChange={(e) => {
+            void handleImportShared(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className="btn ghost lib-import-btn"
+          disabled={importing}
+          onClick={() => importInputRef.current?.click()}
+        >
+          {importing ? 'Import…' : 'Importer (.md, .json)'}
+        </button>
       </div>
       {msg && <Notice kind="error">{msg}</Notice>}
       {driveOk && <Notice kind="ok">{driveOk}</Notice>}
@@ -460,9 +769,19 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           <Empty
             title={items.length === 0 ? 'Aucune fiche ni aucun cours pour l’instant' : 'Aucun résultat'}
             action={items.length === 0 && !repo ? (
-              <AsyncButton className="btn" successLabel="Exemple ajouté" run={chargerExemple}>
-                Charger un exemple de démonstration
-              </AsyncButton>
+              <div className="lib-empty-acts">
+                <AsyncButton className="btn" successLabel="Exemple ajouté" run={chargerExemple}>
+                  Charger un exemple de démonstration
+                </AsyncButton>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={importing}
+                  onClick={() => importInputRef.current?.click()}
+                >
+                  Importer un cours ou une fiche
+                </button>
+              </div>
             ) : undefined}
           >
             {items.length === 0
@@ -493,111 +812,245 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
         )}
       {sel && (
         <div id="lib-reader" ref={readerRef} className="card screen" key={sel.path}>
-          <div className="h2" style={{ margin: '0 0 12px' }}>{sel.slug}</div>
-          <div className="toolbar">
-            {(fiche || cours) && <AsyncButton fx="spotlight" className="btn" successLabel="PDF vérifié" run={exporterPdf}>Exporter en PDF</AsyncButton>}
-            {cours && (
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={coursLayoutBusy}
-                onClick={() => void optimizeSelectedCoursPdf()}
-              >
-                {coursLayoutBusy ? 'Mise en page PDF…' : 'Optimiser mise en page PDF (IA)'}
-              </button>
-            )}
-            {cours && coursUndo && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => {
-                  setCours(coursUndo);
-                  setCoursUndo(null);
-                  setCoursLayoutDirty(false);
-                  setCoursLayoutNote('Mise en page précédente restaurée.');
-                }}
-              >
-                Annuler mise en page
-              </button>
-            )}
-            {cours && coursLayoutDirty && (
-              <button
-                type="button"
-                className="btn"
-                disabled={reclassBusy}
-                onClick={() => void saveOptimizedCours()}
-              >
-                Enregistrer la mise en page
-              </button>
-            )}
-            {(fiche || cours) && onStudy && <button className="btn ghost" onClick={() => onStudy(sel.path)}>Réviser (Anki)</button>}
-            {(fiche || cours) && <AsyncButton className="btn ghost" successLabel="Prêt" run={preparerEnvoiDrive}>Enregistrer sur Drive (PDF)</AsyncButton>}
-            {fiche && <AsyncButton className="btn ghost" successLabel="Exporté" run={exporterPng}>Exporter en PNG</AsyncButton>}
-            {(fiche || cours) && (
-              <button
-                className="btn ghost"
-                onClick={() => {
-                  const warn = () => setMsg("La boîte d'impression s'est fermée. Vérifie que le fichier est bien dans Fichiers");
-                  if (fiche) printPages(fiche.meta.format ?? 'fiche', warn);
-                  else if (cours) printCours({ title: sel.slug, matiere: sel.matiere, md: cours }, warn);
-                }}
-              >
-                Imprimer
-              </button>
-            )}
-            {cours && (
-              <div className="segmented" role="group" aria-label="Mode d'affichage du cours">
-                <button type="button" aria-pressed={coursMode === 'rendu'} onClick={() => setCoursMode('rendu')}>Rendu</button>
-                <button type="button" aria-pressed={coursMode === 'brut'} onClick={() => setCoursMode('brut')}>Source brute</button>
-              </div>
-            )}
-            <span className="sp" />
-            {(fiche || cours) && (
-              <button type="button" className="btn ghost" aria-expanded={reclassOpen} onClick={() => setReclassOpen((v) => !v)}>
-                {reclassOpen ? 'Fermer reclassement' : 'Reclasser'}
-              </button>
-            )}
-            {onEdit && sel.kind === 'fiche' && <button className="btn ghost" onClick={() => onEdit(sel.path)}>Modifier</button>}
-            {onEditCours && sel.kind === 'cours' && cours && (
-              <button
-                className="btn ghost"
-                onClick={() => {
-                  const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
-                  onEditCours({
-                    path: sel.path,
-                    sha: coursSha,
-                    meta: {
-                      matiere: parsed.meta.matiere,
-                      niveau: parsed.meta.niveau,
-                      chapitre: parsed.meta.chapitre || sel.slug,
-                      source: parsed.meta.source,
-                    },
-                    md: parsed.body,
-                  });
-                }}
-              >
-                Modifier
-              </button>
-            )}
-            {fiche && onSendRefs && <button className="btn ghost" onClick={() => onSendRefs(refFromFiche(fiche, sel.path))}>Envoyer vers Générer</button>}
-            {sel?.kind === 'cours' && cours && onRedo && <button className="btn ghost" onClick={() => onRedo(coursBrief(cours, sel))}>Fiche à partir de ce cours</button>}
-            {fiche && <button className="btn ghost" disabled={!fiche.meta.brief || !onRedo} onClick={() => fiche.meta.brief && onRedo?.(fiche.meta.brief)}>Refaire à partir du brief</button>}
-            {fiche && (
-              <button className="btn ghost" onClick={async () => {
-                try { await setExemple(corpus, sel.path, !fiche.meta.exemple); setFiche({ ...fiche, meta: { ...fiche.meta, exemple: !fiche.meta.exemple } }); }
-                catch { setMsg("Impossible d'enregistrer. Réessayer"); }
-              }}>{fiche.meta.exemple ? 'Retirer des exemples de style' : 'Utiliser comme exemple de style'}</button>
-            )}
-            {canDeleteLocal && !confirmDelete && (
-              <button className="btn ghost" onClick={() => setConfirmDelete(true)}>Supprimer</button>
-            )}
-            {canDeleteLocal && confirmDelete && (
-              <>
-                <button className="btn" onClick={() => void supprimerLocal()}>Confirmer la suppression</button>
-                <button className="btn ghost" onClick={() => setConfirmDelete(false)}>Annuler</button>
-              </>
-            )}
+          <div className="lib-doc-head">
+            <div>
+              <h2 className="h2" style={{ margin: 0 }}>{sel.slug}</h2>
+              <p className="lib-doc-meta">
+                <span>{fiche?.meta.matiere ?? coursMeta?.matiere ?? sel.matiere}</span>
+                <span aria-hidden="true">·</span>
+                <span>{fiche?.meta.niveau ?? coursMeta?.niveau ?? 'cpge'}</span>
+                <span aria-hidden="true">·</span>
+                <span>{sel.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
+              </p>
+            </div>
+
+            <div className="lib-primary-acts">
+              {cours && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    if (coursMode !== 'rendu') setCoursMode('rendu');
+                    setCoursReaderOpen(true);
+                  }}
+                >
+                  Mode lecture
+                </button>
+              )}
+              {(fiche || cours) && (
+                <AsyncButton
+                  fx="spotlight"
+                  className={cours ? 'btn ghost' : 'btn'}
+                  successLabel="PDF vérifié"
+                  run={exporterPdf}
+                >
+                  Exporter en PDF
+                </AsyncButton>
+              )}
+              {onEdit && sel.kind === 'fiche' && (
+                <button type="button" className="btn ghost" onClick={() => onEdit(sel.path)}>Modifier</button>
+              )}
+              {onEditCours && sel.kind === 'cours' && cours && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+                    onEditCours({
+                      path: sel.path,
+                      sha: coursSha,
+                      meta: {
+                        matiere: parsed.meta.matiere,
+                        niveau: parsed.meta.niveau,
+                        chapitre: parsed.meta.chapitre || sel.slug,
+                        source: parsed.meta.source,
+                      },
+                      md: parsed.body,
+                    });
+                  }}
+                >
+                  Modifier
+                </button>
+              )}
+              {(fiche || cours) && onStudy && (
+                <button type="button" className="btn ghost" onClick={() => onStudy(sel.path)}>Réviser (Anki)</button>
+              )}
+              {(fiche || cours) && (
+                <div className="lib-actions-wrap" ref={actionsMenuRef}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    aria-haspopup="menu"
+                    aria-expanded={actionsMenuOpen}
+                    onClick={() => setActionsMenuOpen((v) => !v)}
+                  >
+                    Plus d’actions ▾
+                  </button>
+                  {actionsMenuOpen && (
+                    <div className="lib-actions-menu" role="menu" aria-label="Autres actions">
+                      {cours && (
+                        <div className="lib-menu-group">
+                          <span className="lib-menu-title">Amélioration IA</span>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={anyAiBusy}
+                            onClick={() => void proofreadSelectedCours()}
+                          >
+                            {coursProofBusy ? 'Relecture du scan…' : 'Relire & corriger le scan (IA)'}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={anyAiBusy}
+                            onClick={() => void optimizeSelectedCoursPdf()}
+                          >
+                            {coursLayoutBusy ? 'Mise en page PDF…' : 'Optimiser mise en page PDF (IA)'}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={anyAiBusy}
+                            onClick={() => void enrichSelectedCoursWikipedia()}
+                          >
+                            {coursWikiBusy ? 'Liens Wikipédia…' : 'Lier à Wikipédia (IA)'}
+                          </button>
+                        </div>
+                      )}
+                      <div className="lib-menu-group">
+                        <span className="lib-menu-title">Export &amp; partage</span>
+                        {cours && (
+                          <>
+                            <button type="button" role="menuitem" onClick={() => void handleShareCoursFile()}>
+                              Partager ce cours (.md)
+                            </button>
+                            <button type="button" role="menuitem" onClick={() => void handleCopyCoursMarkdown()}>
+                              Copier en Markdown
+                            </button>
+                          </>
+                        )}
+                        {fiche && (
+                          <button type="button" role="menuitem" onClick={() => void handleShareFicheFile()}>
+                            Partager cette fiche (.json)
+                          </button>
+                        )}
+                        <AsyncButton role="menuitem" className="lib-menu-btn" successLabel="Prêt" run={preparerEnvoiDrive}>
+                          Enregistrer sur Drive (PDF)
+                        </AsyncButton>
+                        {fiche && (
+                          <AsyncButton role="menuitem" className="lib-menu-btn" successLabel="Exporté" run={exporterPng}>
+                            Exporter en PNG
+                          </AsyncButton>
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setActionsMenuOpen(false);
+                            const warn = () => setMsg("La boîte d'impression s'est fermée. Vérifie que le fichier est bien dans Fichiers");
+                            if (fiche) printPages(fiche.meta.format ?? 'fiche', warn);
+                            else if (cours) printCours({ title: extractCoursTitle(cours, sel.slug), matiere: sel.matiere, md: cours, pdfStyle }, warn);
+                          }}
+                        >
+                          Imprimer
+                        </button>
+                        {cours && (
+                          <div className="lib-menu-pdf" role="group" aria-label="Typographie PDF">
+                            <span>Typo PDF</span>
+                            <div className="segmented">
+                              {([
+                                ['auto', 'Auto'],
+                                ['serif', 'Serif'],
+                                ['sans', 'Sans'],
+                                ['hybride', 'Hybride'],
+                              ] as const).map(([val, label]) => (
+                                <button
+                                  key={val}
+                                  type="button"
+                                  aria-pressed={pdfStyle === val}
+                                  onClick={() => handlePdfStyleChange(val)}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <div className="lib-menu-group">
+                        <span className="lib-menu-title">Organisation</span>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => { setActionsMenuOpen(false); setReclassOpen((v) => !v); }}
+                        >
+                          {reclassOpen ? 'Fermer reclassement' : 'Reclasser'}
+                        </button>
+                        {cours && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setActionsMenuOpen(false); setCoursMode((m) => (m === 'rendu' ? 'brut' : 'rendu')); }}
+                          >
+                            {coursMode === 'rendu' ? 'Voir la source brute' : 'Voir le rendu'}
+                          </button>
+                        )}
+                        {sel.kind === 'cours' && cours && onRedo && (
+                          <button type="button" role="menuitem" onClick={() => { setActionsMenuOpen(false); onRedo(coursBrief(cours, sel)); }}>
+                            Fiche à partir de ce cours
+                          </button>
+                        )}
+                        {fiche && onSendRefs && (
+                          <button type="button" role="menuitem" onClick={() => { setActionsMenuOpen(false); onSendRefs(refFromFiche(fiche, sel.path)); }}>
+                            Envoyer vers Générer
+                          </button>
+                        )}
+                        {fiche && fiche.meta.brief && onRedo && (
+                          <button type="button" role="menuitem" onClick={() => { setActionsMenuOpen(false); onRedo(fiche.meta.brief!); }}>
+                            Refaire à partir du brief
+                          </button>
+                        )}
+                        {fiche && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={async () => {
+                              setActionsMenuOpen(false);
+                              try { await setExemple(corpus, sel.path, !fiche.meta.exemple); setFiche({ ...fiche, meta: { ...fiche.meta, exemple: !fiche.meta.exemple } }); }
+                              catch { setMsg("Impossible d'enregistrer. Réessayer"); }
+                            }}
+                          >
+                            {fiche.meta.exemple ? 'Retirer des exemples de style' : 'Utiliser comme exemple de style'}
+                          </button>
+                        )}
+                        {canDeleteLocal && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="is-danger"
+                            onClick={() => { setActionsMenuOpen(false); setConfirmDelete(true); }}
+                          >
+                            Supprimer
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
+
+          {confirmDelete && canDeleteLocal && (
+            <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression">
+              <p style={{ margin: '0 0 10px' }}>Supprimer définitivement <b>{sel.slug}</b> de cet appareil ?</p>
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <button type="button" className="btn" onClick={() => void supprimerLocal()}>Confirmer la suppression</button>
+                <button type="button" className="btn ghost" onClick={() => setConfirmDelete(false)}>Annuler</button>
+              </div>
+            </div>
+          )}
+
           {reclassOpen && (fiche || cours) && (
             <div className="reclass-panel" role="region" aria-label="Modifier la classification">
               <div className="grid3">
@@ -651,7 +1104,41 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
               </div>
             </div>
           )}
-          {coursLayoutNote && <Notice kind="ok">{coursLayoutNote}</Notice>}
+
+          {coursLayoutNote && (
+            <Notice kind="ok">
+              <div>{coursLayoutNote}</div>
+              {(coursLayoutDirty || coursUndo) && (
+                <div className="lib-notice-acts">
+                  {coursLayoutDirty && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={reclassBusy}
+                      onClick={() => void saveOptimizedCours()}
+                    >
+                      Enregistrer les modifications
+                    </button>
+                  )}
+                  {coursUndo && (
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      onClick={() => {
+                        setCours(coursUndo);
+                        setCoursUndo(null);
+                        setCoursLayoutDirty(false);
+                        setCoursLayoutNote('Version précédente restaurée.');
+                      }}
+                    >
+                      Annuler
+                    </button>
+                  )}
+                </div>
+              )}
+            </Notice>
+          )}
+
           {report && (
             <div className="report" role="status">
               <StatusBadge state={report.ok ? 'ok' : 'failed'}>{report.ok ? `PDF créé · ${report.pages} page${report.pages > 1 ? 's' : ''} · ${Math.round(report.bytes / 1024)} Ko · aucune page vide` : 'PDF non créé'}</StatusBadge>
@@ -671,9 +1158,16 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                     <span className="reader-meta-text">{[14, 15, 16, 18, 20][coursFontStep]} px</span>
                     <button type="button" className="btn ghost" aria-label="Agrandir la taille du texte" disabled={coursFontStep >= 4} onClick={() => setFontStep(coursFontStep + 1)}>A+</button>
                   </div>
-                  <button type="button" className="btn ghost" onClick={() => setCoursReaderOpen(true)}>
-                    Mode lecture
-                  </button>
+                  <div className="reader-zoom-group">
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      aria-pressed={coursWikiActive}
+                      onClick={() => setCoursWikiOverride(!coursWikiActive)}
+                    >
+                      {coursWikiActive ? `Wikipédia (${coursWikiCount})` : 'Wikipédia : non'}
+                    </button>
+                  </div>
                 </div>
                 {coursToc.length >= 2 && (
                   <details className="cours-toc">
@@ -694,53 +1188,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                   </details>
                 )}
                 <div ref={coursPreview} className="md-preview cours-reader-surface" data-font-step={coursFontStep} />
-                {coursReaderOpen && (
-                  <div
-                    className="reader-modal-overlay"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={`Mode lecture : ${sel.slug}`}
-                    onClick={(e) => {
-                      if (e.target === e.currentTarget) setCoursReaderOpen(false);
-                    }}
-                  >
-                    <div className="reader-modal">
-                      <div className="reader-modal-head">
-                        <div className="reader-modal-title">
-                          <b>{sel.slug}</b>
-                          <span className="reader-meta-text">{sel.matiere}</span>
-                        </div>
-                        <div className="reader-zoom-group">
-                          <button type="button" className="btn ghost" aria-label="Réduire la taille du texte" disabled={coursFontStep <= 0} onClick={() => setFontStep(coursFontStep - 1)}>A−</button>
-                          <span className="reader-meta-text">{[14, 15, 16, 18, 20][coursFontStep]} px</span>
-                          <button type="button" className="btn ghost" aria-label="Agrandir la taille du texte" disabled={coursFontStep >= 4} onClick={() => setFontStep(coursFontStep + 1)}>A+</button>
-                        </div>
-                        <button type="button" className="btn" onClick={() => setCoursReaderOpen(false)}>Fermer</button>
-                      </div>
-                      <div className="reader-modal-body reader-cours-body">
-                        {coursToc.length >= 2 && (
-                          <details className="cours-toc">
-                            <summary>Sommaire ({coursToc.length} sections)</summary>
-                            <div className="cours-toc-list">
-                              {coursToc.map((entry) => (
-                                <button
-                                  key={entry.id}
-                                  type="button"
-                                  className="cours-toc-link"
-                                  data-level={entry.level}
-                                  onClick={() => scrollToHeading(coursModalPreview.current, entry.id)}
-                                >
-                                  {entry.title}
-                                </button>
-                              ))}
-                            </div>
-                          </details>
-                        )}
-                        <div ref={coursModalPreview} className="md-preview cours-reader-surface" data-font-step={coursFontStep} />
-                      </div>
-                    </div>
-                  </div>
-                )}
+                {coursModalNode && (typeof document !== 'undefined' ? createPortal(coursModalNode, document.body) : coursModalNode)}
               </div>
             )
             : <pre className="cours-text">{cours}</pre>)}

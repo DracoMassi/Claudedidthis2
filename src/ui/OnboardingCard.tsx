@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { loadLastClassification } from '../lib/classification';
 import { isStoragePersisted, requestPersistentStorage, type PersistStatus } from '../lib/storage/backup';
 import { seedStarterExample, type CorpusStore } from '../lib/storage/corpus';
 import { saveSettings } from '../lib/storage/settings';
+import { GEMINI_STUDIO_KEY_URL, importSharedDocuments } from '../lib/storage/share';
 import AsyncButton from './AsyncButton';
 import PWAInstallButton from './PWAInstallButton';
 
@@ -26,6 +28,7 @@ export default function OnboardingCard({
 }: Props) {
   const [persist, setPersist] = useState<PersistStatus>('unsupported');
   const [persistNote, setPersistNote] = useState('');
+  const [importNote, setImportNote] = useState('');
 
   useEffect(() => {
     void isStoragePersisted().then(setPersist);
@@ -46,6 +49,22 @@ export default function OnboardingCard({
     await seedStarterExample(corpus);
     onGoLibrary();
     return true;
+  };
+
+  const handleImportShared = async (files: FileList | null) => {
+    if (!files?.length || !corpus) return;
+    setImportNote('');
+    try {
+      const defaults = loadLastClassification();
+      const res = await importSharedDocuments(corpus, files, defaults);
+      if (res.cours + res.fiches > 0) {
+        onGoLibrary();
+      } else {
+        setImportNote('Aucun cours (.md) ou fiche (.json) valide trouvé dans ce fichier.');
+      }
+    } catch (e) {
+      setImportNote((e as Error).message || 'Import impossible.');
+    }
   };
 
   return (
@@ -102,9 +121,19 @@ export default function OnboardingCard({
               {hasGemini ? (
                 <span className="chip" data-k="ok">Clé Gemini enregistrée</span>
               ) : (
-                <button type="button" className="btn" onClick={onGoSettings}>
-                  Configurer ma clé Gemini
-                </button>
+                <>
+                  <button type="button" className="btn" onClick={onGoSettings}>
+                    Configurer ma clé Gemini
+                  </button>
+                  <a
+                    className="btn ghost"
+                    href={GEMINI_STUDIO_KEY_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Créer ma clé (Google AI Studio)
+                  </a>
+                </>
               )}
             </div>
           </div>
@@ -113,20 +142,32 @@ export default function OnboardingCard({
         <li data-done={hasContent ? '1' : undefined}>
           <div className="ob-num">3</div>
           <div className="ob-body">
-            <b>Ajouter ton premier cours ou découvrir un exemple</b>
+            <b>Ajouter ton premier cours ou importer un fichier partagé</b>
             <p>
-              Importe un PDF, une photo ou du texte dans Cours, ou charge un exemple prêt à tester dans ta bibliothèque.
+              Importe un PDF, une photo ou du texte dans Cours, charge un cours partagé (.md / .json) ou essaie l’exemple intégré.
             </p>
             <div className="toolbar" style={{ marginBottom: 0 }}>
               <button type="button" className="btn ghost" onClick={onGoCours}>
                 Importer un cours
               </button>
+              {corpus && (
+                <label className="expert-file-btn">
+                  Importer (.md / .json)
+                  <input
+                    type="file"
+                    multiple
+                    accept=".md,.markdown,.txt,.json,.sequentia.json,application/json,text/markdown"
+                    onChange={(e) => { void handleImportShared(e.target.files); e.target.value = ''; }}
+                  />
+                </label>
+              )}
               {!hasContent && corpus && (
                 <AsyncButton className="btn ghost" successLabel="Exemple prêt" run={loadSample}>
                   Charger un exemple
                 </AsyncButton>
               )}
             </div>
+            {importNote && <small className="muted">{importNote}</small>}
           </div>
         </li>
       </ol>

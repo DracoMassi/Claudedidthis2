@@ -1,10 +1,105 @@
 import { renderRich } from '../render/rich';
 import { buildFigureEl, descriptionToFigureSvg, renderCodeFigure } from './figureSvg';
+import { isWikipediaFriendlyMatiere, splitTextWithWikipediaLinks } from './wikipedia';
 
 const sansFrontMatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 const NOISE_LINE_RE = /^(?:#{1,4}\s*)?\[?\s*de\s+\d+\s+[àa]\s+\d+\s*\]?\s*$/i;
 const FIGURE_LINE_RE = /^\[((?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)\s*:\s*([\s\S]+?))\]$/i;
+const BARE_FIGURE_RE = /^\[((?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)(?:\s+[^\]:]+)?)\]$/i;
+const MARGIN_NOTE_RE = /^\[Note(?:\s+en\s+marge)?\s*:\s*([\s\S]+?)\]$/i;
 const FIGURE_INLINE_RE = /\[((?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)\s*:\s*([^\]]+))\](?!\()/gi;
+const PAGE_COMMENT_RE = /^<!--\s*page\s+(\d+)\s*-->\s*$/;
+
+const isStructuralMdLine = (trimmed: string): boolean =>
+  !trimmed ||
+  /^#{1,6}\s/.test(trimmed) ||
+  /^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed) ||
+  /^>\s?/.test(trimmed) ||
+  /^\s*[-*]\s+/.test(trimmed) ||
+  /^\s*\d+\.\s+/.test(trimmed) ||
+  trimmed.startsWith('```') ||
+  trimmed.startsWith('$$') ||
+  trimmed.includes('|') ||
+  (trimmed.startsWith('[') && trimmed.endsWith(']'));
+
+/**
+ * Supprime les repères `<!-- page N -->` pour l'export PDF en recollant les phrases coupées
+ * par un changement de page du document scanné.
+ */
+export function mergePdfScanPageBreaks(md: string): string {
+  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  const out: string[] = [];
+  let inCode = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      inCode = !inCode;
+      out.push(line);
+      continue;
+    }
+    if (inCode) {
+      out.push(line);
+      continue;
+    }
+
+    if (PAGE_COMMENT_RE.test(trimmed)) {
+      // Cherche la dernière ligne non vide déjà émise
+      let prevIdx = out.length - 1;
+      while (prevIdx >= 0 && !out[prevIdx].trim()) prevIdx--;
+      // Cherche la prochaine ligne non vide qui n'est pas un autre marqueur de page
+      let nextIdx = i + 1;
+      while (
+        nextIdx < lines.length &&
+        (!lines[nextIdx].trim() || PAGE_COMMENT_RE.test(lines[nextIdx].trim()))
+      ) {
+        nextIdx++;
+      }
+
+      if (prevIdx >= 0 && nextIdx < lines.length) {
+        const prev = out[prevIdx].trimEnd();
+        const next = lines[nextIdx].trimStart();
+        const prevIsProse = !isStructuralMdLine(prev.trim());
+        const nextIsProse = !isStructuralMdLine(next.trim());
+        const endsSentence = /[.!?…:»"]\s*['")»]*$/.test(prev);
+        const startsContinuation = /^[a-zàâäéèêëîïôöùûüç0-9,;)($«"'\-]/.test(next);
+
+        if (prevIsProse && nextIsProse && !endsSentence && startsContinuation) {
+          out.length = prevIdx + 1;
+          const hyphenWord = /[a-zàâäéèêëîïôöùûüç]-$/i.test(prev) && /^[a-zàâäéèêëîïôöùûüç]/i.test(next);
+          out[prevIdx] = hyphenWord ? `${prev.slice(0, -1)}${next}` : `${prev} ${next}`;
+          i = nextIdx;
+          continue;
+        }
+      }
+      continue;
+    }
+
+    out.push(line);
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/** Extrait le titre naturel d'un cours (# H1 puis frontmatter chapitre) pour l'en-tête PDF. */
+export function extractCoursTitle(md: string, fallback?: string): string {
+  const body = sansFrontMatter(md);
+  const h1 = body.match(/^#\s+(.+)$/m);
+  if (h1?.[1]) {
+    const clean = h1[1].replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`]/g, '').trim();
+    if (clean) return clean;
+  }
+  const fm = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (fm?.[1]) {
+    const ch = fm[1].match(/^chapitre\s*:\s*(.+)$/m);
+    if (ch?.[1]) {
+      const val = ch[1].trim().replace(/^["']|["']$/g, '').trim();
+      if (val) return val;
+    }
+  }
+  return fallback?.trim() || 'Cours Séquentia';
+}
 
 const CALLOUT_PREFIXES: { kind: string; re: RegExp }[] = [
   { kind: 'definition', re: /^(?:\[!(?:definition|def)\]|definition\b)/i },
@@ -60,20 +155,48 @@ function findInlineClose(text: string, from: number, delim: string): number {
   return -1;
 }
 
+export type WikiLinkContext = {
+  allowWiki: boolean;
+  seenSlugs: Set<string>;
+  onLink?: () => void;
+};
+
+function makeWikiAnchor(label: string, url: string): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.className = 'wiki-link';
+  a.title = `Lire l’article Wikipédia : ${label}`;
+  return a;
+}
+
 /**
  * Analyse inline sécurisée : les formules $...$ et $$...$$ sont rendues par KaTeX via renderRich() sans altération ;
  * le Markdown inline (**gras**, *italique*, `code`, [lien](https://...)) est construit en nœuds DOM sans innerHTML.
  */
-export function renderRichMarkdown(text: string, errors: string[]): DocumentFragment {
+export function renderRichMarkdown(text: string, errors: string[], wiki?: WikiLinkContext): DocumentFragment {
   const frag = document.createDocumentFragment();
   let i = 0;
   let plain = '';
 
   const flushPlain = () => {
-    if (plain) {
+    if (!plain) return;
+    if (wiki?.allowWiki) {
+      for (const seg of splitTextWithWikipediaLinks(plain, wiki.seenSlugs)) {
+        if (seg.kind === 'text') {
+          frag.append(seg.value);
+        } else {
+          const a = makeWikiAnchor(seg.label, seg.url);
+          a.textContent = seg.label;
+          frag.append(a);
+          wiki.onLink?.();
+        }
+      }
+    } else {
       frag.append(plain);
-      plain = '';
     }
+    plain = '';
   };
 
   while (i < text.length) {
@@ -116,7 +239,7 @@ export function renderRichMarkdown(text: string, errors: string[]): DocumentFrag
       if (end > i + 2) {
         flushPlain();
         const strong = document.createElement('strong');
-        strong.append(renderRichMarkdown(text.slice(i + 2, end), errors));
+        strong.append(renderRichMarkdown(text.slice(i + 2, end), errors, wiki));
         frag.append(strong);
         i = end + 2;
         continue;
@@ -128,7 +251,7 @@ export function renderRichMarkdown(text: string, errors: string[]): DocumentFrag
       if (end > i + 1) {
         flushPlain();
         const em = document.createElement('em');
-        em.append(renderRichMarkdown(text.slice(i + 1, end), errors));
+        em.append(renderRichMarkdown(text.slice(i + 1, end), errors, wiki));
         frag.append(em);
         i = end + 1;
         continue;
@@ -157,11 +280,16 @@ export function renderRichMarkdown(text: string, errors: string[]): DocumentFrag
           const url = text.slice(closeLabel + 2, closeUrl).trim();
           if (/^https?:\/\//i.test(url)) {
             flushPlain();
-            const a = document.createElement('a');
-            a.href = url;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.append(renderRichMarkdown(label, errors));
+            const isWiki = /^https?:\/\/[a-z-]+\.wikipedia\.org\/wiki\//i.test(url);
+            const a = isWiki ? makeWikiAnchor(label, url) : document.createElement('a');
+            if (!isWiki) {
+              a.href = url;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+            } else {
+              wiki?.onLink?.();
+            }
+            a.append(renderRichMarkdown(label, errors, wiki ? { ...wiki, allowWiki: false } : undefined));
             frag.append(a);
             i = closeUrl + 1;
             continue;
@@ -215,24 +343,45 @@ const isTableSep = (line: string) => /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?:\s*:?-{
 const splitTableRow = (line: string): string[] =>
   line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
+export type RenderMarkdownPreviewOptions = {
+  wikipediaLinks?: boolean;
+  matiere?: string;
+  hidePageMarkers?: boolean;
+};
+
 /**
  * Aperçu enrichi d'un cours Markdown : titres (# à ####), paragraphes, gras/italique/code/liens,
  * blocs de code, tableaux, listes ordonnées et à puces, citations/encadrés pédagogiques,
  * repères de page (`<!-- page N -->`), filets horizontaux et formules KaTeX ($...$ et $$...$$).
  * Tout texte est inséré comme nœud texte DOM (jamais innerHTML).
  */
-export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErrors: string[] } {
+export function renderMarkdownPreview(
+  root: HTMLElement,
+  md: string,
+  opts?: RenderMarkdownPreviewOptions,
+): { katexErrors: string[]; wikiLinkCount: number } {
   const errors: string[] = [];
   root.innerHTML = '';
 
-  const el = (tag: string, text?: string, cls?: string): HTMLElement => {
+  const effectiveMd = opts?.hidePageMarkers ? mergePdfScanPageBreaks(md) : md;
+  const allowWiki = opts?.wikipediaLinks ?? isWikipediaFriendlyMatiere(opts?.matiere);
+  const seenSlugs = new Set<string>();
+  for (const m of effectiveMd.matchAll(/https?:\/\/[a-z-]+\.wikipedia\.org\/wiki\/([^\s)]+)/gi)) {
+    try { seenSlugs.add(decodeURIComponent(m[1])); } catch { seenSlugs.add(m[1]); }
+    seenSlugs.add(m[1]);
+  }
+  let wikiLinkCount = 0;
+  const bodyWiki: WikiLinkContext = { allowWiki, seenSlugs, onLink: () => { wikiLinkCount++; } };
+  const plainWiki: WikiLinkContext = { allowWiki: false, seenSlugs, onLink: () => { wikiLinkCount++; } };
+
+  const el = (tag: string, text?: string, cls?: string, heading = false): HTMLElement => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
-    if (text !== undefined) e.append(renderRichMarkdown(text, errors));
+    if (text !== undefined) e.append(renderRichMarkdown(text, errors, heading ? plainWiki : bodyWiki));
     return e;
   };
 
-  const lines = sansFrontMatter(md).split(/\r?\n/);
+  const lines = sansFrontMatter(effectiveMd).split(/\r?\n/);
   let para: string[] = [];
   let list: HTMLUListElement | HTMLOListElement | null = null;
   let quoteLines: string[] = [];
@@ -250,12 +399,12 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
       for (const m of matches) {
         const idx = m.index ?? 0;
         const before = text.slice(cursor, idx).trim();
-        if (before) li.append(renderRichMarkdown(`${before} `, errors));
+        if (before) li.append(renderRichMarkdown(`${before} `, errors, bodyWiki));
         li.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1]));
         cursor = idx + m[0].length;
       }
       const tail = text.slice(cursor).trim();
-      if (tail) li.append(renderRichMarkdown(tail, errors));
+      if (tail) li.append(renderRichMarkdown(tail, errors, bodyWiki));
       target.append(li);
       return;
     }
@@ -371,8 +520,9 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
     }
 
     // Repère de page <!-- page N -->
-    const page = line.match(/^<!--\s*page\s+(\d+)\s*-->\s*$/);
+    const page = line.match(PAGE_COMMENT_RE);
     if (page) {
+      if (opts?.hidePageMarkers) continue;
       flushAll();
       const d = document.createElement('div');
       d.className = 'page-marker';
@@ -392,17 +542,37 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) {
       flushAll();
-      const hEl = el(`h${h[1].length}`, h[2]);
+      const hEl = el(`h${h[1].length}`, h[2], undefined, true);
       hEl.id = `md-sec-${headingIdx++}`;
       root.append(hEl);
       continue;
     }
 
-    // Figure / schéma autonome [Figure : ...] ou [Schéma : ...]
+    // Note éditoriale en marge [Note en marge : ...] ou [Note : ...]
+    const marginMatch = trimmed.match(MARGIN_NOTE_RE);
+    if (marginMatch) {
+      flushAll();
+      const aside = document.createElement('aside');
+      aside.className = 'md-margin-note';
+      const label = document.createElement('span');
+      label.className = 'md-margin-note-label';
+      label.textContent = 'Note · ';
+      aside.append(label, renderRichMarkdown(marginMatch[1].trim(), errors, bodyWiki));
+      root.append(aside);
+      continue;
+    }
+
+    // Figure / schéma autonome [Figure : ...] ou [Schéma ...]
     const figMatch = trimmed.match(FIGURE_LINE_RE);
     if (figMatch) {
       flushAll();
       root.append(buildFigureEl(descriptionToFigureSvg(figMatch[2]), figMatch[1]));
+      continue;
+    }
+    const bareFigMatch = trimmed.match(BARE_FIGURE_RE);
+    if (bareFigMatch) {
+      flushAll();
+      root.append(buildFigureEl(descriptionToFigureSvg(bareFigMatch[1]), bareFigMatch[1]));
       continue;
     }
 
@@ -479,5 +649,5 @@ export function renderMarkdownPreview(root: HTMLElement, md: string): { katexErr
   }
 
   flushAll();
-  return { katexErrors: errors };
+  return { katexErrors: errors, wikiLinkCount };
 }

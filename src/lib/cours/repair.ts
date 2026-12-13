@@ -143,8 +143,25 @@ export function shouldAcceptRepairedMarkdown(beforeMd: string, afterMd: string):
   return true;
 }
 
+const HUMANITIES_MATIERES = new Set([
+  'philosophie',
+  'philo',
+  'histoire',
+  'anglais',
+  'lettres',
+  'francais',
+  'français',
+  'langues',
+]);
+
+function isHumanitiesSubject(matiere?: string): boolean {
+  return HUMANITIES_MATIERES.has((matiere ?? '').trim().toLowerCase());
+}
+
 export type CoursRepairOptions = {
   md: string;
+  matiere?: string;
+  niveau?: string;
   problems?: Problem[];
   programme?: string;
   referenceLabels?: string[];
@@ -157,28 +174,39 @@ export type CoursRepairOptions = {
 
 /** Construit le prompt de réparation / enrichissement / inspection du rendu final du cours Markdown. */
 export function buildRepairPrompt(o: CoursRepairOptions): string {
+  const isMpsi = (o.niveau ?? '').trim().toLowerCase() === 'mpsi';
+  const isHumanities = isHumanitiesSubject(o.matiere);
+  const roleLabel = isHumanities
+    ? 'professeur agrégé de lettres / sciences humaines et relecteur éditorial'
+    : isMpsi
+      ? 'professeur agrégé de CPGE et relecteur éditorial'
+      : 'professeur et relecteur éditorial académique';
+
   const parts: string[] = [
     o.isAutoAudit
-      ? `Tu es professeur agrégé de CPGE (MPSI/MP) et relecteur final. L'étudiant n'a PAS encore vu ce cours : tu viens de recevoir une copie directe de son rendu final avant affichage pour le corriger toi-même après le scan.`
-      : `Tu es professeur agrégé de CPGE (MPSI/MP). Répare et améliore ce cours Markdown/LaTeX sans en dénaturer la structure.`,
+      ? `Tu es ${roleLabel}. L'étudiant n'a PAS encore vu ce cours scanné : tu viens de recevoir une copie directe de son rendu final avant affichage pour relire chaque phrase, corriger la langue, les majuscules, les passages [illisible] et le rendu.`
+      : `Tu es ${roleLabel}. Relis intégralement ce cours issu d'un scan, rends chaque phrase claire et naturelle, corrige les majuscules/accords et lève les passages [illisible] sans en dénaturer la structure.`,
   ];
 
   const targets: string[] = [
-    '1. Remplace chaque marqueur `[illisible]` ou `[lot non transcrit ...]` en t’appuyant sur les pages sources jointes (si présentes), la cohérence mathématique/physique et les manuels/programmes fournis. N’invente une notion que si elle est mathématiquement certaine ou attestée par les documents joints.',
-    '2. Corrige toutes les erreurs de syntaxe LaTeX / KaTeX (délimiteurs $...$ / $$...$$, accolades manquantes, commandes inconnues ; supprime les `\\text{...}` hors des `$`).',
-    '3. Supprime les lignes parasites du type `de 15 à 15`, assure la présence d’un titre principal `# Chapitre`, harmonise les transitions entre lots et conserve tous les repères `<!-- page N -->` existants.',
-    '4. Préserve et améliore au besoin les schémas sous forme de blocs ```circuit { ... }```, ```graphe { ... }``` ou `[Figure : description précise]`.',
+    '1. RELECTURE PHRASE PAR PHRASE & LISIBILITÉ : relis tout le texte phrase par phrase pour rendre chaque phrase grammaticalement correcte et immédiatement compréhensible. Recolle les mots coupés en fin de ligne ou hachés par le scan/OCR, corrige les coquilles d’OCR, les accords et la ponctuation, rétablis scrupuleusement les majuscules (débuts de phrase, après un point, noms propres, titres d’œuvres/théorèmes) et supprime les majuscules parasites en milieu de phrase, sans inventer de notions absentes du cours.',
+    '2. CORRECTION DES [illisible] : remplace chaque marqueur `[illisible]` ou `[lot non transcrit ...]` en t’appuyant sur les pages sources jointes (si présentes), le sens exact de la phrase, la cohérence disciplinaire et les manuels/programmes fournis. Ne laisse `[illisible]` que si un mot ou symbole isolé est absolument impossible à reconstituer avec certitude.',
+    isHumanities
+      ? '3. TYPOGRAPHIE & UNITÉS : ne mets JAMAIS des montants ou mots ordinaires (`4000 €`, dates, pourcentages) entre délimiteurs LaTeX `$...$` ; réserve `$...$` uniquement à d’éventuelles notations formelles et supprime tout `\\text{...}` hors maths.'
+      : '3. FORMULES & LATEX : corrige toutes les erreurs de syntaxe LaTeX / KaTeX (délimiteurs $...$ / $$...$$, accolades manquantes, commandes inconnues ; supprime les `\\text{...}` hors des `$`, sans entourer des mots ou prix courants comme `€` dans `$...$`) sans modifier le sens des équations.',
+    '4. STRUCTURE & REPÈRES : supprime les lignes parasites du type `de 15 à 15`, assure la présence d’un titre principal `# Chapitre`, harmonise les transitions entre lots et conserve tous les repères `<!-- page N -->` existants sans couper les phrases.',
+    '5. SCHÉMAS & NOTES : préserve et améliore au besoin les schémas sous forme de blocs ```circuit { ... }```, ```graphe { ... }```, `[Figure : description précise]` ou `[Note en marge : ...]`.',
   ];
 
   if (o.hasRenderedImages) {
     targets.push(
-      '5. COPIE DU RENDU FINAL JOINTE : inspecte attentivement les captures PNG du rendu final (formules KaTeX, blocs, schémas SVG, badges [illisible], lisibilité visuelle) et corrige tout défaut visible avant que l’étudiant ne consulte le cours.',
+      '6. COPIE DU RENDU FINAL JOINTE : inspecte attentivement les captures PNG du rendu final (formules KaTeX, phrases cassées, majuscules, badges [illisible], schémas SVG) et corrige tout défaut visible avant que l’étudiant ne consulte le cours.',
     );
   }
 
   if (o.compareMode || o.programme?.trim() || o.referenceLabels?.length) {
     targets.push(
-      `${o.hasRenderedImages ? '6' : '5'}. Mode comparaison critique : vérifie la conformité avec le programme officiel MPSI et les manuels joints (hypothèses exactes des théorèmes, cas limites, et signale brièvement en \`> **Remarque (BO).**\` si un résultat dépasse le programme MPSI).`,
+      `${o.hasRenderedImages ? '7' : '6'}. Mode comparaison critique : vérifie la conformité avec le programme officiel${isMpsi ? ' MPSI' : ''} et les manuels joints (hypothèses/notions exactes, cas limites, et signale brièvement en \`> **Remarque (BO).**\` si un point dépasse le programme).`,
     );
   }
 
@@ -191,7 +219,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
     parts.push(`=== CONSIGNE PRIORITAIRE DE L'ÉTUDIANT ===\n${o.userInstruction.trim()}`);
   }
   if (o.programme?.trim()) {
-    parts.push(`=== PROGRAMME OFFICIEL MPSI (BO CPGE) ===\n${o.programme.trim()}`);
+    parts.push(`=== PROGRAMME OFFICIEL${isMpsi ? ' MPSI (BO CPGE)' : ''} ===\n${o.programme.trim()}`);
   }
   if (o.referenceLabels?.length) {
     parts.push(`=== MANUELS & DOCUMENTS DE RÉFÉRENCE JOINTS ===\n${o.referenceLabels.map((l) => `- ${l}`).join('\n')}`);
@@ -272,6 +300,7 @@ export async function auditAndRepairFinalCours(o: {
   md: string;
   title?: string;
   matiere?: string;
+  niveau?: string;
   lots?: Lot[];
   programme?: string;
   referenceLabels?: string[];
@@ -301,6 +330,8 @@ export async function auditAndRepairFinalCours(o: {
   const repaired = await repairCoursWithGemini({
     cfg: o.cfg,
     md: cleanedMd,
+    matiere: o.matiere,
+    niveau: o.niveau,
     problems: snapshot.problems,
     programme: o.programme,
     referenceLabels: o.referenceLabels,
@@ -327,10 +358,64 @@ export async function auditAndRepairFinalCours(o: {
   };
 }
 
+/**
+ * Relecture & correction à la demande d'un cours scanné (depuis Bibliothèque ou Cours) :
+ * corrige chaque phrase, les majuscules, la ponctuation, les formules KaTeX et les [illisible].
+ */
+export async function proofreadScannedCoursWithGemini(o: {
+  cfg: RobustCfg;
+  md: string;
+  title?: string;
+  matiere?: string;
+  niveau?: string;
+  userInstruction?: string;
+  captureSnapshot?: (md: string) => Promise<{
+    problems: Problem[];
+    pageCount: number;
+    renderedImages: RenderedPageImage[];
+  }>;
+}): Promise<{ md: string; changed: boolean; remainingIllisibles: number }> {
+  const cleanedMd = quickCleanCoursMarkdown(o.md, o.title);
+  const snapshot = o.captureSnapshot
+    ? await o.captureSnapshot(cleanedMd)
+    : await captureCoursRenderSnapshot(cleanedMd, {
+        title: o.title,
+        matiere: o.matiere,
+        maxPages: 4,
+      });
+
+  const extraInstruction = [
+    'Relis attentivement chaque phrase comme un relecteur humain : rétablis toutes les majuscules manquantes, corrige les majuscules fautives, répare la ponctuation et les coupures de scan, rends chaque phrase fluide et claire, et corrige les [illisible] grâce au contexte.',
+    o.userInstruction?.trim(),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const repaired = await repairCoursWithGemini({
+    cfg: o.cfg,
+    md: cleanedMd,
+    matiere: o.matiere,
+    niveau: o.niveau,
+    problems: snapshot.problems,
+    renderedImages: snapshot.renderedImages,
+    userInstruction: extraInstruction,
+  });
+
+  const accepted = shouldAcceptRepairedMarkdown(cleanedMd, repaired);
+  const finalMd = accepted ? repaired : cleanedMd;
+
+  return {
+    md: finalMd,
+    changed: finalMd !== o.md,
+    remainingIllisibles: findIllisibleOffsets(finalMd).length,
+  };
+}
+
 export type PdfLayoutOptions = {
   md: string;
   title?: string;
   matiere?: string;
+  niveau?: string;
   pageCount?: number;
   problems?: Problem[];
   userInstruction?: string;
@@ -339,20 +424,36 @@ export type PdfLayoutOptions = {
 
 export function buildPdfLayoutPrompt(o: PdfLayoutOptions): string {
   const metaLine = [o.matiere?.toUpperCase(), o.title].filter(Boolean).join(' · ');
-  const parts: string[] = [
-    `Tu es maquettiste typographe spécialisé en polycopiés scientifiques A4 et professeur de CPGE. Optimise uniquement la MISE EN PAGE Markdown/LaTeX de ce cours${metaLine ? ` (${metaLine})` : ''} pour produire un PDF A4 imprimable, aéré et parfaitement lisible.`,
-    [
-      'RÈGLES STRICTES DE MISE EN PAGE PDF :',
-      '1. INTÉGRITÉ PÉDAGOGIQUE ABSOLUE : ne supprime aucune notion, hypothèse, démonstration, exemple ou formule, et conserve tous les repères `<!-- page N -->` existants.',
-      '2. HIÉRARCHIE A4 CLAIRE : un seul titre `# Chapitre` en tête, puis des sections numérotées `## 1. ...` et sous-sections `### ...` bien espacées par des lignes vides (évite les titres isolés sans contenu dessous).',
-      '3. ZÉRO PAVÉ INDIGESTE : découpe tout paragraphe dense (> 5 lignes) en paragraphes courts, listes à puces/numérotées (`-` ou `1.`) ou tableaux Markdown compacts (`| ... |`) qui tiennent dans la largeur A4.',
-      '4. ENCADRÉS PÉDAGOGIQUES STANDARDISÉS : mets en valeur les énoncés clés avec les préfixes exacts `> **Définition.**`, `> **Théorème.**`, `> **Propriété.**`, `> **Méthode.**`, `> **Piège.**`, `> **Exemple.**`, `> **Remarque.**` (un bloc par idée pour ne pas dépasser une page A4).',
-      '5. ÉQUATIONS & SCHÉMAS A4 : passe les formules longues ou multi-lignes en blocs `$$ ... $$` (ou `\\begin{aligned} ... \\end{aligned}`) pour éviter tout débordement horizontal ; préserve intacts les blocs ```circuit```, ```graphe``` et `[Figure : ...]` ; corrige toute erreur KaTeX éventuelle.',
-      o.hasRenderedImages
-        ? `6. INSPECTION DES CAPTURES A4 (${o.pageCount ?? '?'} pages actuelles) : regarde les PNG joints de la pagination PDF actuelle pour repérer les pages trop tassées, les transitions abruptes, les formules qui débordent ou les listes mal coupées, et réorganise le balisage en conséquence.`
-        : `6. PAGINATION ACTUELLE ESTIMÉE : ${o.pageCount ?? '?'} pages A4. Équilibre la densité des blocs pour éviter les pages quasi vides ou les murs de texte.`,
-    ].join('\n'),
-  ];
+  const isHumanities = isHumanitiesSubject(o.matiere);
+  const roleLine = isHumanities
+    ? `Tu es maquettiste éditorial universitaire (lettres & sciences humaines). Optimise uniquement la MISE EN PAGE Markdown de ce cours${metaLine ? ` (${metaLine})` : ''} pour produire un polycopié PDF A4 d'allure livresque, fluide et agréable à lire.`
+    : `Tu es maquettiste typographe spécialisé en polycopiés scientifiques A4. Optimise uniquement la MISE EN PAGE Markdown/LaTeX de ce cours${metaLine ? ` (${metaLine})` : ''} pour produire un PDF A4 imprimable, aéré et parfaitement lisible.`;
+
+  const rules = isHumanities
+    ? [
+        'RÈGLES STRICTES DE MISE EN PAGE ÉDITORIALE (PDF A4) :',
+        '1. INTÉGRITÉ PÉDAGOGIQUE ABSOLUE : ne supprime aucune notion, citation, analyse ou exemple. Conserve les repères `<!-- page N -->` au début du paragraphe ou de la section correspondante sans jamais couper une phrase en deux.',
+        '2. HIÉRARCHIE DE LIVRE UNIFIÉE : un seul titre principal `# Titre` en tête, puis des chapitres/parties uniformes `## Chapitre 1 — ...` (évite d’alterner `CHAPITRE 1`, `Chapitre II`, `1)`) et des sous-sections `### ...`.',
+        '3. PARAGRAPHES RESPIRANTS & LISTES PROPRES : découpe les murs de texte de plus de 6–7 lignes en paragraphes équilibrés ; transforme les énumérations brutes (`1) ... 2) ...`) ou notes de prise de notes en listes structurées ou sous-sections propres.',
+        '4. CITATIONS & NOTES ÉDITORIALES : mets les citations d’œuvres ou idées majeures en `> ...` ou `> **Remarque.**`, et conserve les remarques marginales sous la forme propre `[Note en marge : ...]`.',
+        '5. ZÉRO CODE TECHNIQUE OU FAUX LATEX : retire toute syntaxe LaTeX erronée sur des nombres courants (écris `4 000 €` en texte normal, jamais `$4000\\text{€}$`), et veille à ce que les mentions de schémas suivent `[Schéma : description précise]`.',
+      ]
+    : [
+        'RÈGLES STRICTES DE MISE EN PAGE PDF :',
+        '1. INTÉGRITÉ PÉDAGOGIQUE ABSOLUE : ne supprime aucune notion, hypothèse, démonstration, exemple ou formule, et conserve tous les repères `<!-- page N -->` existants sans couper une phrase en deux.',
+        '2. HIÉRARCHIE A4 CLAIRE : un seul titre `# Chapitre` en tête, puis des sections numérotées `## 1. ...` et sous-sections `### ...` bien espacées par des lignes vides (évite les titres isolés sans contenu dessous).',
+        '3. ZÉRO PAVÉ INDIGESTE : découpe tout paragraphe dense (> 5 lignes) en paragraphes courts, listes à puces/numérotées (`-` ou `1.`) ou tableaux Markdown compacts (`| ... |`) qui tiennent dans la largeur A4.',
+        '4. ENCADRÉS PÉDAGOGIQUES STANDARDISÉS : mets en valeur les énoncés clés avec les préfixes exacts `> **Définition.**`, `> **Théorème.**`, `> **Propriété.**`, `> **Méthode.**`, `> **Piège.**`, `> **Exemple.**`, `> **Remarque.**` (un bloc par idée pour ne pas dépasser une page A4).',
+        '5. ÉQUATIONS & SCHÉMAS A4 : passe les formules longues ou multi-lignes en blocs `$$ ... $$` (ou `\\begin{aligned} ... \\end{aligned}`) pour éviter tout débordement horizontal ; préserve intacts les blocs ```circuit```, ```graphe``` et `[Figure : ...]` ; corrige toute erreur KaTeX éventuelle.',
+      ];
+
+  rules.push(
+    o.hasRenderedImages
+      ? `6. INSPECTION DES CAPTURES A4 (${o.pageCount ?? '?'} pages actuelles) : regarde les PNG joints de la pagination PDF réelle pour repérer les pages trop tassées, les titres isolés, les formules qui débordent ou les listes mal coupées, et réorganise le balisage en conséquence.`
+      : `6. PAGINATION ACTUELLE ESTIMÉE : ${o.pageCount ?? '?'} pages A4. Équilibre la densité des blocs pour éviter les pages quasi vides ou les murs de texte.`,
+  );
+
+  const parts: string[] = [roleLine, rules.join('\n')];
 
   if (o.problems?.length) {
     parts.push(`=== POINTS TECHNIQUES DÉTECTÉS ===\n${o.problems.map((p) => `- [${p.code}] ${p.message}`).join('\n')}`);
@@ -386,6 +487,7 @@ export async function optimizeCoursLayoutForPdf(o: {
   md: string;
   title?: string;
   matiere?: string;
+  niveau?: string;
   userInstruction?: string;
   captureSnapshot?: (md: string) => Promise<{
     problems: Problem[];
@@ -413,6 +515,7 @@ export async function optimizeCoursLayoutForPdf(o: {
       md: cleanedMd,
       title: o.title,
       matiere: o.matiere,
+      niveau: o.niveau,
       pageCount: beforeSnap.pageCount,
       problems: beforeSnap.problems,
       userInstruction: o.userInstruction,

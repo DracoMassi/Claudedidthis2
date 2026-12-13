@@ -11,7 +11,7 @@ export function checkMarkdown(md: string): Problem[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(md)) !== null) {
     try {
-      katex.renderToString(m[1] ?? m[2], { displayMode: m[1] !== undefined, macros: { ...MACROS }, throwOnError: true, strict: 'error' });
+      katex.renderToString(m[1] ?? m[2], { displayMode: m[1] !== undefined, macros: { ...MACROS }, throwOnError: true, strict: 'ignore' });
     } catch (e) { out.push({ code: 'katex', message: (e as Error).message }); }
   }
   if (!/^#\s+\S/m.test(md)) out.push({ code: 'lint', message: 'Aucun titre « # » trouvé (titre du chapitre)' });

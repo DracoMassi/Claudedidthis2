@@ -20,7 +20,8 @@ export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): strin
 - Commence chaque page par le commentaire <!-- page N --> (N = numéro de la page dans le document d'origine) et n'écris JAMAIS « de N à M » dans le texte visible du cours.
 - Titres : # pour le chapitre, ## pour les sections ; blocs en citation, par exemple > **Définition.** ou > **Théorème (nom).**
 - Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n'utilise jamais \\text{...} hors des délimiteurs $…$).
-- N'invente rien : ne complète pas au hasard ; exploite d'abord le contexte mathématique/physique et les documents d'appui pour lever les ambiguïtés d'écriture, et n'écris [illisible] qu'en dernier recours si un mot ou symbole reste véritablement indéchiffrable.
+- Clarté, orthographe et typographie française : rends chaque phrase immédiatement compréhensible, rétablis les majuscules en début de phrase et sur les noms propres (sans majuscules aléatoires au milieu d'une phrase), corrige la ponctuation et les coupures de fin de ligne issues du scan sans dénaturer ni inventer le contenu.
+- Résolution des passages flous : N'invente rien ; exploite d'abord le sens de la phrase, le contexte mathématique/physique/littéraire et les documents d'appui pour déchiffrer les mots difficiles, et n'écris [illisible] qu'en tout dernier recours si un mot ou symbole reste véritablement indéchiffrable.
 - Figures et schémas : pour chaque courbe, graphe ou circuit, utilise soit un bloc \`\`\`graphe { ...JSON... }\`\`\` (axes, courbes, points, droites), soit un bloc \`\`\`circuit { ...JSON... }\`\`\`, soit une légende entre crochets précise, par exemple [Figure : circuit RC série passe-bas avec R, C, u_e et u_s] ou [Figure : courbe de f sur [a, b]].`,
   ];
 

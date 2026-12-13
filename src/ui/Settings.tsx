@@ -22,7 +22,8 @@ import {
   type PersistStatus,
 } from '../lib/storage/backup';
 import { openDb, type Db } from '../lib/storage/db';
-import { clearKeys, getSettings, saveSettings, type Settings as S } from '../lib/storage/settings';
+import { GEMINI_STUDIO_KEY_URL, getShareableAppUrl, shareAppWithFriend } from '../lib/storage/share';
+import { clearKeys, getSettings, saveSettings, type CoursPdfStyle, type Settings as S } from '../lib/storage/settings';
 
 async function testGithub(s: S): Promise<string> {
   return (await diagnoseGithub({ owner: s.owner, repo: s.repo, token: s.githubToken })).message;
@@ -45,6 +46,7 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
   const [msg, setMsg] = useState('');
   const [backupMsg, setBackupMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [driveSyncMsg, setDriveSyncMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [shareMsg, setShareMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [persist, setPersist] = useState<PersistStatus>('unsupported');
   const drive = useDriveAuth();
 
@@ -176,17 +178,100 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
       <div className="card">
         <Section
           title="Clé Gemini"
-          hint="Chaque personne utilise sa propre clé Gemini (créée sur Google AI Studio). Elle reste uniquement sur cet appareil."
+          hint="Chaque utilisateur utilise sa propre clé Gemini gratuite (Google AI Studio). Elle reste uniquement dans ce navigateur, sans jamais être partagée."
         >
           <div className="grid2">
             {text('geminiKey', 'Clé Gemini personnelle', true)}
           </div>
           <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
             <AsyncButton className="btn ghost" successLabel="Connecté" run={async () => { const r = await testGemini(s); setMsg(r); return r.endsWith('connecté'); }}>Tester Gemini</AsyncButton>
+            <a
+              className="btn ghost"
+              href={GEMINI_STUDIO_KEY_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Créer ma clé sur AI Studio
+            </a>
             <span className="sp" />
             <button className="btn ghost" onClick={() => { clearKeys(); setS(getSettings()); setMsg('Clés effacées'); }}>Effacer mes clés</button>
           </div>
           {msg && <Notice kind={ok ? 'ok' : msg === 'Clés effacées' ? 'info' : 'error'}>{msg}</Notice>}
+        </Section>
+
+        <Section
+          title="Partager l’application à un ami"
+          hint="Envoie le lien de Séquentia : ton ami utilisera son propre espace privé sur son appareil avec sa propre clé Gemini, sans accéder à tes cours ni à tes clés."
+        >
+          <div className="toolbar" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                setShareMsg(null);
+                try {
+                  const res = await shareAppWithFriend('invite');
+                  if (res === 'shared') setShareMsg({ kind: 'ok', text: 'Invitation partagée.' });
+                  else if (res === 'copied') setShareMsg({ kind: 'ok', text: 'Lien et mode d’emploi copiés dans le presse-papiers.' });
+                } catch (e) {
+                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Partage impossible.' });
+                }
+              }}
+            >
+              Partager l’appli + guide
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={async () => {
+                setShareMsg(null);
+                try {
+                  await shareAppWithFriend('link');
+                  setShareMsg({ kind: 'ok', text: `Lien copié : ${getShareableAppUrl()}` });
+                } catch (e) {
+                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Copie impossible.' });
+                }
+              }}
+            >
+              Copier le lien seul
+            </button>
+            {s.onboardingDismissed && (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => {
+                  set('onboardingDismissed', false);
+                  setShareMsg({ kind: 'info', text: 'Le guide de démarrage rapide s’affichera de nouveau en haut des onglets.' });
+                }}
+              >
+                Revoir le guide de démarrage
+              </button>
+            )}
+          </div>
+          {shareMsg && <Notice kind={shareMsg.kind}>{shareMsg.text}</Notice>}
+        </Section>
+
+        <Section
+          title="Mise en page des PDF de cours"
+          hint="Choisis la famille typographique appliquée lors de l’export PDF et de l’impression des cours."
+        >
+          <div className="segmented" role="group" aria-label="Style typographique des PDF de cours">
+            {([
+              ['auto', 'Auto selon matière'],
+              ['serif', 'Classique serif (Source Serif 4)'],
+              ['sans', 'Net sans-serif (IBM Plex Sans)'],
+              ['hybride', 'Hybride sobre'],
+            ] as [CoursPdfStyle, string][]).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={(s.coursPdfStyle ?? 'auto') === id}
+                onClick={() => set('coursPdfStyle', id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </Section>
 
         <Section

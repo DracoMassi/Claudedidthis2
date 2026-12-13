@@ -28,6 +28,7 @@ const SAFE_SETTING_KEYS = [
   'ficheTypoExtra',
   'ficheLayout',
   'ficheProfils',
+  'coursPdfStyle',
 ] as const;
 
 export type BackupBundle = {
