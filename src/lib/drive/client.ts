@@ -117,3 +117,53 @@ export async function uploadDriveFile(o: {
   });
   return (await res.json()) as DriveFile;
 }
+
+/** Cherche un fichier privé dans l'espace applicatif caché (`appDataFolder`) de Google Drive. */
+export async function findAppDataFile(token: string, name: string): Promise<DriveFile | null> {
+  const q = `trashed = false and name = '${escQuery(name)}'`;
+  const params = new URLSearchParams({
+    spaces: 'appDataFolder',
+    q,
+    pageSize: '1',
+    fields: 'files(id,name,mimeType,size,modifiedTime)',
+  });
+  const res = await driveRequest(`${DRIVE_API}/files?${params}`, token);
+  const files = ((await res.json()) as { files?: DriveFile[] }).files ?? [];
+  return files[0] ?? null;
+}
+
+/** Crée ou met à jour un fichier privé dans l'espace applicatif caché (`appDataFolder`) de Google Drive. */
+export async function uploadAppDataFile(o: {
+  token: string;
+  name: string;
+  mimeType: string;
+  data: Uint8Array | string;
+  overwriteFileId?: string;
+}): Promise<DriveFile> {
+  const metadata = o.overwriteFileId
+    ? { name: o.name }
+    : { name: o.name, parents: ['appDataFolder'] };
+  const bodyBlob = new Blob([JSON.stringify(metadata)], { type: 'application/json' });
+  const payload = typeof o.data === 'string' ? new TextEncoder().encode(o.data) : new Uint8Array(o.data);
+  const fileBlob = new Blob([payload], { type: o.mimeType });
+  const form = new FormData();
+  form.append('metadata', bodyBlob);
+  form.append('file', fileBlob);
+
+  const url = o.overwriteFileId
+    ? `${DRIVE_UPLOAD}/files/${encodeURIComponent(o.overwriteFileId)}?uploadType=multipart&fields=id,name,mimeType,modifiedTime`
+    : `${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime`;
+
+  const res = await driveRequest(url, o.token, {
+    method: o.overwriteFileId ? 'PATCH' : 'POST',
+    body: form,
+  });
+  return (await res.json()) as DriveFile;
+}
+
+/** Supprime définitivement un fichier Google Drive par identifiant (après confirmation utilisateur explicite). */
+export async function deleteDriveFile(token: string, fileId: string): Promise<void> {
+  await driveRequest(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, token, {
+    method: 'DELETE',
+  });
+}

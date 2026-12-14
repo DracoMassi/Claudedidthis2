@@ -22,16 +22,16 @@ export default function GoogleSignInButton({ drive, compact = false }: Props) {
                 {(user.displayName ?? user.email ?? 'G').slice(0, 1).toUpperCase()}
               </span>
             )}
-            <div className="drive-user-text">
-              <b>{user.displayName || 'Compte Google'}</b>
-              {!compact && user.email && <small>{user.email}</small>}
-              <small className="drive-ok">Google Drive prêt pour cette session</small>
+              <div className="drive-user-text">
+                <b>{user.displayName || 'Compte Google'}</b>
+                {!compact && user.email && <small>{user.email}</small>}
+                <small className="drive-ok">Compte Google connecté · Drive &amp; coffre prêts</small>
+              </div>
             </div>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => void signOut()}>
+              Déconnecter
+            </button>
           </div>
-          <button type="button" className="btn ghost" disabled={busy} onClick={() => void signOut()}>
-            Déconnecter Drive
-          </button>
-        </div>
       ) : (
         <div className="drive-signin-row">
           <button
@@ -53,12 +53,12 @@ export default function GoogleSignInButton({ drive, compact = false }: Props) {
                 </svg>
               </span>
               <span className="gsi-material-button-contents">
-                {busy ? 'Connexion…' : user ? 'Reconnecter Google Drive' : 'Se connecter avec Google'}
+                {busy ? 'Connexion…' : user ? 'Reconnecter mon compte Google' : 'Se connecter avec Google'}
               </span>
             </span>
           </button>
           {user && !token && !compact && (
-            <small className="muted">Session rechargée : clique pour réactiver le jeton Drive (jamais stocké sur disque).</small>
+            <small className="muted">Session rechargée : clique pour réactiver le jeton Google (conservé uniquement en mémoire).</small>
           )}
         </div>
       )}

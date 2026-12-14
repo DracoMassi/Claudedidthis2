@@ -115,7 +115,7 @@ export default function OnboardingCard({
           <div className="ob-body">
             <b>Ajouter ta clé Gemini personnelle</b>
             <p>
-              Chaque utilisateur colle sa propre clé créée sur Google AI Studio dans Réglages et la teste en un clic.
+              Colle ta clé créée sur Google AI Studio dans Réglages, ou connecte ton compte Google pour la retrouver entre tes appareils.
             </p>
             <div className="toolbar" style={{ marginBottom: 0 }}>
               {hasGemini ? (

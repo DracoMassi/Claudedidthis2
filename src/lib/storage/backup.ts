@@ -9,7 +9,7 @@ import { getSettings, saveSettings, type Settings } from './settings';
 export const BACKUP_VERSION = 1 as const;
 
 /** Clés de réglages autorisées dans une sauvegarde : JAMAIS de clé API ni de jeton GitHub. */
-const SAFE_SETTING_KEYS = [
+export const SAFE_SETTING_KEYS = [
   'model',
   'modelSecours',
   'modeleActif',

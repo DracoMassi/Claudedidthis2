@@ -2,12 +2,26 @@ import { readFileSync } from 'node:fs';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  deleteDriveFile,
   downloadDriveFile,
   ensureSequentiaFolder,
+  findAppDataFile,
   findDriveFileInFolder,
   listDriveFiles,
+  uploadAppDataFile,
   uploadDriveFile,
 } from '../src/lib/drive/client';
+import { inspectDriveBackup, restoreBackupFromDrive, syncBackupToDrive } from '../src/lib/drive/sync';
+import {
+  collectLocalVaultSecrets,
+  decryptVault,
+  deleteDriveVault,
+  encryptVault,
+  inspectDriveVault,
+  restoreDriveVault,
+  saveDriveVault,
+  VAULT_FILE_NAME,
+} from '../src/lib/drive/vault';
 import { AuthError, ConflictError, NetworkError, NotFoundError, RateLimitError } from '../src/lib/errors';
 import { printPages } from '../src/lib/export/pdf';
 import type { GenerateDeps } from '../src/lib/generate/loop';
@@ -259,6 +273,164 @@ describe('Google Drive client', () => {
     expect((await findDriveFileInFolder('tok', folder.id, 'fiche.pdf'))?.id).toBe('f-old');
     expect((await uploadDriveFile({ token: 'tok', folderId: folder.id, name: 'fiche.pdf', mimeType: 'application/pdf', data: new Uint8Array([9]) })).id).toBe('f-new');
     expect((await uploadDriveFile({ token: 'tok', folderId: folder.id, name: 'fiche.pdf', mimeType: 'application/pdf', data: new Uint8Array([9]), overwriteFileId: 'f-old' })).id).toBe('f-old');
+  });
+
+  it('gère appDataFolder (findAppDataFile, uploadAppDataFile POST/PATCH, deleteDriveFile) et inspectDriveBackup', async () => {
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? 'GET', body: init?.body });
+      if (url.includes('spaces=appDataFolder')) {
+        return new Response(JSON.stringify({ files: [{ id: 'app-1', name: VAULT_FILE_NAME, mimeType: 'application/json' }] }), { status: 200 });
+      }
+      if (url.includes('/upload/drive/v3/files/app-1')) {
+        return new Response(JSON.stringify({ id: 'app-1', name: VAULT_FILE_NAME, mimeType: 'application/json' }), { status: 200 });
+      }
+      if (url.includes('/upload/drive/v3/files/bak-1')) {
+        return new Response(JSON.stringify({ id: 'bak-1', name: 'sequentia-sauvegarde.json', mimeType: 'application/json' }), { status: 200 });
+      }
+      if (url.includes('/upload/drive/v3/files')) {
+        return new Response(JSON.stringify({ id: 'app-new', name: VAULT_FILE_NAME, mimeType: 'application/json' }), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('application%2Fvnd.google-apps.folder')) {
+        return new Response(JSON.stringify({ files: [{ id: 'fld-s', name: 'Séquentia', mimeType: 'application/vnd.google-apps.folder' }] }), { status: 200 });
+      }
+      if (url.includes('in+parents')) {
+        return new Response(JSON.stringify({ files: [{ id: 'bak-1', name: 'sequentia-sauvegarde.json', mimeType: 'application/json', modifiedTime: '2026-12-01T10:00:00Z' }] }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }));
+
+    const found = await findAppDataFile('tok', VAULT_FILE_NAME);
+    expect(found?.id).toBe('app-1');
+    expect(calls[0].url).toContain('spaces=appDataFolder');
+
+    const created = await uploadAppDataFile({ token: 'tok', name: VAULT_FILE_NAME, mimeType: 'application/json', data: '{"ok":1}' });
+    expect(created.id).toBe('app-new');
+
+    const patched = await uploadAppDataFile({ token: 'tok', name: VAULT_FILE_NAME, mimeType: 'application/json', data: '{"ok":2}', overwriteFileId: 'app-1' });
+    expect(patched.id).toBe('app-1');
+    expect(calls.find((c) => c.url.includes('/upload/drive/v3/files/app-1'))?.method).toBe('PATCH');
+
+    await deleteDriveFile('tok', 'app-1');
+    expect(calls.find((c) => c.method === 'DELETE')?.url).toContain('/files/app-1');
+
+    const backupInfo = await inspectDriveBackup('tok');
+    expect(backupInfo).toEqual({
+      folderId: 'fld-s',
+      folderName: 'Séquentia',
+      existingFileId: 'bak-1',
+      existingModifiedTime: '2026-12-01T10:00:00Z',
+    });
+
+    const db = await openDb();
+    const res = await syncBackupToDrive('tok', db, {
+      folderId: backupInfo.folderId,
+      folderName: backupInfo.folderName,
+      existingFileId: backupInfo.existingFileId,
+    });
+    expect(res.updated).toBe(true);
+    expect(res.fileName).toBe('sequentia-sauvegarde.json');
+  });
+
+  it('chiffre, inspecte, restaure et supprime le coffre personnel sur Google Drive (appDataFolder)', async () => {
+    localStorage.clear();
+    saveSettings({
+      geminiKey: 'SECRET-GEMINI',
+      githubToken: 'SECRET-GH',
+      owner: 'alice',
+      repo: 'Fiches',
+      modeAvance: true,
+      mode: 'sombre',
+      coursPdfStyle: 'serif',
+    });
+
+    const secrets = collectLocalVaultSecrets();
+    const envelope = await encryptVault(secrets, 'mon-code-secret', 'uid-alice');
+    const serializedEnvelope = JSON.stringify(envelope);
+    expect(serializedEnvelope).not.toContain('SECRET-GEMINI');
+    expect(serializedEnvelope).not.toContain('SECRET-GH');
+    expect(envelope.hasGeminiKey).toBe(true);
+    expect(envelope.hasGithubToken).toBe(true);
+
+    const decrypted = await decryptVault(envelope, 'mon-code-secret', 'uid-alice');
+    expect(decrypted.geminiKey).toBe('SECRET-GEMINI');
+    expect(decrypted.githubToken).toBe('SECRET-GH');
+    expect(decrypted.settings.coursPdfStyle).toBe('serif');
+
+    await expect(decryptVault(envelope, 'mauvais-code', 'uid-alice')).rejects.toThrow('Code secret incorrect');
+    await expect(decryptVault(envelope, 'mon-code-secret', 'uid-autre')).rejects.toThrow('Code secret incorrect');
+    await expect(encryptVault(secrets, '12', 'uid-alice')).rejects.toThrow('au moins 4 caractères');
+
+    let storedFile: { id: string; content: string } | null = null;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes('spaces=appDataFolder')) {
+        return new Response(
+          JSON.stringify({ files: storedFile ? [{ id: storedFile.id, name: VAULT_FILE_NAME, mimeType: 'application/json' }] : [] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('alt=media')) {
+        if (!storedFile) return new Response('not found', { status: 404 });
+        return new Response(storedFile.content, { status: 200 });
+      }
+      if (url.includes('/upload/drive/v3/files')) {
+        const form = init?.body as FormData;
+        const file = form.get('file') as File;
+        const text = await file.text();
+        storedFile = { id: init?.method === 'PATCH' && storedFile ? storedFile.id : 'vault-1', content: text };
+        return new Response(JSON.stringify({ id: storedFile.id, name: VAULT_FILE_NAME, mimeType: 'application/json' }), { status: 200 });
+      }
+      if (init?.method === 'DELETE') {
+        storedFile = null;
+        return new Response(null, { status: 204 });
+      }
+      return new Response('{}', { status: 200 });
+    }));
+
+    expect(await inspectDriveVault('tok')).toBeNull();
+    const saved = await saveDriveVault({ token: 'tok', userUid: 'uid-alice', passphrase: 'code-1234' });
+    expect(saved.file.id).toBe('vault-1');
+    expect(storedFile?.content).not.toContain('SECRET-GEMINI');
+
+    const inspected = await inspectDriveVault('tok');
+    expect(inspected?.envelope.hasGeminiKey).toBe(true);
+
+    // Simule un nouvel appareil vierge puis restauration via coffre Drive
+    localStorage.clear();
+    expect(getSettings().geminiKey).toBe('');
+    const restored = await restoreDriveVault({ token: 'tok', userUid: 'uid-alice', passphrase: 'code-1234' });
+    expect(restored.secrets.geminiKey).toBe('SECRET-GEMINI');
+    expect(getSettings().geminiKey).toBe('SECRET-GEMINI');
+    expect(getSettings().githubToken).toBe('SECRET-GH');
+    expect(getSettings().owner).toBe('alice');
+    expect(getSettings().modeAvance).toBe(true);
+    expect(getSettings().coursPdfStyle).toBe('serif');
+
+    await deleteDriveVault('tok', 'vault-1');
+    expect(storedFile).toBeNull();
+
+    // Vérifie que restoreBackupFromDrive importe l'espace sans toucher aux clés API
+    const db = await openDb();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('application%2Fvnd.google-apps.folder')) {
+        return new Response(JSON.stringify({ files: [{ id: 'fld-1', name: 'Séquentia', mimeType: 'application/vnd.google-apps.folder' }] }), { status: 200 });
+      }
+      if (url.includes('in+parents')) {
+        return new Response(JSON.stringify({ files: [{ id: 'bak-1', name: 'sequentia-sauvegarde.json', mimeType: 'application/json' }] }), { status: 200 });
+      }
+      if (url.includes('alt=media')) {
+        return new Response(
+          JSON.stringify({ schema: 'sequentia-backup', backup_version: 1, exportedAt: '2026-12-01', corpus: {}, drafts: [], customFonts: [], styleSettings: { mode: 'clair' } }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 200 });
+    }));
+    await restoreBackupFromDrive('tok', db);
+    expect(getSettings().geminiKey).toBe('SECRET-GEMINI');
   });
 });
 

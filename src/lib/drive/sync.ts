@@ -19,29 +19,53 @@ export type DriveSyncUploadResult = {
   cours: number;
 };
 
+export async function inspectDriveBackup(token: string): Promise<{
+  folderId: string;
+  folderName: string;
+  existingFileId?: string;
+  existingModifiedTime?: string;
+}> {
+  const folder = await ensureSequentiaFolder(token, DRIVE_FOLDER_NAME);
+  const existing = await findDriveFileInFolder(token, folder.id, DRIVE_BACKUP_NAME);
+  return {
+    folderId: folder.id,
+    folderName: folder.name || DRIVE_FOLDER_NAME,
+    existingFileId: existing?.id,
+    existingModifiedTime: existing?.modifiedTime,
+  };
+}
+
 /**
  * Exporte tout l'espace local (sans aucune clé API ni jeton) vers
  * `Séquentia/sequentia-sauvegarde.json` dans le Google Drive personnel de l'utilisateur.
  */
-export async function syncBackupToDrive(token: string, db: Db): Promise<DriveSyncUploadResult> {
+export async function syncBackupToDrive(
+  token: string,
+  db: Db,
+  target?: { folderId?: string; folderName?: string; existingFileId?: string },
+): Promise<DriveSyncUploadResult> {
   const bundle = await createBackup(db);
   const json = JSON.stringify(bundle, null, 2);
   const bytes = new TextEncoder().encode(json);
-  const folder = await ensureSequentiaFolder(token, DRIVE_FOLDER_NAME);
-  const existing = await findDriveFileInFolder(token, folder.id, DRIVE_BACKUP_NAME);
+  const folderId = target?.folderId ?? (await ensureSequentiaFolder(token, DRIVE_FOLDER_NAME)).id;
+  const folderName = target?.folderName ?? DRIVE_FOLDER_NAME;
+  const existingId =
+    target && 'existingFileId' in target
+      ? target.existingFileId
+      : (await findDriveFileInFolder(token, folderId, DRIVE_BACKUP_NAME))?.id;
   const saved = await uploadDriveFile({
     token,
-    folderId: folder.id,
+    folderId,
     name: DRIVE_BACKUP_NAME,
     mimeType: 'application/json',
     data: bytes,
-    overwriteFileId: existing?.id,
+    overwriteFileId: existingId,
   });
   const paths = Object.keys(bundle.corpus);
   return {
-    folderName: folder.name || DRIVE_FOLDER_NAME,
+    folderName,
     fileName: saved.name || DRIVE_BACKUP_NAME,
-    updated: Boolean(existing?.id),
+    updated: Boolean(existingId),
     modifiedTime: saved.modifiedTime,
     fiches: paths.filter((p) => /^corpus\/json\/.+\.json$/.test(p)).length,
     cours: paths.filter((p) => /^corpus\/cours\/.+\.md$/.test(p)).length,
