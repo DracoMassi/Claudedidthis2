@@ -10,9 +10,13 @@ import {
   type FicheTypoExtra,
 } from '../render/typo';
 
+import type { GeminiRoutingMode, GeminiTaskId, GlossaryEntry } from '../gemini/router';
+
 export type UiStyle = 'studio' | 'classique';
 export type UiBg = 'aurore' | 'quadrille' | 'points' | 'papier';
 export type CoursPdfStyle = 'auto' | 'serif' | 'sans' | 'hybride';
+export type CoursPdfAnnotationMode = 'standard' | 'cornell' | 'espaces' | 'double';
+export type CoursPdfPaper = 'blanc' | 'pointille' | 'quadrille';
 export type AppLogoConfig = {
   mode: 'texte' | 'monogramme' | 'image';
   texte: string;
@@ -60,6 +64,20 @@ export type Settings = {
   lastBackupAt?: number;
   /** Typographie éditoriale des PDF de cours (auto selon matière, serif, sans-serif ou hybride). */
   coursPdfStyle?: CoursPdfStyle;
+  /** Mode d'annotation Wellnote pour les exports PDF de cours. */
+  coursPdfAnnotationMode?: CoursPdfAnnotationMode;
+  /** Fond papier discret pour les zones d'annotation PDF. */
+  coursPdfPaper?: CoursPdfPaper;
+  /** Si vrai, les exports PDF masquent preuves et corrigés (« Entraînement vierge »). */
+  coursPdfMaskMode?: boolean;
+  /** Routage intelligent des modèles Gemini par tâche ('auto') ou manuel ('manuel'). */
+  geminiRoutingMode?: GeminiRoutingMode;
+  /** Modèles personnalisés par tâche en mode auto. */
+  geminiTaskModels?: Partial<Record<GeminiTaskId, string>>;
+  /** Lexique d'abréviations manuscrites enrichi avec Gemini. */
+  abbreviations?: GlossaryEntry[];
+  /** URL du flux RSS Cahier de Prépa (jamais codée en dur dans le dépôt). */
+  cahierPrepaRssUrl?: string;
   /** Masquer le guide de démarrage rapide. */
   onboardingDismissed?: boolean;
 };
@@ -67,9 +85,9 @@ export type Settings = {
 const KEY = 'sequentia.settings';
 const defaults = (): Settings => ({
   geminiKey: '', githubToken: '', owner: '', repo: '',
-  model: 'gemini-3.8-flash', // MODEL par défaut de Fiches/orchestrate.py
-  modelSecours: '', // essayé quand le modèle principal reste surchargé (vide : pas de secours)
-  modeleActif: 'principal', // lequel des deux passe en premier ; l'autre sert de repli
+  model: 'gemini-helium',
+  modelSecours: 'gemini-3.5-flash-lite',
+  modeleActif: 'principal',
   maxPerMinute: 5, maxPerDay: 100, lotPages: 5,
   theme: 'd', mode: 'auto', themeOverrides: {},
   uiStyle: 'studio',
@@ -84,6 +102,13 @@ const defaults = (): Settings => ({
   generationDistante: false,
   modeAvance: false,
   coursPdfStyle: 'auto',
+  coursPdfAnnotationMode: 'standard',
+  coursPdfPaper: 'blanc',
+  coursPdfMaskMode: false,
+  geminiRoutingMode: 'auto',
+  geminiTaskModels: {},
+  abbreviations: [],
+  cahierPrepaRssUrl: '',
   onboardingDismissed: false,
 });
 

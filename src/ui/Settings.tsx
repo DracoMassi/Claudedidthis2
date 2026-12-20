@@ -7,6 +7,9 @@ import FicheTypoSettings from './FicheTypoSettings';
 import GoogleSignInButton from './GoogleSignInButton';
 import PWAInstallButton from './PWAInstallButton';
 import ThemeSettings from './ThemeSettings';
+import AbbreviationBanner from './AbbreviationBanner';
+import AnnotationPdfBar from './AnnotationPdfBar';
+import { AVAILABLE_GEMINI_MODELS, GEMINI_TASK_LIST } from '../lib/gemini/router';
 import { Notice, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
 import { useDriveAuth } from './useDriveAuth';
@@ -53,7 +56,10 @@ type PendingDriveConfirm =
   | { kind: 'delete_vault'; fileId: string; updatedAt?: string }
   | { kind: 'save_backup'; folderId: string; folderName: string; existingFileId?: string };
 
+type SettingsGroup = 'all' | 'compte' | 'partage' | 'apparence' | 'avance';
+
 export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
+  const [group, setGroup] = useState<SettingsGroup>('all');
   const [s, setS] = useState<S>(getSettings());
   const [msg, setMsg] = useState('');
   const [backupMsg, setBackupMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
@@ -339,9 +345,34 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
   const ok = msg.endsWith('connecté');
   const backupAge = formatBackupAge(s.lastBackupAt);
 
+  const showGroup = (g: Exclude<SettingsGroup, 'all'>) => group === 'all' || group === g;
+
   return (
     <>
-      <div className="card">
+      <div className="settings-subnav">
+        <div className="segmented" role="tablist" aria-label="Catégories de réglages">
+          {([
+            ['all', 'Tout'],
+            ['compte', 'Clés & Google'],
+            ['partage', 'Partage & Sauvegarde'],
+            ['apparence', 'Apparence & PDF'],
+            ['avance', 'Modèle & Avancé'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={group === id}
+              aria-pressed={group === id}
+              onClick={() => setGroup(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="card" hidden={!showGroup('compte')}>
         <Section
           title="Clé Gemini"
           hint="Chaque utilisateur utilise sa propre clé Gemini gratuite (Google AI Studio). Elle reste uniquement dans ce navigateur, sans jamais être partagée."
@@ -363,111 +394,6 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
             <button className="btn ghost" onClick={() => { clearKeys(); setS(getSettings()); setMsg('Clés effacées'); }}>Effacer mes clés</button>
           </div>
           {msg && <Notice kind={ok ? 'ok' : msg === 'Clés effacées' ? 'info' : 'error'}>{msg}</Notice>}
-        </Section>
-
-        <Section
-          title="Partager l’application à un ami"
-          hint="Envoie le lien de Séquentia : ton ami utilisera son propre espace privé sur son appareil avec sa propre clé Gemini, sans accéder à tes cours ni à tes clés."
-        >
-          <div className="toolbar" style={{ marginBottom: 8 }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                setShareMsg(null);
-                try {
-                  const res = await shareAppWithFriend('invite');
-                  if (res === 'shared') setShareMsg({ kind: 'ok', text: 'Invitation partagée.' });
-                  else if (res === 'copied') setShareMsg({ kind: 'ok', text: 'Lien et mode d’emploi copiés dans le presse-papiers.' });
-                } catch (e) {
-                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Partage impossible.' });
-                }
-              }}
-            >
-              Partager l’appli + guide
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={async () => {
-                setShareMsg(null);
-                try {
-                  await shareAppWithFriend('link');
-                  setShareMsg({ kind: 'ok', text: `Lien copié : ${getShareableAppUrl()}` });
-                } catch (e) {
-                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Copie impossible.' });
-                }
-              }}
-            >
-              Copier le lien seul
-            </button>
-            {s.onboardingDismissed && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => {
-                  set('onboardingDismissed', false);
-                  setShareMsg({ kind: 'info', text: 'Le guide de démarrage rapide s’affichera de nouveau en haut des onglets.' });
-                }}
-              >
-                Revoir le guide de démarrage
-              </button>
-            )}
-          </div>
-          {shareMsg && <Notice kind={shareMsg.kind}>{shareMsg.text}</Notice>}
-        </Section>
-
-        <Section
-          title="Mise en page des PDF de cours"
-          hint="Choisis la famille typographique appliquée lors de l’export PDF et de l’impression des cours."
-        >
-          <div className="segmented" role="group" aria-label="Style typographique des PDF de cours">
-            {([
-              ['auto', 'Auto selon matière'],
-              ['serif', 'Classique serif (Source Serif 4)'],
-              ['sans', 'Net sans-serif (IBM Plex Sans)'],
-              ['hybride', 'Hybride sobre'],
-            ] as [CoursPdfStyle, string][]).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={(s.coursPdfStyle ?? 'auto') === id}
-                onClick={() => set('coursPdfStyle', id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </Section>
-
-        <Section
-          title="Sauvegarde de mon espace"
-          hint="Sur iPad et iPhone, Safari peut effacer les données après 7 jours sans ouverture. Ajoute Séquentia à l’écran d’accueil et exporte une sauvegarde régulièrement (tes clés API ne sont jamais exportées)."
-        >
-          <div className="toolbar" style={{ marginBottom: 8 }}>
-            <span className={backupAge.stale ? 'chip' : 'chip'} data-k={backupAge.stale ? 'accent' : 'ok'}>
-              {backupAge.label}
-            </span>
-            {persist === 'granted' && <span className="chip" data-k="ok">Stockage persistant activé</span>}
-          </div>
-          <div className="toolbar" style={{ marginBottom: 0 }}>
-            <AsyncButton className="btn" successLabel="Exporté" run={exportAll}>Exporter ma sauvegarde</AsyncButton>
-            <label className="expert-file-btn">
-              Importer une sauvegarde
-              <input
-                type="file"
-                accept=".json,.sequentia.json,application/json"
-                onChange={(e) => { void importAll(e.target.files?.[0]); e.target.value = ''; }}
-              />
-            </label>
-            {persist !== 'granted' && (
-              <button type="button" className="btn ghost" onClick={() => void askPersist()}>
-                Activer le stockage persistant
-              </button>
-            )}
-            <PWAInstallButton />
-          </div>
-          {backupMsg && <Notice kind={backupMsg.kind}>{backupMsg.text}</Notice>}
         </Section>
 
         <Section
@@ -538,53 +464,237 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
           </div>
           {driveSyncMsg && <Notice kind={driveSyncMsg.kind}>{driveSyncMsg.text}</Notice>}
         </Section>
+      </div>
 
-        <Section title="Modèle" hint="Le modèle choisi passe en premier ; l’autre prend le relais s’il reste surchargé.">
-          <div className="grid2">
-            {text('model', 'Modèle Gemini')}
-            {text('modelSecours', 'Modèle de secours (optionnel)')}
+      <div className="card" hidden={!showGroup('partage')}>
+        <Section
+          title="Partager l’application à un ami"
+          hint="Envoie le lien de Séquentia : ton ami utilisera son propre espace privé sur son appareil avec sa propre clé Gemini, sans accéder à tes cours ni à tes clés."
+        >
+          <div className="toolbar" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                setShareMsg(null);
+                try {
+                  const res = await shareAppWithFriend('invite');
+                  if (res === 'shared') setShareMsg({ kind: 'ok', text: 'Invitation partagée.' });
+                  else if (res === 'copied') setShareMsg({ kind: 'ok', text: 'Lien et mode d’emploi copiés dans le presse-papiers.' });
+                } catch (e) {
+                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Partage impossible.' });
+                }
+              }}
+            >
+              Partager l’appli + guide
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={async () => {
+                setShareMsg(null);
+                try {
+                  await shareAppWithFriend('link');
+                  setShareMsg({ kind: 'ok', text: `Lien copié : ${getShareableAppUrl()}` });
+                } catch (e) {
+                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Copie impossible.' });
+                }
+              }}
+            >
+              Copier le lien seul
+            </button>
+            {s.onboardingDismissed && (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => {
+                  set('onboardingDismissed', false);
+                  setShareMsg({ kind: 'info', text: 'Le guide de démarrage rapide s’affichera de nouveau en haut des onglets.' });
+                }}
+              >
+                Revoir le guide de démarrage
+              </button>
+            )}
           </div>
-          <ModelSwitch />
-        </Section>
-
-        <Section title="Limites" hint="Évitent de dépasser le quota de ta clé Gemini.">
-          <div className="grid3">
-            {num('maxPerMinute', 'Requêtes par minute')}
-            {num('maxPerDay', 'Requêtes par jour')}
-            {num('lotPages', 'Pages par lot (cours)')}
-          </div>
+          {shareMsg && <Notice kind={shareMsg.kind}>{shareMsg.text}</Notice>}
         </Section>
 
         <Section
-          title="Mode avancé (synchronisation GitHub)"
-          hint="Réservé à un usage avec dépôt GitHub personnel (synchronisation distante et tâches en arrière-plan). Facultatif : l’app fonctionne entièrement en local sans GitHub."
+          title="Sauvegarde de mon espace"
+          hint="Sur iPad et iPhone, Safari peut effacer les données après 7 jours sans ouverture. Ajoute Séquentia à l’écran d’accueil et exporte une sauvegarde régulièrement (tes clés API ne sont jamais exportées)."
         >
-          <label className="check" style={{ marginBottom: s.modeAvance ? 12 : 0 }}>
-            <input
-              type="checkbox"
-              checked={s.modeAvance}
-              onChange={(e) => set('modeAvance', e.target.checked)}
-            />
-            <span>Activer le mode avancé GitHub</span>
-          </label>
-          {s.modeAvance && (
-            <>
-              <div className="grid2">
-                {text('githubToken', 'Jeton GitHub (limité au dépôt Fiches)', true)}
-                {text('owner', 'Propriétaire du dépôt')}
-                {text('repo', 'Nom du dépôt')}
-              </div>
-              <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
-                <AsyncButton className="btn ghost" successLabel="Connecté" run={async () => { const r = await testGithub(s); setMsg(r); return r.endsWith('connecté'); }}>Tester GitHub</AsyncButton>
-              </div>
-            </>
-          )}
+          <div className="toolbar" style={{ marginBottom: 8 }}>
+            <span className="muted" style={{ fontSize: 13.5, fontWeight: backupAge.stale ? 600 : 500 }}>
+              {backupAge.label}
+              {persist === 'granted' ? ' · Stockage persistant activé' : ''}
+            </span>
+          </div>
+          <div className="toolbar" style={{ marginBottom: 0 }}>
+            <AsyncButton className="btn" successLabel="Exporté" run={exportAll}>Exporter ma sauvegarde</AsyncButton>
+            <label className="expert-file-btn">
+              Importer une sauvegarde
+              <input
+                type="file"
+                accept=".json,.sequentia.json,application/json"
+                onChange={(e) => { void importAll(e.target.files?.[0]); e.target.value = ''; }}
+              />
+            </label>
+            {persist !== 'granted' && (
+              <button type="button" className="btn ghost" onClick={() => void askPersist()}>
+                Activer le stockage persistant
+              </button>
+            )}
+            <PWAInstallButton />
+          </div>
+          {backupMsg && <Notice kind={backupMsg.kind}>{backupMsg.text}</Notice>}
         </Section>
       </div>
-      <ThemeSettings />
-      <FichePaletteSettings />
-      <FicheTypoSettings />
-      <FicheExpertSettings />
+
+      <div hidden={!showGroup('apparence')}>
+        <div className="card">
+          <Section
+            title="Mise en page des PDF de cours"
+            hint="Choisis la famille typographique appliquée lors de l’export PDF et de l’impression des cours."
+          >
+            <div className="segmented" role="group" aria-label="Style typographique des PDF de cours">
+              {([
+                ['auto', 'Auto selon matière'],
+                ['serif', 'Classique serif (Source Serif 4)'],
+                ['sans', 'Net sans-serif (IBM Plex Sans)'],
+                ['hybride', 'Hybride sobre'],
+              ] as [CoursPdfStyle, string][]).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={(s.coursPdfStyle ?? 'auto') === id}
+                  onClick={() => set('coursPdfStyle', id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <AnnotationPdfBar />
+            </div>
+          </Section>
+        </div>
+        <details className="settings-fold" open={group === 'apparence'}>
+          <summary className="card settings-fold-summary">Thème de l’interface, couleurs &amp; typographie des fiches (Studio Expert)</summary>
+          <div className="settings-fold-body">
+            <ThemeSettings />
+            <FichePaletteSettings />
+            <FicheTypoSettings />
+            <FicheExpertSettings />
+          </div>
+        </details>
+      </div>
+
+      <div className="card" hidden={!showGroup('avance')}>
+        <details className="settings-fold-inner" open={group === 'avance'}>
+          <summary className="settings-fold-title">Modèle Gemini, limites de quota &amp; dépôt GitHub</summary>
+          <div style={{ marginTop: 12 }}>
+            <Section title="Modèle & routeur intelligent par tâche" hint="En mode Auto, Séquentia choisit le modèle Gemini le plus adapté à chaque tâche. Tu peux personnaliser chaque ligne ou repasser en mode Manuel.">
+              <div className="grid2">
+                {text('model', 'Modèle principal (repli / manuel)')}
+                {text('modelSecours', 'Modèle de secours (optionnel)')}
+              </div>
+              <ModelSwitch />
+              <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+                {GEMINI_TASK_LIST.map((t) => (
+                  <div
+                    key={t.id}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(160px, 1fr) minmax(200px, 1fr)',
+                      gap: 8,
+                      alignItems: 'center',
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'rgba(128,128,128,0.06)',
+                      fontSize: 13,
+                    }}
+                  >
+                    <div>
+                      <b>{t.label}</b>
+                      <div className="muted" style={{ fontSize: 11.5 }}>{t.reason}</div>
+                    </div>
+                    <select
+                      aria-label={`Modèle pour ${t.label}`}
+                      value={s.geminiTaskModels?.[t.id] ?? ''}
+                      onChange={(e) => {
+                        const next = { ...(s.geminiTaskModels ?? {}) };
+                        if (e.target.value) next[t.id] = e.target.value;
+                        else delete next[t.id];
+                        set('geminiTaskModels', next);
+                      }}
+                      style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(128,128,128,0.28)' }}
+                    >
+                      <option value="">Recommandé ({t.recommendedModel})</option>
+                      {AVAILABLE_GEMINI_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+            </Section>
+
+            <Section
+              title="Lexique personnel d’abréviations"
+              hint="Gemini propose les abréviations manuscrites ambiguës qu’il découvre pendant tes scans ; les entrées confirmées sont réinjectées automatiquement."
+            >
+              <AbbreviationBanner showFullGlossary />
+            </Section>
+
+            <Section
+              title="Flux RSS Cahier de Prépa (local uniquement)"
+              hint="Ton URL privée reste stockée dans ce navigateur uniquement et n’est jamais incluse dans le code."
+            >
+              <TextField
+                label="URL RSS personnelle"
+                type="url"
+                placeholder="https://cahier-de-prepa.fr/.../rss.xml"
+                value={s.cahierPrepaRssUrl ?? ''}
+                onChange={(e) => set('cahierPrepaRssUrl', e.target.value)}
+              />
+            </Section>
+
+            <Section title="Limites" hint="Évitent de dépasser le quota de ta clé Gemini.">
+              <div className="grid3">
+                {num('maxPerMinute', 'Requêtes par minute')}
+                {num('maxPerDay', 'Requêtes par jour')}
+                {num('lotPages', 'Pages par lot (cours)')}
+              </div>
+            </Section>
+
+            <Section
+              title="Mode avancé (synchronisation GitHub)"
+              hint="Réservé à un usage avec dépôt GitHub personnel (synchronisation distante et tâches en arrière-plan). Facultatif : l’app fonctionne entièrement en local sans GitHub."
+            >
+              <label className="check" style={{ marginBottom: s.modeAvance ? 12 : 0 }}>
+                <input
+                  type="checkbox"
+                  checked={s.modeAvance}
+                  onChange={(e) => set('modeAvance', e.target.checked)}
+                />
+                <span>Activer le mode avancé GitHub</span>
+              </label>
+              {s.modeAvance && (
+                <>
+                  <div className="grid2">
+                    {text('githubToken', 'Jeton GitHub (limité au dépôt Fiches)', true)}
+                    {text('owner', 'Propriétaire du dépôt')}
+                    {text('repo', 'Nom du dépôt')}
+                  </div>
+                  <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
+                    <AsyncButton className="btn ghost" successLabel="Connecté" run={async () => { const r = await testGithub(s); setMsg(r); return r.endsWith('connecté'); }}>Tester GitHub</AsyncButton>
+                  </div>
+                </>
+              )}
+            </Section>
+          </div>
+        </details>
+      </div>
       {pendingDriveConfirm && (
         <div className="drive-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="drive-vault-confirm-title">
           <div className="card drive-modal">

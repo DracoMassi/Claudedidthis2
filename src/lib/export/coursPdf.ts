@@ -2,6 +2,7 @@ import { MATIERE_OPTIONS } from '../classification';
 import { extractCoursTitle, renderMarkdownPreview } from '../cours/preview';
 import { getSettings, type CoursPdfStyle } from '../storage/settings';
 import { buildPdfFromPngs, blobIsBlank, verifyPdf, type PdfReport } from './pdfBuild';
+import { ensureFontsReady } from '../render/fontsReady';
 import { exportPng, isLikelyBlank } from './png';
 
 export const COURS_A4_W = 794;
@@ -392,16 +393,26 @@ export async function exportCoursPdf(o: {
   matiere?: string;
   md: string;
   pdfStyle?: CoursPdfStyle;
+  annotationMode?: 'standard' | 'cornell' | 'espaces' | 'double';
+  paper?: 'blanc' | 'pointille' | 'quadrille';
+  maskForPrint?: boolean;
 }): Promise<{ bytes?: Uint8Array; report: PdfReport }> {
+  const s = getSettings();
   const naturalTitle = extractCoursTitle(o.md, o.title);
-  const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? getSettings().coursPdfStyle);
+  const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? s.coursPdfStyle);
+  const annotationMode = o.annotationMode ?? s.coursPdfAnnotationMode ?? 'standard';
+  const paper = o.paper ?? s.coursPdfPaper ?? 'blanc';
+  const maskForPrint = o.maskForPrint ?? Boolean(s.coursPdfMaskMode);
 
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content';
 
   const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: o.matiere, pageIndex: 0, theme });
   const measureBox = measureShell.flow;
-  measureBox.style.width = `${COURS_A4_W - PAD_X * 2}px`;
+  const contentW = annotationMode === 'cornell' || annotationMode === 'double'
+    ? Math.round((COURS_A4_W - PAD_X * 2) * 0.65)
+    : COURS_A4_W - PAD_X * 2;
+  measureBox.style.width = `${contentW}px`;
   host.appendChild(measureShell.page);
   document.body.appendChild(host);
 
@@ -410,8 +421,9 @@ export async function exportCoursPdf(o: {
       matiere: o.matiere,
       hidePageMarkers: true,
       wikipediaLinks: false,
+      maskForPrint,
     });
-    await document.fonts?.ready;
+    await ensureFontsReady();
 
     const nodes = [...measureBox.children] as HTMLElement[];
     if (nodes.length === 0) {
@@ -431,11 +443,14 @@ export async function exportCoursPdf(o: {
     });
 
     const total = shells.length;
-    shells.forEach((s, idx) => {
-      s.footer.textContent = `${naturalTitle} · Page ${idx + 1} / ${total}`;
+    shells.forEach((sh, idx) => {
+      sh.body.classList.add('pdf-cours-doc');
+      sh.body.dataset.annotation = annotationMode;
+      sh.body.dataset.paper = paper;
+      sh.footer.textContent = `${naturalTitle} · Page ${idx + 1} / ${total}`;
     });
 
-    const pageEls = shells.map((s) => s.page);
+    const pageEls = shells.map((sh) => sh.page);
     const blobs = await exportPng(pageEls, 2);
     const blankPages: number[] = [];
     for (const [i, b] of blobs.entries()) {
@@ -465,14 +480,26 @@ export async function exportCoursPdf(o: {
 
 /** Impression vectorielle d'un cours rendu (Enregistrer au format PDF dans Safari / navigateur). */
 export function printCours(
-  o: { title: string; matiere?: string; md: string; pdfStyle?: CoursPdfStyle },
+  o: {
+    title: string;
+    matiere?: string;
+    md: string;
+    pdfStyle?: CoursPdfStyle;
+    annotationMode?: 'standard' | 'cornell' | 'espaces' | 'double';
+    paper?: 'blanc' | 'pointille' | 'quadrille';
+    maskForPrint?: boolean;
+  },
   onAfter?: () => void,
 ): void {
   const existing = document.getElementById('cours-print-host');
   existing?.remove();
 
+  const s = getSettings();
   const naturalTitle = extractCoursTitle(o.md, o.title);
-  const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? getSettings().coursPdfStyle);
+  const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? s.coursPdfStyle);
+  const annotationMode = o.annotationMode ?? s.coursPdfAnnotationMode ?? 'standard';
+  const paper = o.paper ?? s.coursPdfPaper ?? 'blanc';
+  const maskForPrint = o.maskForPrint ?? Boolean(s.coursPdfMaskMode);
   const mat = matiereHeaderLabel(o.matiere);
 
   const host = document.createElement('div');
@@ -486,11 +513,14 @@ export function printCours(
   header.textContent = [mat, naturalTitle].filter(Boolean).join(' · ') || 'Cours';
 
   const body = document.createElement('div');
-  body.className = 'cours-pdf-body md-preview';
+  body.className = 'cours-pdf-body md-preview pdf-cours-doc';
+  body.dataset.annotation = annotationMode;
+  body.dataset.paper = paper;
   renderMarkdownPreview(body, o.md, {
     matiere: o.matiere,
     hidePageMarkers: true,
     wikipediaLinks: false,
+    maskForPrint,
   });
 
   host.append(header, body);

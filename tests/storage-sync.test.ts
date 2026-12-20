@@ -79,7 +79,7 @@ describe('settings', () => {
     expect(s.themeOverrides).toEqual({});
     expect(s.geminiKey).toBe('');
     expect(s.githubToken).toBe('');
-    expect(s.model).toBe('gemini-3.8-flash');
+    expect(s.model).toBe('gemini-helium');
 
     saveSettings({ owner: 'moi', repo: 'Fiches', maxPerDay: 40 });
     expect(getSettings()).toMatchObject({ owner: 'moi', repo: 'Fiches', maxPerDay: 40, maxPerMinute: 5 });
@@ -487,6 +487,35 @@ describe('Mode local (CorpusStore) & Sauvegarde sans clés privées', () => {
 
     const corpus2 = new CorpusStore(db2, null);
     expect(await corpus2.deleteLocalFile(fichePath)).toBe(true);
+
+    // Rejette les clés de pollution de prototype, chemins hors corpus et réglages CSS/SVG malveillants
+    const malicious = JSON.stringify({
+      schema: 'sequentia-backup',
+      backup_version: 1,
+      exportedAt: '2026-12-01',
+      corpus: {
+        '../escape.json': { content: '{}', sha: 'x', updatedAt: 1 },
+        'arbitrary/key': { content: '{}', sha: 'x', updatedAt: 1 },
+        '__proto__': { content: '{}', sha: 'x', updatedAt: 1 },
+        'corpus/json/maths/valide.json': { content: '{}', sha: 'ok', updatedAt: 1 },
+      },
+      drafts: [],
+      customFonts: [{ id: '1', family: 'Bad";color:red', weight: '400', style: 'normal', fileName: 'x.ttf', dataB64: 'not!b64!', addedAt: 1 }],
+      styleSettings: {
+        theme: 'invalid-theme',
+        appLogo: { mode: 'image', texte: 'x', style: 'italique', monogramme: 'sigma', taille: 24, imageDataUrl: 'javascript:alert(1)' },
+        ficheCouleurs: { preset: 'perso', custom: { titre: 'url(evil)', sousTitre: '#223344', logo: '#000' } },
+      },
+    });
+    const db3 = await openDb();
+    const resMal = await restoreBackup(db3, malicious);
+    expect(resMal.fiches).toBe(1);
+    expect(resMal.fonts).toBe(0);
+    const storedCorpus = await db3.get('sequentia.corpus') as Record<string, unknown>;
+    expect(Object.keys(storedCorpus)).toEqual(['corpus/json/maths/valide.json']);
+    expect(getSettings().appLogo.mode).toBe('texte');
+    expect(getSettings().appLogo.imageDataUrl).toBeUndefined();
+    expect(getSettings().ficheCouleurs.custom.titre).toBe('#DD0033');
   });
 });
 

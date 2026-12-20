@@ -1,9 +1,11 @@
 import { toBase64 } from '../bytes';
+import { TruncatedError } from '../errors';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import type { Problem } from '../types';
 import { checkMarkdown } from './checks';
 import type { Lot } from './chunk';
 import { captureCoursRenderSnapshot, type RenderedPageImage } from './renderSnapshot';
+import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
 import { MAX_INLINE_BYTES } from './transcribe';
 import { pageMarkers } from './verify';
 
@@ -127,20 +129,134 @@ export function pickIllisibleLots(md: string, lots: Lot[], maxLots = 2): Lot[] {
   return chosen;
 }
 
-/** Vérifie que l'auto-correction IA n'a ni tronqué le cours ni supprimé de repères `<!-- page N -->`. */
+/** Vérifie que l'auto-correction IA n'a ni tronqué le cours ni supprimé de repères `<!-- page N -->` ou sections. */
 export function shouldAcceptRepairedMarkdown(beforeMd: string, afterMd: string): boolean {
   const afterTrim = afterMd.trim();
   if (!afterTrim) return false;
   const beforeLen = beforeMd.replace(/\s+/g, '').length;
   const afterLen = afterTrim.replace(/\s+/g, '').length;
-  if (beforeLen > 120 && afterLen < beforeLen * 0.45) return false;
+  const minRatio = beforeLen > 240 ? 0.78 : 0.45;
+  if (beforeLen > 120 && afterLen < beforeLen * minRatio) return false;
 
   const beforePages = [...new Set(pageMarkers(beforeMd))];
   if (beforePages.length >= 2) {
     const afterPages = new Set(pageMarkers(afterTrim));
     if (beforePages.some((p) => !afterPages.has(p))) return false;
   }
+
+  const beforeHeadings = (beforeMd.match(/^##\s+\S/gm) ?? []).length;
+  if (beforeHeadings >= 4) {
+    const afterHeadings = (afterTrim.match(/^##\s+\S/gm) ?? []).length;
+    if (afterHeadings < Math.ceil(beforeHeadings * 0.65)) return false;
+  }
+
   return true;
+}
+
+/**
+ * Découpe un long cours Markdown en tronçons inférieurs à `maxChars` sans jamais couper
+ * à l'intérieur d'un bloc de code (```) ou d'équations ($$...$$).
+ */
+export function splitCoursIntoChunks(md: string, maxChars = 9000): string[] {
+  const normalized = md.replace(/\r\n/g, '\n');
+  if (normalized.length <= maxChars) return [normalized];
+
+  const lines = normalized.split('\n');
+  const blocks: string[] = [];
+  let buf: string[] = [];
+  let inCode = false;
+  let inMath = false;
+
+  const flush = () => {
+    if (buf.length) {
+      blocks.push(buf.join('\n'));
+      buf = [];
+    }
+  };
+
+  for (const line of lines) {
+    const t = line.trim();
+    const isCodeFence = t.startsWith('```');
+    const isDisplayMathFence = !inCode && t === '$$';
+    const isBoundary =
+      !inCode &&
+      !inMath &&
+      buf.length > 0 &&
+      (/^<!--\s*page\s+\d+\s*-->$/i.test(t) || /^##\s+\S/.test(t));
+
+    if (isBoundary) {
+      flush();
+    }
+
+    buf.push(line);
+
+    if (isCodeFence) {
+      inCode = !inCode;
+    } else if (isDisplayMathFence) {
+      inMath = !inMath;
+    } else if (!inCode && t.startsWith('$$') && t.endsWith('$$') && t.length > 4) {
+      // Bloc $$...$$ sur une seule ligne : ne bascule pas inMath
+    } else if (!inCode && t.includes('$$')) {
+      const count = (t.match(/\$\$/g) ?? []).length;
+      if (count % 2 === 1) inMath = !inMath;
+    }
+  }
+  flush();
+
+  // Si un bloc dépasse encore maxChars, sous-découpe sur les lignes vides hors code/maths
+  const sizedBlocks: string[] = [];
+  for (const block of blocks) {
+    if (block.length <= maxChars) {
+      sizedBlocks.push(block);
+      continue;
+    }
+    const subLines = block.split('\n');
+    let subBuf: string[] = [];
+    let subInCode = false;
+    let subInMath = false;
+    for (const line of subLines) {
+      const t = line.trim();
+      const canSplitHere = !subInCode && !subInMath && t === '' && subBuf.join('\n').length >= maxChars * 0.6;
+      subBuf.push(line);
+      if (t.startsWith('```')) subInCode = !subInCode;
+      else if (!subInCode && t === '$$') subInMath = !subInMath;
+      else if (!subInCode && t.includes('$$')) {
+        const count = (t.match(/\$\$/g) ?? []).length;
+        if (count % 2 === 1) subInMath = !subInMath;
+      }
+      if (canSplitHere) {
+        sizedBlocks.push(subBuf.join('\n'));
+        subBuf = [];
+      }
+    }
+    if (subBuf.length) sizedBlocks.push(subBuf.join('\n'));
+  }
+
+  const chunks: string[] = [];
+  let cur = '';
+  for (const b of sizedBlocks) {
+    if (!cur) {
+      cur = b;
+    } else if (cur.length + 1 + b.length <= maxChars) {
+      cur += `\n${b}`;
+    } else {
+      chunks.push(cur);
+      cur = b;
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks;
+}
+
+function cleanGeminiMarkdownResponse(text: string): string {
+  const stripped = text
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+  const { cleanMd, candidates } = extractAbbreviationCandidates(stripped);
+  if (candidates.length) queuePendingCandidates(candidates);
+  return cleanMd;
 }
 
 const HUMANITIES_MATIERES = new Set([
@@ -194,7 +310,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
     isHumanities
       ? '3. TYPOGRAPHIE & UNITÉS : ne mets JAMAIS des montants ou mots ordinaires (`4000 €`, dates, pourcentages) entre délimiteurs LaTeX `$...$` ; réserve `$...$` uniquement à d’éventuelles notations formelles et supprime tout `\\text{...}` hors maths.'
       : '3. FORMULES & LATEX : corrige toutes les erreurs de syntaxe LaTeX / KaTeX (délimiteurs $...$ / $$...$$, accolades manquantes, commandes inconnues ; supprime les `\\text{...}` hors des `$`, sans entourer des mots ou prix courants comme `€` dans `$...$`) sans modifier le sens des équations.',
-    '4. STRUCTURE & REPÈRES : supprime les lignes parasites du type `de 15 à 15`, assure la présence d’un titre principal `# Chapitre`, harmonise les transitions entre lots et conserve tous les repères `<!-- page N -->` existants sans couper les phrases.',
+    '4. STRUCTURE & PLAN STRICT : supprime les lignes parasites du type `de 15 à 15`, assure la hiérarchie exacte `# Chapitre`, `## I. Grande partie`, `### A. Sous-partie`, `#### 1. Sous-section` sans déplacer ni fusionner les parties, préserve la numérotation des définitions/théorèmes et conserve tous les repères `<!-- page N -->` existants sans couper les phrases.',
     '5. SCHÉMAS & NOTES : préserve et améliore au besoin les schémas sous forme de blocs ```circuit { ... }```, ```graphe { ... }```, `[Figure : description précise]` ou `[Note en marge : ...]`.',
   ];
 
@@ -211,6 +327,9 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
   }
 
   parts.push(targets.join('\n'));
+
+  const glossaryBlock = formatGlossaryForPrompt(loadGlossary());
+  if (glossaryBlock) parts.push(glossaryBlock);
 
   if (o.problems?.length) {
     parts.push(`=== PROBLÈMES DÉTECTÉS AUTOMATIQUEMENT SUR LE RENDU FINAL ===\n${o.problems.map((p) => `- [${p.code}] ${p.message}`).join('\n')}`);
@@ -233,8 +352,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
   return parts.join('\n\n');
 }
 
-/** Répare et enrichit un cours via Gemini en joignant les lots sources, la copie PNG du rendu final et les manuels de référence. */
-export async function repairCoursWithGemini(
+async function runSingleRepairCall(
   o: CoursRepairOptions & {
     cfg: RobustCfg;
     sourceLots?: Lot[];
@@ -273,11 +391,76 @@ export async function repairCoursWithGemini(
     generationConfig: { temperature: 0.15, responseMimeType: 'text/plain' },
   });
 
-  return r.text
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*\n?/i, '')
-    .replace(/\n?```\s*$/, '')
-    .trim();
+  if (r.finishReason === 'MAX_TOKENS') {
+    throw new TruncatedError('Réponse tronquée par Gemini lors de la réparation du cours.');
+  }
+
+  return cleanGeminiMarkdownResponse(r.text);
+}
+
+const CHUNK_REPAIR_THRESHOLD = 9500;
+
+/** Répare et enrichit un cours via Gemini en joignant les lots sources, la copie PNG du rendu final et les manuels de référence. */
+export async function repairCoursWithGemini(
+  o: CoursRepairOptions & {
+    cfg: RobustCfg;
+    sourceLots?: Lot[];
+    referenceFiles?: { mime: string; data: Uint8Array }[];
+    renderedImages?: { mime: string; data: Uint8Array; page?: number }[];
+  },
+): Promise<string> {
+  const chunks = o.md.length > CHUNK_REPAIR_THRESHOLD ? splitCoursIntoChunks(o.md, 9000) : [o.md];
+  if (chunks.length <= 1) {
+    return runSingleRepairCall(o);
+  }
+
+  const outChunks: string[] = [];
+  let truncatedCount = 0;
+
+  for (let idx = 0; idx < chunks.length; idx++) {
+    const chunk = chunks[idx];
+    const chunkPages = new Set(pageMarkers(chunk));
+    const chunkLots = chunkPages.size
+      ? (o.sourceLots ?? []).filter((l) => {
+          for (let p = l.fromPage; p <= l.toPage; p++) {
+            if (chunkPages.has(p)) return true;
+          }
+          return false;
+        })
+      : idx === 0
+        ? o.sourceLots
+        : undefined;
+
+    try {
+      const candidate = await runSingleRepairCall({
+        ...o,
+        md: chunk,
+        sourceLots: chunkLots,
+        renderedImages: idx === 0 ? o.renderedImages : undefined,
+        referenceFiles: idx === 0 ? o.referenceFiles : undefined,
+        userInstruction: [
+          `Partie ${idx + 1}/${chunks.length} d'un long cours : ne réécris que ce tronçon sans ajouter de titre # si absent.`,
+          o.userInstruction?.trim(),
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+      outChunks.push(shouldAcceptRepairedMarkdown(chunk, candidate) ? candidate : chunk);
+    } catch (e) {
+      if (e instanceof TruncatedError) {
+        truncatedCount++;
+        outChunks.push(chunk);
+      } else {
+        throw e;
+      }
+    }
+  }
+
+  if (truncatedCount === chunks.length) {
+    throw new TruncatedError('Réponse tronquée par Gemini sur tous les tronçons du cours.');
+  }
+
+  return outChunks.join('\n\n').trim();
 }
 
 export type PostScanAuditResult = {
@@ -477,6 +660,51 @@ export type PdfLayoutOptimizationResult = {
   snapshotCount: number;
 };
 
+async function runSingleLayoutCall(o: {
+  cfg: RobustCfg;
+  md: string;
+  title?: string;
+  matiere?: string;
+  niveau?: string;
+  pageCount: number;
+  problems: Problem[];
+  userInstruction?: string;
+  renderedImages: RenderedPageImage[];
+}): Promise<string> {
+  const parts: unknown[] = [];
+  let totalBytes = 0;
+
+  for (const img of o.renderedImages) {
+    if (totalBytes + img.data.byteLength > MAX_INLINE_BYTES) break;
+    totalBytes += img.data.byteLength;
+    parts.push({ inlineData: { mimeType: img.mime, data: toBase64(img.data) } });
+  }
+
+  parts.push({
+    text: buildPdfLayoutPrompt({
+      md: o.md,
+      title: o.title,
+      matiere: o.matiere,
+      niveau: o.niveau,
+      pageCount: o.pageCount,
+      problems: o.problems,
+      userInstruction: o.userInstruction,
+      hasRenderedImages: o.renderedImages.length > 0,
+    }),
+  });
+
+  const res = await robustPost(o.cfg, {
+    contents: [{ role: 'user', parts }],
+    generationConfig: { temperature: 0.15, responseMimeType: 'text/plain' },
+  });
+
+  if (res.finishReason === 'MAX_TOKENS') {
+    throw new TruncatedError('Réponse tronquée par Gemini lors de la mise en page PDF.');
+  }
+
+  return cleanGeminiMarkdownResponse(res.text);
+}
+
 /**
  * Appel IA dédié à la mise en page PDF A4 d'un cours :
  * capture la pagination A4 actuelle (PNG + métriques DOM), demande à Gemini de rééquilibrer
@@ -501,17 +729,12 @@ export async function optimizeCoursLayoutForPdf(o: {
     ((md) => captureCoursRenderSnapshot(md, { title: o.title, matiere: o.matiere, maxPages: 5 }));
 
   const beforeSnap = await capture(cleanedMd);
-  const parts: unknown[] = [];
-  let totalBytes = 0;
+  const chunks = cleanedMd.length > CHUNK_REPAIR_THRESHOLD ? splitCoursIntoChunks(cleanedMd, 9000) : [cleanedMd];
 
-  for (const img of beforeSnap.renderedImages) {
-    if (totalBytes + img.data.byteLength > MAX_INLINE_BYTES) break;
-    totalBytes += img.data.byteLength;
-    parts.push({ inlineData: { mimeType: img.mime, data: toBase64(img.data) } });
-  }
-
-  parts.push({
-    text: buildPdfLayoutPrompt({
+  let optimized: string;
+  if (chunks.length <= 1) {
+    optimized = await runSingleLayoutCall({
+      cfg: o.cfg,
       md: cleanedMd,
       title: o.title,
       matiere: o.matiere,
@@ -519,20 +742,45 @@ export async function optimizeCoursLayoutForPdf(o: {
       pageCount: beforeSnap.pageCount,
       problems: beforeSnap.problems,
       userInstruction: o.userInstruction,
-      hasRenderedImages: beforeSnap.renderedImages.length > 0,
-    }),
-  });
-
-  const res = await robustPost(o.cfg, {
-    contents: [{ role: 'user', parts }],
-    generationConfig: { temperature: 0.15, responseMimeType: 'text/plain' },
-  });
-
-  const optimized = res.text
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*\n?/i, '')
-    .replace(/\n?```\s*$/, '')
-    .trim();
+      renderedImages: beforeSnap.renderedImages,
+    });
+  } else {
+    const outChunks: string[] = [];
+    let truncatedCount = 0;
+    for (let idx = 0; idx < chunks.length; idx++) {
+      const chunk = chunks[idx];
+      try {
+        const candidate = await runSingleLayoutCall({
+          cfg: o.cfg,
+          md: chunk,
+          title: o.title,
+          matiere: o.matiere,
+          niveau: o.niveau,
+          pageCount: beforeSnap.pageCount,
+          problems: idx === 0 ? beforeSnap.problems : [],
+          userInstruction: [
+            `Partie ${idx + 1}/${chunks.length} : conserve exactement les limites de ce tronçon sans supprimer de notions.`,
+            o.userInstruction?.trim(),
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          renderedImages: idx === 0 ? beforeSnap.renderedImages : [],
+        });
+        outChunks.push(shouldAcceptRepairedMarkdown(chunk, candidate) ? candidate : chunk);
+      } catch (e) {
+        if (e instanceof TruncatedError) {
+          truncatedCount++;
+          outChunks.push(chunk);
+        } else {
+          throw e;
+        }
+      }
+    }
+    if (truncatedCount === chunks.length) {
+      throw new TruncatedError('Réponse tronquée par Gemini sur tous les tronçons de mise en page.');
+    }
+    optimized = outChunks.join('\n\n').trim();
+  }
 
   const accepted = shouldAcceptRepairedMarkdown(cleanedMd, optimized);
   const finalMd = accepted ? optimized : cleanedMd;

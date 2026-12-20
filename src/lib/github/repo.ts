@@ -26,10 +26,17 @@ export class GithubRepo {
   private async request(path: string, init: RequestInit = {}, accept = 'application/vnd.github+json'): Promise<Response> {
     let r: Response;
     try {
-      r = await this.fetchImpl(`https://api.github.com/repos/${this.owner}/${this.name}${path}`, {
-        ...init,
-        headers: { Authorization: `Bearer ${this.token}`, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28' },
-      });
+      r = await this.fetchImpl(
+        `https://api.github.com/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.name)}${path}`,
+        {
+          ...init,
+          headers: {
+            ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+            Accept: accept,
+            'X-GitHub-Api-Version': '2022-11-28',
+          },
+        },
+      );
     } catch {
       throw new NetworkError();
     }
@@ -77,6 +84,9 @@ export class GithubRepo {
    * Un seul commit : un seul déclenchement côté GitHub, et l'envoi est tout ou rien. Reprend si la branche a bougé entre-temps.
    */
   async commitFiles(branch: string, files: { path: string; b64: string }[], message: string): Promise<string> {
+    if (!branch || branch.startsWith('/') || branch.includes('..') || /[\u0000-\u0020~^:?*[\\]/.test(branch)) {
+      throw new ConflictError();
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         let head = await this.branchSha(branch);

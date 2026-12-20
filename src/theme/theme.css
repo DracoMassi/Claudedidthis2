@@ -11,9 +11,9 @@
   --ok-bg: #E3F0DC;
   --ok-text: #27500A;
   --text: #1B1B1B;
-  --font-titre: "Andaluz", "Inter Variable", Georgia, serif;
-  --font-corps: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
-  --font-section: "Melbourne", "Inter Variable", system-ui, sans-serif;
+  --font-titre: "Andaluz", "Source Serif 4 Variable", "Source Serif 4", Georgia, serif;
+  --font-corps: "IBM Plex Sans", "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
+  --font-section: "Melbourne", "IBM Plex Sans", "Inter Variable", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: var(--font-corps); color: var(--text); background: var(--page-bg); }
@@ -26,10 +26,8 @@ body { margin: 0; font-family: var(--font-corps); color: var(--text); background
 }
 .logo { font-family: var(--font-titre); font-style: italic; color: var(--logo); font-size: 22px; padding: 14px 0 6px; }
 .nav { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 12px; }
-.nav button { border: 0; border-radius: 999px; padding: 6px 12px; font-size: 14px; background: transparent; color: var(--accent-dark); cursor: pointer; }
-.nav button[aria-current="page"] { background: var(--accent); color: #fff; }
 .titre { font-family: var(--font-titre); color: var(--accent-text); font-size: 32px; margin: 8px 0 12px; }
-.card { background: var(--card); border: 0.5px solid var(--card-border); border-radius: 12px; padding: 12px 14px; }
+.card { background: var(--card); border: 0.5px solid var(--card-border); border-radius: 10px; padding: 12px 14px; }
 
 /* Charte des fiches : indépendante du thème et du mode de l'app (aucune variable du thème ici). */
 [data-fiche] { --f-rouge: #DD0033; --f-rouge-fonce: #B10029; --f-rose: #CB8593; --f-fond: #FFFFFF; --f-texte: #000000; --f-quad-op: 0; font-family: var(--f-font-corps, var(--font-corps)); color: var(--f-texte); }

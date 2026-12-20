@@ -10,12 +10,14 @@ import { buildPdfFromPngs, isBlankPixels, pageSizePt, verifyPdf } from '../src/l
 import { MAX_PIXELS, exportPng, isLikelyBlank, pickScale } from '../src/lib/export/png';
 import { loadFonts, parseFontFile } from '../src/lib/github/fonts';
 import { FORMATS } from '../src/lib/render/formats';
+import { parseProfileJson, resolveLayout, sanitizeLogoDataUrl } from '../src/lib/render/layout';
 import { DEFAULT_PALETTE, PRESETS, applyPalette, normalizeHex, paletteWarnings, resolvePalette } from '../src/lib/render/palette';
 import { checkOverflow, renderFiche } from '../src/lib/render/renderFiche';
 import { renderRich } from '../src/lib/render/rich';
 import { sanitizeSvg } from '../src/lib/render/sanitizeSvg';
 import { DEFAULT_STYLE } from '../src/lib/render/style';
-import { fontStack, pct, resolveTypo, typoVars } from '../src/lib/render/typo';
+import { ensureFontsReady, preloadBundledFonts, trackFontLoad } from '../src/lib/render/fontsReady';
+import { POLICES_INTEGREES, fontStack, pct, resolveTypo, typoVars } from '../src/lib/render/typo';
 import type { Fiche } from '../src/lib/types';
 import { fitScale } from '../src/ui/FitPreview';
 
@@ -35,17 +37,50 @@ describe('renderRich, sanitizeSvg, renderFiche, checkOverflow & formats', () => 
     const errors: string[] = [];
     renderRich('$\\dd x$ $\\e^{x}$ $\\R$ $\\inte{1}{n}$ $\\abs{x}$ $\\card(E)$ $\\i$ $\\eps$', errors);
     expect(errors).toEqual([]);
+    const escapedErrs: string[] = [];
+    const frag = renderRich('Prix : 5 \\$ ou 10 \\$, puis $x^2$.', escapedErrs);
+    expect(escapedErrs).toEqual([]);
+    expect(frag.textContent).toContain('Prix : 5 $ ou 10 $, puis');
     const bad: string[] = [];
     renderRich('$\\commandeinconnue{x}$', bad);
     expect(bad.join(' ')).toContain('Undefined control sequence');
   });
 
-  it('sanitizeSvg retire script, foreignObject et attributs on*', () => {
+  it('sanitizeSvg retire script, foreignObject, SMIL animate, CSS url(), liens externes et attributs on* obfusqués', () => {
     const out = sanitizeSvg(
-      "<svg xmlns='http://www.w3.org/2000/svg' onload='x()'><script>alert(1)</script><foreignObject><div/></foreignObject><circle cx='5' cy='5' r='4' onclick='y()'/></svg>",
+      "<svg xmlns='http://www.w3.org/2000/svg' onload='x()'><script>alert(1)</script><foreignObject><div/></foreignObject><animate attributeName='href' to='javascript:alert(1)'/><set attributeName='onmouseover' to='alert(1)'/><a href='java&#x09;script:alert(1)'><text>x</text></a><use href='https://evil.example/a.svg#x'/><use href='#local-def'/><image href='https://evil.example/track.png'/><circle cx='5' cy='5' r='4' style='fill:url(javascript:alert(1))' onclick='y()'/></svg>",
     );
-    expect(out).not.toMatch(/script|foreignObject|onload|onclick/i);
+    expect(out).not.toMatch(/script|foreignObject|animate|set\b|onload|onclick|javascript:|evil\.example|url\(/i);
+    expect(out).toContain('#local-def');
     expect(out).toContain('circle');
+  });
+
+  it('sanitizeLogoDataUrl et parseProfileJson assainissent SVG, data URLs et couleurs importées', () => {
+    const evilSvgB64 = btoa('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><circle cx="4" cy="4" r="2"/></svg>');
+    const cleanedB64 = sanitizeLogoDataUrl(`data:image/svg+xml;base64,${evilSvgB64}`);
+    expect(cleanedB64).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    expect(decodeURIComponent(cleanedB64)).not.toContain('script');
+    expect(decodeURIComponent(cleanedB64)).toContain('circle');
+
+    const utf8Logo = sanitizeLogoDataUrl('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%224%22%20height%3D%224%22%2F%3E%3C%2Fsvg%3E');
+    expect(utf8Logo).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
+    expect(resolveLayout({ logoImageDataUrl: utf8Logo }).logoImageDataUrl).toBe(utf8Logo);
+    expect(sanitizeLogoDataUrl('javascript:alert(1)')).toBe('');
+
+    const prof = parseProfileJson(
+      JSON.stringify({
+        name: 'Test',
+        couleurs: { preset: 'perso', custom: { titre: 'red;position:fixed', sousTitre: '#123', logo: '#000' } },
+        polices: { titre: 'Georgia', section: 'Arial', corps: 'Inter' },
+        tailles: { global: 999, titre: 100, section: 100, corps: 100 },
+        layout: { logoMode: 'image', logoImageDataUrl: 'javascript:alert(1)' },
+      }),
+    );
+    expect(prof).not.toBeNull();
+    expect(prof!.couleurs.custom.titre).toBe(DEFAULT_PALETTE.titre);
+    expect(prof!.couleurs.custom.sousTitre).toBe('#112233');
+    expect(prof!.tailles.global).toBe(150);
+    expect(prof!.layout.logoImageDataUrl).toBe('');
   });
 
   it('renderFiche rend v1.0/v1.1, remonte les erreurs KaTeX, pose les dimensions et gère checkOverflow', () => {
@@ -149,6 +184,90 @@ describe('polices, tailles et aperçu à l’échelle', () => {
     ajoutees.length = 0;
     await expect(loadFonts({ readBinary: vi.fn(async () => { throw new AuthError(); }) })).resolves.toEqual({ loaded: [], fallback: true });
     expect(ajoutees).toHaveLength(0);
+  });
+
+  it('polices intégrées, alias Variable et ensureFontsReady attendent le chargement complet', async () => {
+    expect(POLICES_INTEGREES).toEqual(['IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono']);
+    expect(fontStack('corps', 'Inter')).toContain('"Inter Variable"');
+    expect(fontStack('titre', 'Source Serif 4')).toContain('"Source Serif 4 Variable"');
+    expect(fontStack('corps', 'JetBrains Mono')).toContain('"JetBrains Mono Variable"');
+    expect(fontStack('titre', 'Andaluz')).toContain('"Source Serif 4 Variable"');
+    expect(fontStack('section', 'Melbourne')).toContain('"IBM Plex Sans"');
+
+    const load = vi.fn(async () => []);
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { load, ready: Promise.resolve() } });
+    preloadBundledFonts();
+    expect(load).toHaveBeenCalled();
+
+    let pendingResolved = false;
+    trackFontLoad(new Promise<void>((resolve) => setTimeout(() => { pendingResolved = true; resolve(); }, 15)));
+    await ensureFontsReady(500);
+    expect(pendingResolved).toBe(true);
+  });
+
+  it('syncRemoteFontsNow charge Andaluz/Melbourne après connexion GitHub/Drive et conserve le cache dans les sauvegardes', async () => {
+    localStorage.clear();
+    const { openDb } = await import('../src/lib/storage/db');
+    const { saveSettings } = await import('../src/lib/storage/settings');
+    const { REMOTE_FONTS_KEY, loadCustomFonts, saveRemoteFontCache } = await import('../src/lib/storage/fontsDb');
+    const { initFontLoader, resetFontSyncStateForTest } = await import('../src/lib/storage/fontSync');
+    const { createBackup, restoreBackup } = await import('../src/lib/storage/backup');
+    const { getAvailableFonts, setAvailableFonts } = await import('../src/lib/render/typo');
+
+    resetFontSyncStateForTest();
+    setAvailableFonts([]);
+    const db = await openDb();
+    const added: string[] = [];
+    class FakeFace { family: string; status = 'loaded'; constructor(f: string) { this.family = f; } async load() { return this; } }
+    vi.stubGlobal('FontFace', FakeFace);
+    Object.defineProperty(document, 'fonts', {
+      configurable: true,
+      value: {
+        add: (f: FakeFace) => added.push(f.family),
+        load: vi.fn(async () => []),
+        ready: Promise.resolve(),
+      },
+    });
+
+    // Préserve les polices déjà en cache lors d'une mise à jour partielle
+    await saveRemoteFontCache(db, [{ path: 'fonts/Custom.ttf', family: 'Custom', weight: '400', style: 'normal', data: new ArrayBuffer(4) }]);
+    await saveRemoteFontCache(db, [{ path: 'fonts/Andaluz-Regular.otf', family: 'Andaluz', weight: '400', style: 'normal', data: new ArrayBuffer(4) }]);
+    const cached = (await db.get(REMOTE_FONTS_KEY)) as { family: string }[];
+    expect(cached.map((c) => c.family).sort()).toEqual(['Andaluz', 'Custom']);
+
+    // Simule une restauration de coffre Drive / saisie GitHub après démarrage
+    const stop = initFontLoader(Promise.resolve(db));
+    await new Promise((r) => setTimeout(r, 20));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/git/trees/HEAD')) {
+        return new Response(JSON.stringify({
+          tree: [
+            { path: 'fonts/Andaluz-Regular.otf', type: 'blob', sha: '1' },
+            { path: 'fonts/melbourne.ttf', type: 'blob', sha: '2' },
+            { path: 'fonts/melbournebold.ttf', type: 'blob', sha: '3' },
+          ],
+        }), { status: 200 });
+      }
+      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
+    }));
+    saveSettings({ modeAvance: true, owner: 'moi', repo: 'Fiches', githubToken: 'tok' });
+    window.dispatchEvent(new Event('sequentia-settings-changed'));
+    await ensureFontsReady(800);
+    stop();
+
+    expect(getAvailableFonts()).toEqual(expect.arrayContaining(['Andaluz', 'Melbourne']));
+    expect(added).toEqual(expect.arrayContaining(['Andaluz', 'Melbourne']));
+
+    // Vérifie que la sauvegarde (y compris Drive) emporte bien Andaluz & Melbourne vers un autre appareil
+    const bundle = await createBackup(db);
+    expect(bundle.remoteFonts?.some((f) => f.family === 'Andaluz')).toBe(true);
+    expect(bundle.remoteFonts?.some((f) => f.family === 'Melbourne')).toBe(true);
+
+    setAvailableFonts([]);
+    const db2 = await openDb();
+    const res = await restoreBackup(db2, JSON.stringify(bundle));
+    expect(res.fonts).toBeGreaterThanOrEqual(2);
+    expect(await loadCustomFonts(db2)).toEqual(expect.arrayContaining(['Andaluz', 'Melbourne']));
   });
 
   it('fitScale : la page entière tient dans la largeur, jamais agrandie, jamais sous 20 %', () => {

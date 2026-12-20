@@ -118,6 +118,16 @@ describe('brouillons & Relire', () => {
     const bouton = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Utiliser dans Générer')!;
     await act(async () => { bouton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(JSON.stringify(onGenerateFrom.mock.calls[0][0])).toContain('Soit f continue sur [a, b].');
+
+    // Cocher la checklist sur ce brouillon puis basculer sur un autre brouillon doit réinitialiser les cases
+    const checks = [...host.querySelectorAll<HTMLInputElement>('.checklist input[type="checkbox"]')];
+    expect(checks.length).toBeGreaterThan(0);
+    await act(async () => { checks[0].click(); });
+    expect(host.querySelector<HTMLInputElement>('.checklist input[type="checkbox"]')!.checked).toBe(true);
+    const ok2 = draftFromJson(JSON.stringify({ ...fiche, meta: { ...fiche.meta, titre: 'Autre fiche' } }), 2000);
+    await db.putDraft(ok2);
+    await act(async () => { root.render(<Review repo={null} db={db} draft={ok2} path={null} />); });
+    expect(host.querySelector<HTMLInputElement>('.checklist input[type="checkbox"]')!.checked).toBe(false);
   });
 });
 
@@ -140,11 +150,15 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
   it('Settings : bascule modèle, couleurs et tailles de fiche', () => {
     act(() => root.render(<Settings />));
     const radios = () => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-    expect(radios()).toHaveLength(2);
-    expect(radios()[1].disabled).toBe(true);
+    expect(radios()).toHaveLength(3);
+    saveSettings({ modelSecours: '' });
+    act(() => { window.dispatchEvent(new Event('sequentia-settings-changed')); });
+    expect(radios()[2].disabled).toBe(true);
     saveSettings({ modelSecours: 'lite' });
     act(() => { window.dispatchEvent(new Event('sequentia-settings-changed')); });
-    expect(radios()[1].disabled).toBe(false);
+    expect(radios()[2].disabled).toBe(false);
+    click(radios()[2]);
+    expect(radios()[2].getAttribute('aria-checked')).toBe('true');
     click(radios()[1]);
     expect(radios()[1].getAttribute('aria-checked')).toBe('true');
     click(radios()[0]);
@@ -201,16 +215,79 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     const Library = (await import('../src/ui/Library')).default;
     act(() => root.render(<Settings />));
     expect(text()).not.toContain('Jeton GitHub');
-    const toggle = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const toggle = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest('label')?.textContent?.includes('Activer le mode avancé'),
+    )!;
     act(() => { toggle.click(); });
     expect(text()).toContain('Jeton GitHub');
     expect(getSettings().modeAvance).toBe(true);
+
+    // Filtre par catégorie dans Réglages
+    click(buttonByText('Clés & Google'));
+    expect(host.querySelector('.settings-fold')?.closest('[hidden]')).not.toBeNull();
+    click(buttonByText('Tout'));
 
     const db = await openDb();
     await act(async () => { root.render(<Library repo={null} db={db} />); });
     expect(text()).toContain('Charger un exemple de démonstration');
     await act(async () => { buttonByText('Charger un exemple de démonstration')?.click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    expect(text()).toContain('theoreme-des-valeurs-intermediaires');
+    const tviCard = host.querySelector('button.libcard[data-slug="theoreme-des-valeurs-intermediaires"]');
+    expect(tviCard?.textContent).toContain('Théorème des valeurs intermédiaires');
+
+    // Filtre Type dans Bibliothèque
+    click(buttonByText('Cours'));
+    expect(host.querySelector('button.libcard[data-slug="theoreme-des-valeurs-intermediaires"]')).toBeNull();
+    expect(host.querySelector('button.libcard[data-slug="continuite-et-tvi-exemple"]')).not.toBeNull();
+  });
+
+  it('Barre de navigation : une seule pastille rouge glisse latéralement sur l’onglet actif sans suivi au survol', async () => {
+    const themeCss = readFileSync('src/theme/theme.css', 'utf8');
+    const appleCss = readFileSync('src/theme/apple.css', 'utf8');
+    expect(themeCss).not.toMatch(/\.nav\s+button\[aria-current="page"\]/);
+    expect(themeCss).not.toMatch(/\.nav\s+button\s*\{/);
+    expect(appleCss).toMatch(/\.nav\s+button\s*\{[^}]*background:\s*var\(--b\);\s*color:\s*var\(--f\);/s);
+    expect(appleCss).not.toContain('data-hovered');
+    expect(appleCss).not.toContain('data-hovering');
+
+    const App = (await import('../src/App')).default;
+    await act(async () => { root.render(<App />); });
+    const nav = host.querySelector<HTMLElement>('nav.nav')!;
+    const buttons = [...nav.querySelectorAll<HTMLButtonElement>('button')];
+    expect(buttons.length).toBe(6);
+
+    buttons.forEach((btn, idx) => {
+      Object.defineProperty(btn, 'offsetParent', { configurable: true, value: nav });
+      Object.defineProperty(btn, 'offsetLeft', { configurable: true, value: idx * 100 + 10 });
+      Object.defineProperty(btn, 'offsetWidth', { configurable: true, value: 80 + idx * 10 });
+      btn.getBoundingClientRect = () => ({ left: idx * 100 + 10, right: idx * 100 + 90 + idx * 10, top: 6, bottom: 38, width: 80 + idx * 10, height: 32, x: idx * 100 + 10, y: 6, toJSON: () => ({}) });
+    });
+    nav.getBoundingClientRect = () => ({ left: 0, right: 800, top: 0, bottom: 44, width: 800, height: 44, x: 0, y: 0, toJSON: () => ({}) });
+
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
+    const indicator = nav.querySelector<HTMLElement>('.nav-indicator')!;
+    expect(nav.getAttribute('data-measured')).toBe('1');
+    expect(indicator.style.transform).toBe('translate3d(10px, 0, 0)');
+    expect(indicator.style.width).toBe('80px');
+
+    // Survol d'un onglet inactif : la pastille reste sur l'onglet actif
+    await act(async () => {
+      buttons[2].dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 250 }));
+    });
+    expect(indicator.style.transform).toBe('translate3d(10px, 0, 0)');
+    expect(buttons[0].getAttribute('aria-current')).toBe('page');
+
+    // Clic sur le 3e onglet (Bibliothèque) : la pastille glisse latéralement vers lui
+    await act(async () => { buttons[2].click(); });
+    expect(buttons[2].getAttribute('aria-current')).toBe('page');
+    expect(indicator.style.transform).toBe('translate3d(210px, 0, 0)');
+    expect(indicator.style.width).toBe('100px');
+
+    // Clic sur le 4e onglet (Khôlles & TD) : la pastille glisse vers Khôlles & TD
+    await act(async () => { buttons[3].click(); });
+    expect(buttons[3].getAttribute('aria-current')).toBe('page');
+    expect(indicator.style.transform).toBe('translate3d(310px, 0, 0)');
+    expect(indicator.style.width).toBe('110px');
   });
 });
+

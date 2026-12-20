@@ -181,6 +181,8 @@ export function warpPerspectivePixels(
 /**
  * Détecte heuristiquement les 4 coins d'une feuille claire sur un fond contrasté
  * à partir d'une carte de luminance réduite (`w × h`).
+ * Isole le fond extérieur par propagation depuis les bords (flood-fill) afin que les lettres
+ * ou ombres internes sur le papier ne soient jamais confondues avec le bord de la feuille.
  */
 export function detectCornersFromLuma(luma: Float32Array, w: number, h: number): ScanQuad {
   const fallback: ScanQuad = [
@@ -218,44 +220,93 @@ export function detectCornersFromLuma(luma: Float32Array, w: number, h: number):
   }
 
   const threshold = borderMean + (centerMean - borderMean) * 0.45;
-  const targets: [number, number][] = [
-    [0, 0],
-    [w - 1, 0],
-    [w - 1, h - 1],
-    [0, h - 1],
-  ];
-  const bestDist = [Infinity, Infinity, Infinity, Infinity];
-  const bestPt: NormalizedPoint[] = [...fallback];
+  const total = w * h;
 
+  // Flood-fill du fond sombre depuis les 4 bords de l'image pour ignorer l'encre interne
+  const isBg = new Uint8Array(total);
+  const queue = new Int32Array(total);
+  let qHead = 0;
+  let qTail = 0;
+  const pushBg = (idx: number) => {
+    if (isBg[idx] || luma[idx] >= threshold) return;
+    isBg[idx] = 1;
+    queue[qTail++] = idx;
+  };
+  for (let x = 0; x < w; x++) {
+    pushBg(x);
+    pushBg((h - 1) * w + x);
+  }
   for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const val = luma[y * w + x];
-      if (val < threshold) continue;
-      // Vérifie que c'est bien proche d'un bord de la feuille (voisinage pas tout uniforme)
-      const left = luma[y * w + (x - 1)];
-      const right = luma[y * w + (x + 1)];
-      const top = luma[(y - 1) * w + x];
-      const bot = luma[(y + 1) * w + x];
-      const isPageEdge = left < threshold || right < threshold || top < threshold || bot < threshold;
-      if (!isPageEdge) continue;
+    pushBg(y * w);
+    pushBg(y * w + (w - 1));
+  }
+  while (qHead < qTail) {
+    const idx = queue[qHead++];
+    const x = idx % w;
+    const y = (idx - x) / w;
+    if (x > 0) pushBg(idx - 1);
+    if (x + 1 < w) pushBg(idx + 1);
+    if (y > 0) pushBg(idx - w);
+    if (y + 1 < h) pushBg(idx + w);
+  }
 
-      for (let k = 0; k < 4; k++) {
-        const dx = x - targets[k][0];
-        const dy = y - targets[k][1];
-        const d2 = dx * dx + dy * dy;
-        if (d2 < bestDist[k]) {
-          bestDist[k] = d2;
-          bestPt[k] = {
-            x: clamp01(x / (w - 1)),
-            y: clamp01(y / (h - 1)),
-          };
-        }
+  // Projection extrémale (x+y, x-y) sur les pixels de la feuille contigus au fond (ou aux bords)
+  let minSum = Infinity;
+  let maxDiff = -Infinity;
+  let maxSum = -Infinity;
+  let minDiff = Infinity;
+  const pts: NormalizedPoint[] = [...fallback];
+  let edgeCount = 0;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (isBg[idx] || luma[idx] < threshold) continue;
+      const touchesBg =
+        x === 0 ||
+        x === w - 1 ||
+        y === 0 ||
+        y === h - 1 ||
+        isBg[idx - 1] === 1 ||
+        isBg[idx + 1] === 1 ||
+        isBg[idx - w] === 1 ||
+        isBg[idx + w] === 1;
+      if (!touchesBg) continue;
+      edgeCount++;
+
+      const sum = x + y;
+      const diff = x - y;
+      const nx = clamp01(x / (w - 1));
+      const ny = clamp01(y / (h - 1));
+      if (sum < minSum) {
+        minSum = sum;
+        pts[0] = { x: nx, y: ny };
+      }
+      if (diff > maxDiff) {
+        maxDiff = diff;
+        pts[1] = { x: nx, y: ny };
+      }
+      if (sum > maxSum) {
+        maxSum = sum;
+        pts[2] = { x: nx, y: ny };
+      }
+      if (diff < minDiff) {
+        minDiff = diff;
+        pts[3] = { x: nx, y: ny };
       }
     }
   }
 
-  if (bestDist.some((d) => !Number.isFinite(d))) return fallback;
-  return [bestPt[0], bestPt[1], bestPt[2], bestPt[3]];
+  if (edgeCount < 8) return fallback;
+  // Vérifie une aire minimale (formule du lacet) pour rejeter les détections dégénérées
+  const area2 = Math.abs(
+    pts[0].x * pts[1].y - pts[1].x * pts[0].y +
+    pts[1].x * pts[2].y - pts[2].x * pts[1].y +
+    pts[2].x * pts[3].y - pts[3].x * pts[2].y +
+    pts[3].x * pts[0].y - pts[0].x * pts[3].y,
+  );
+  if (area2 < 0.16) return fallback;
+  return [pts[0], pts[1], pts[2], pts[3]];
 }
 
 async function drawRotatedImage(
@@ -329,6 +380,159 @@ export async function prepareCropPreview(
   return { dataUrl, detectedQuad: detectCornersFromLuma(luma, sw, sh) };
 }
 
+function estimateLocalBackground(
+  luma: Float32Array,
+  w: number,
+  h: number,
+  globalHi: number,
+): { grid: Float32Array; cols: number; rows: number } {
+  const cols = Math.min(16, Math.max(4, Math.floor(w / 10)));
+  const rows = Math.min(16, Math.max(4, Math.floor(h / 10)));
+  const raw = new Float32Array(cols * rows);
+  const minFloor = Math.max(48, globalHi * 0.28);
+
+  for (let gy = 0; gy < rows; gy++) {
+    const y0 = Math.floor((gy * h) / rows);
+    const y1 = Math.max(y0 + 1, Math.floor(((gy + 1) * h) / rows));
+    const stepY = Math.max(1, Math.floor((y1 - y0) / 10));
+    for (let gx = 0; gx < cols; gx++) {
+      const x0 = Math.floor((gx * w) / cols);
+      const x1 = Math.max(x0 + 1, Math.floor(((gx + 1) * w) / cols));
+      const stepX = Math.max(1, Math.floor((x1 - x0) / 10));
+      const samples: number[] = [];
+      for (let y = y0; y < y1; y += stepY) {
+        const rowOff = y * w;
+        for (let x = x0; x < x1; x += stepX) {
+          samples.push(luma[rowOff + x]);
+        }
+      }
+      samples.sort((a, b) => a - b);
+      const bg = samples[Math.floor(samples.length * 0.88)] ?? globalHi;
+      raw[gy * cols + gx] = Math.max(minFloor, bg);
+    }
+  }
+
+  // Lissage 3x3 avec seuil de bord : adoucit les dégradés sans faire baver la zone éclairée dans l'ombre
+  const grid = new Float32Array(cols * rows);
+  for (let gy = 0; gy < rows; gy++) {
+    for (let gx = 0; gx < cols; gx++) {
+      const center = raw[gy * cols + gx];
+      let sum = 0;
+      let weightSum = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = gy + dy;
+        if (ny < 0 || ny >= rows) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = gx + dx;
+          if (nx < 0 || nx >= cols) continue;
+          const val = raw[ny * cols + nx];
+          if (Math.abs(val - center) > 45) continue;
+          const wt = dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1;
+          sum += val * wt;
+          weightSum += wt;
+        }
+      }
+      grid[gy * cols + gx] = weightSum > 0 ? sum / weightSum : center;
+    }
+  }
+
+  return { grid, cols, rows };
+}
+
+function sampleGridBilinear(
+  grid: Float32Array,
+  cols: number,
+  rows: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): number {
+  const fx = ((x + 0.5) / Math.max(1, w)) * cols - 0.5;
+  const fy = ((y + 0.5) / Math.max(1, h)) * rows - 0.5;
+  const x0 = Math.max(0, Math.min(cols - 1, Math.floor(fx)));
+  const y0 = Math.max(0, Math.min(rows - 1, Math.floor(fy)));
+  const x1 = Math.min(cols - 1, x0 + 1);
+  const y1 = Math.min(rows - 1, y0 + 1);
+  const tx = Math.max(0, Math.min(1, fx - x0));
+  const ty = Math.max(0, Math.min(1, fy - y0));
+
+  const c00 = grid[y0 * cols + x0];
+  const c10 = grid[y0 * cols + x1];
+  const c01 = grid[y1 * cols + x0];
+  const c11 = grid[y1 * cols + x1];
+  return c00 * (1 - tx) * (1 - ty) + c10 * tx * (1 - ty) + c01 * (1 - tx) * ty + c11 * tx * ty;
+}
+
+/**
+ * Applique en place le filtre scanner (« net », « tableau », « couleur ») sur un buffer RGBA,
+ * avec compensation locale des ombres portées (éclairage irrégulier).
+ */
+export function applyScanFilterPixels(
+  d: Uint8ClampedArray,
+  w: number,
+  h: number,
+  filter: ScanFilter,
+): void {
+  if (filter === 'original' || w <= 0 || h <= 0) return;
+
+  const totalPx = w * h;
+  const luma = new Float32Array(totalPx);
+  const lumSample: number[] = [];
+  const sampleStride = Math.max(1, Math.floor(totalPx / 4000));
+
+  for (let p = 0; p < totalPx; p++) {
+    const i = p * 4;
+    const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    luma[p] = g;
+    if (p % sampleStride === 0) lumSample.push(g);
+  }
+
+  lumSample.sort((a, b) => a - b);
+  const lo = lumSample[Math.floor(lumSample.length * 0.06)] ?? 25;
+  const hi = lumSample[Math.floor(lumSample.length * 0.88)] ?? 230;
+  const globalSpan = Math.max(45, hi - lo);
+  const { grid, cols, rows } = estimateLocalBackground(luma, w, h, hi);
+
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = rowOff + x;
+      const i = p * 4;
+      const g = luma[p];
+      const localBg = sampleGridBilinear(grid, cols, rows, x, y, w, h);
+
+      if (filter === 'net') {
+        const localLo = Math.min(lo, localBg * 0.45);
+        const shadeSpan = Math.max(35, localBg - localLo);
+        let norm = ((g - localLo) / shadeSpan) * 255;
+        // Courbe en S douce qui blanchit le papier même sous une ombre tout en gardant l'encre nette
+        norm = norm > 185 ? 255 : norm < 70 ? norm * 0.55 : ((norm - 70) / 115) * 215 + 35;
+        const b = clampByte(norm);
+        d[i] = b;
+        d[i + 1] = b;
+        d[i + 2] = b;
+      } else if (filter === 'tableau') {
+        // Compensation d'éclairage par canal en préservant les couleurs d'encre / tableau
+        const localLo = Math.min(lo, localBg * 0.4);
+        const factor = 250 / Math.max(40, localBg - localLo);
+        d[i] = clampByte((d[i] - localLo) * factor * 1.04);
+        d[i + 1] = clampByte((d[i + 1] - localLo) * factor * 1.04);
+        d[i + 2] = clampByte((d[i + 2] - localLo) * factor * 1.04);
+      } else {
+        const blendedBg = hi * 0.4 + localBg * 0.6;
+        const factor = 250 / Math.max(45, blendedBg - lo * 0.7);
+        const offset = lo * 0.7;
+        const globalFactor = 250 / globalSpan;
+        const f = factor * 0.65 + globalFactor * 0.35;
+        d[i] = clampByte((d[i] - offset) * f);
+        d[i + 1] = clampByte((d[i + 1] - offset) * f);
+        d[i + 2] = clampByte((d[i + 2] - offset) * f);
+      }
+    }
+  }
+}
+
 /**
  * Applique rotation, redressement de perspective 4 coins (homographie), filtre d'amélioration
  * (« Scanner iPhone ») et compression intelligente.
@@ -382,41 +586,7 @@ export async function enhanceScanImage(
 
   if (opts.filter !== 'original') {
     const imgData = workCtx.getImageData(0, 0, workCanvas.width, workCanvas.height);
-    const d = imgData.data;
-
-    // Échantillonnage rapide pour estimer le blanc du papier (88e centile) et les ombres (6e centile)
-    const lumSample: number[] = [];
-    const step = Math.max(4, Math.floor(d.length / (4 * 4000)) * 4);
-    for (let i = 0; i + 2 < d.length; i += step) {
-      lumSample.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-    }
-    lumSample.sort((a, b) => a - b);
-    const lo = lumSample[Math.floor(lumSample.length * 0.06)] ?? 25;
-    const hi = lumSample[Math.floor(lumSample.length * 0.88)] ?? 230;
-    const span = Math.max(45, hi - lo);
-
-    for (let i = 0; i + 2 < d.length; i += 4) {
-      if (opts.filter === 'net') {
-        const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        let norm = ((g - lo) / span) * 255;
-        // Courbe en S douce qui blanchit le papier tout en gardant l'encre très nette
-        norm = norm > 185 ? 255 : norm < 70 ? norm * 0.55 : ((norm - 70) / 115) * 215 + 35;
-        const b = clampByte(norm);
-        d[i] = b;
-        d[i + 1] = b;
-        d[i + 2] = b;
-      } else if (opts.filter === 'tableau') {
-        const factor = 255 / span;
-        d[i] = clampByte((d[i] - lo) * factor * 1.08);
-        d[i + 1] = clampByte((d[i + 1] - lo) * factor * 1.08);
-        d[i + 2] = clampByte((d[i + 2] - lo) * factor * 1.08);
-      } else {
-        const factor = 250 / span;
-        d[i] = clampByte((d[i] - lo * 0.7) * factor);
-        d[i + 1] = clampByte((d[i + 1] - lo * 0.7) * factor);
-        d[i + 2] = clampByte((d[i + 2] - lo * 0.7) * factor);
-      }
-    }
+    applyScanFilterPixels(imgData.data, workCanvas.width, workCanvas.height, opts.filter);
     workCtx.putImageData(imgData, 0, 0);
   }
 

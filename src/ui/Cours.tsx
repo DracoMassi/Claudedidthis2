@@ -1,5 +1,3 @@
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   loadLastClassification,
@@ -11,7 +9,7 @@ import {
 import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
-import { extractCoursTitle, renderMarkdownPreview } from '../lib/cours/preview';
+import { extractCoursTitle, extractCoursToc, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
 import { ImportQueue, type LotInfo } from '../lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
 import {
@@ -26,14 +24,19 @@ import { saveCours } from '../lib/cours/save';
 import { verifyLot } from '../lib/cours/verify';
 import { ConflictError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
-import { modelsOf, type RobustCfg } from '../lib/gemini/robust';
+import { type RobustCfg } from '../lib/gemini/robust';
+import { resolveModelsForTask } from '../lib/gemini/router';
 import type { GithubRepo } from '../lib/github/repo';
 import { dismissJob } from '../lib/jobs/store';
 import { slugify } from '../lib/slug';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Problem } from '../lib/types';
+import AbbreviationBanner from './AbbreviationBanner';
+import ActionsMenu from './ActionsMenu';
+import AnnotationPdfBar from './AnnotationPdfBar';
 import AsyncButton from './AsyncButton';
+import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
 import DocumentScanner from './DocumentScanner';
 import DrivePickerPanel from './DrivePickerPanel';
 import { SelectField, TextArea, TextField } from './Field';
@@ -50,26 +53,27 @@ import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useJob } from './useJobs';
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-
 type Meta = Omit<CoursMeta, 'statut'>;
 export type CoursEditSeed = { path: string; sha?: string; meta: Meta; md: string };
 type View = { id: string | null; originalPath?: string; baseSha?: string; meta: Meta; md: string };
 type Row = { id: string; done: number; total: number; lots: LotInfo[]; meta?: Meta };
 
-const QUICK_INSERTS: { label: string; snippet: string }[] = [
+const PRIMARY_INSERTS: { label: string; snippet: string }[] = [
   { label: 'Théorème', snippet: '\n> **Théorème (Nom).** Soit $...$ alors $...$.\n' },
   { label: 'Définition', snippet: '\n> **Définition (Terme).** On appelle ... tout ...\n' },
   { label: 'Méthode', snippet: '\n> **Méthode.** Pour montrer que ..., procéder ainsi :\n> 1. ...\n> 2. ...\n' },
-  { label: 'Piège', snippet: '\n> **Piège.** Attention à ne pas confondre ...\n' },
-  { label: 'Propriété', snippet: '\n> **Propriété.** ...\n' },
-  { label: 'Exemple', snippet: '\n> **Exemple.** ...\n' },
-  { label: 'Formule $$', snippet: '\n$$\n\\begin{aligned}\n  ...\n\\end{aligned}\n$$\n' },
   {
     label: 'Schéma circuit',
     snippet:
       '\n```circuit\n{\n  "legende": "Filtre RC passe-bas",\n  "entree": "uₑ(t)",\n  "sortie": "uₛ(t)",\n  "composants": [\n    { "type": "R", "position": "serie", "label": "R" },\n    { "type": "C", "position": "parallele", "label": "C" }\n  ]\n}\n```\n',
   },
+];
+
+const MORE_INSERTS: { label: string; snippet: string }[] = [
+  { label: 'Propriété', snippet: '\n> **Propriété.** ...\n' },
+  { label: 'Exemple', snippet: '\n> **Exemple.** ...\n' },
+  { label: 'Piège', snippet: '\n> **Piège.** Attention à ne pas confondre ...\n' },
+  { label: 'Formule $$', snippet: '\n$$\n\\begin{aligned}\n  ...\n\\end{aligned}\n$$\n' },
   {
     label: 'Graphe',
     snippet:
@@ -79,6 +83,8 @@ const QUICK_INSERTS: { label: string; snippet: string }[] = [
 ];
 
 async function renderPdfPage(canvas: HTMLCanvasElement, data: Uint8Array, pageNumber: number): Promise<void> {
+  const { loadPdfJs } = await import('../lib/pdfjs');
+  const pdfjs = await loadPdfJs();
   const doc = await pdfjs.getDocument({ data: data.slice() }).promise;
   const page = await doc.getPage(pageNumber);
   const viewport = page.getViewport({ scale: 1.3 });
@@ -93,12 +99,14 @@ export default function Cours({
   initialEdit,
   onEditConsumed,
   onCreateAnki,
+  onQueueChange,
 }: {
   repo: GithubRepo | null;
   db: Db | null;
   initialEdit?: CoursEditSeed | null;
   onEditConsumed?: () => void;
   onCreateAnki?: (cours: { title: string; matiere: string; markdown: string }) => void;
+  onQueueChange?: () => void;
 }) {
   const corpus = useCorpus(db, repo);
   const canRemote = getSettings().modeAvance && !!repo;
@@ -124,11 +132,17 @@ export default function Cours({
   const [used, setUsed] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
+  const modalPreview = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const [imgUrl, setImgUrl] = useState('');
   const [showDrive, setShowDrive] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
   const [showEditorScanner, setShowEditorScanner] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [maskMode, setMaskMode] = useState(false);
+  const [maskCount, setMaskCount] = useState(0);
+  const [fontStep, setFontStep] = useCoursFontStep();
+  const [desktopLayout, setDesktopLayout] = useState<'split' | 'edit' | 'preview'>('split');
   const [rightPane, setRightPane] = useState<'rendu' | 'source'>('rendu');
   const [mobilePane, setMobilePane] = useState<'editer' | 'rendu' | 'source'>('editer');
   const drive = useDriveAuth();
@@ -164,10 +178,11 @@ export default function Cours({
     const out: Row[] = [];
     for (const id of await q.ids()) out.push({ id, ...(await q.progress(id)), lots: await q.lotInfos(id), meta: (await db.get(`import-meta:${id}`)) as Meta | undefined });
     setRows(out);
+    onQueueChange?.();
     const s = getSettings();
     const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
     setUsed(`${u.day}/${u.limit}`);
-  }, [db, queue]);
+  }, [db, queue, onQueueChange]);
   // Les lots changent à chaque étape : on relit la liste quand la tâche avance ou change d'état (pas à chaque message).
   useEffect(() => { void refresh(); }, [refresh, job?.step, job?.state, rMine?.state]);
 
@@ -369,11 +384,15 @@ export default function Cours({
       });
       const sourceLots = pickIllisibleLots(view.md, lots, 2);
       const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const r = resolveModelsForTask('ocr_scan', s);
       const cfg: RobustCfg = {
         key: s.geminiKey,
-        models: modelsOf(s),
+        models: r.models,
         budget,
-        onEvent: (e) => setMsg(e.message),
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+        onEvent: (e) => setMsg(`${r.taskLabel} · ${e.message}`),
       };
       const repaired = await repairCoursWithGemini({
         cfg,
@@ -418,11 +437,15 @@ export default function Cours({
     setMsg('');
     try {
       const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const r = resolveModelsForTask('layout', s);
       const cfg: RobustCfg = {
         key: s.geminiKey,
-        models: modelsOf(s),
+        models: r.models,
         budget,
-        onEvent: (e) => setMsg(e.message),
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+        onEvent: (e) => setMsg(`${r.taskLabel} · ${e.message}`),
       };
       const res = await optimizeCoursLayoutForPdf({
         cfg,
@@ -462,11 +485,15 @@ export default function Cours({
     setMsg('');
     try {
       const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const r = resolveModelsForTask('lite_meta', s);
       const cfg: RobustCfg = {
         key: s.geminiKey,
-        models: modelsOf(s),
+        models: r.models,
         budget,
-        onEvent: (e) => setMsg(e.message),
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+        onEvent: (e) => setMsg(`${r.taskLabel} · ${e.message}`),
       };
       const res = await enrichCoursWikipediaWithGemini({
         cfg,
@@ -496,6 +523,7 @@ export default function Cours({
   };
 
   const wikiLinksActive = view ? (wikiOverride ?? isWikipediaFriendlyMatiere(view.meta.matiere)) : false;
+  const coursToc = useMemo(() => (view ? extractCoursToc(view.md) : []), [view]);
 
   const total = lots.length ? lots[lots.length - 1].toPage : 0;
   const lotOf = lots.find((l) => page >= l.fromPage && page <= l.toPage);
@@ -507,13 +535,26 @@ export default function Cours({
       const r = renderMarkdownPreview(preview.current, view.md, {
         wikipediaLinks: wikiLinksActive,
         matiere: view.meta.matiere,
+        maskMode,
       });
       setWikiLinkCount(r.wikiLinkCount);
+      setMaskCount(r.maskableCount);
       setProblems([...baseChecks.filter((p) => p.code !== 'katex'), ...r.katexErrors.map((message): Problem => ({ code: 'katex', message }))]);
     } else {
       setProblems(baseChecks);
     }
-  }, [view, rightPane, mobilePane, wikiLinksActive]);
+  }, [view, rightPane, mobilePane, desktopLayout, wikiLinksActive, maskMode]);
+
+  useEffect(() => {
+    if (!view || !readerOpen || !modalPreview.current) return;
+    const r = renderMarkdownPreview(modalPreview.current, view.md, {
+      wikipediaLinks: wikiLinksActive,
+      matiere: view.meta.matiere,
+      maskMode,
+    });
+    setWikiLinkCount(r.wikiLinkCount);
+    setMaskCount(r.maskableCount);
+  }, [view, readerOpen, wikiLinksActive, maskMode]);
 
   useEffect(() => {
     setImgUrl('');
@@ -593,19 +634,11 @@ export default function Cours({
 
           <div className="cours-repair-bar" role="region" aria-label="Outils de réparation et appui programme">
             <div className="cours-repair-row">
-              {illisibleHits.length > 0 && (
-                <button type="button" className="btn ghost" onClick={jumpToNextIllisible}>
-                  Aller au prochain [illisible] ({illisibleHits.length})
-                </button>
-              )}
-              <button type="button" className="btn ghost" onClick={cleanCoursQuick}>
-                Nettoyer résidus
-              </button>
               <input
                 type="text"
                 className="cours-repair-input"
                 aria-label="Consigne de réparation ou de mise en page"
-                placeholder="Consigne (optionnel) : ex. déchiffrer [illisible], aérer pour PDF A4…"
+                placeholder="Consigne IA (optionnel) : ex. déchiffrer [illisible], aérer pour PDF A4…"
                 value={repairInstruction}
                 onChange={(e) => setRepairInstruction(e.target.value)}
               />
@@ -617,9 +650,19 @@ export default function Cours({
               >
                 {repairBusy ? 'Réparation Gemini…' : 'Réparer / Enrichir avec Gemini'}
               </button>
+            </div>
+            <div className="cours-repair-subrow">
+              {illisibleHits.length > 0 && (
+                <button type="button" className="btn ghost expert-mini-btn" onClick={jumpToNextIllisible}>
+                  Aller au prochain [illisible] ({illisibleHits.length})
+                </button>
+              )}
+              <button type="button" className="btn ghost expert-mini-btn" onClick={cleanCoursQuick}>
+                Nettoyer résidus
+              </button>
               <button
                 type="button"
-                className="btn ghost"
+                className="btn ghost expert-mini-btn"
                 disabled={repairBusy || layoutBusy || wikiBusy}
                 onClick={() => void runPdfLayoutWithGemini()}
               >
@@ -627,7 +670,7 @@ export default function Cours({
               </button>
               <button
                 type="button"
-                className="btn ghost"
+                className="btn ghost expert-mini-btn"
                 disabled={repairBusy || layoutBusy || wikiBusy}
                 onClick={() => void runWikiEnrichWithGemini()}
               >
@@ -636,7 +679,7 @@ export default function Cours({
               {undoMd !== null && (
                 <button
                   type="button"
-                  className="btn ghost"
+                  className="btn ghost expert-mini-btn"
                   onClick={() => {
                     setView({ ...view, md: undoMd });
                     setUndoMd(null);
@@ -670,18 +713,27 @@ export default function Cours({
           </details>
         </div>
 
-        <div className="cours-mobile-tabs segmented" role="tablist" aria-label="Vue de l’éditeur">
-          <button type="button" role="tab" aria-selected={mobilePane === 'editer'} aria-pressed={mobilePane === 'editer'} onClick={() => setMobilePane('editer')}>Éditer</button>
-          <button type="button" role="tab" aria-selected={mobilePane === 'rendu'} aria-pressed={mobilePane === 'rendu'} onClick={() => { setMobilePane('rendu'); setRightPane('rendu'); }}>Rendu</button>
-          {showSourceTab && (
-            <button type="button" role="tab" aria-selected={mobilePane === 'source'} aria-pressed={mobilePane === 'source'} onClick={() => { setMobilePane('source'); setRightPane('source'); }}>Source</button>
-          )}
+        <div className="cours-editor-top-controls">
+          <div className="cours-mobile-tabs segmented" role="tablist" aria-label="Vue de l’éditeur">
+            <button type="button" role="tab" aria-selected={mobilePane === 'editer'} aria-pressed={mobilePane === 'editer'} onClick={() => setMobilePane('editer')}>Éditer</button>
+            <button type="button" role="tab" aria-selected={mobilePane === 'rendu'} aria-pressed={mobilePane === 'rendu'} onClick={() => { setMobilePane('rendu'); setRightPane('rendu'); }}>Rendu</button>
+            {showSourceTab && (
+              <button type="button" role="tab" aria-selected={mobilePane === 'source'} aria-pressed={mobilePane === 'source'} onClick={() => { setMobilePane('source'); setRightPane('source'); }}>Source</button>
+            )}
+          </div>
+          <div className="review-desktop-bar" role="group" aria-label="Disposition de l’éditeur de cours" style={{ marginBottom: 0 }}>
+            <div className="segmented">
+              <button type="button" aria-pressed={desktopLayout === 'split'} onClick={() => setDesktopLayout('split')}>Édition + Aperçu</button>
+              <button type="button" aria-pressed={desktopLayout === 'edit'} onClick={() => setDesktopLayout('edit')}>Édition seule</button>
+              <button type="button" aria-pressed={desktopLayout === 'preview'} onClick={() => setDesktopLayout('preview')}>Lecture seule</button>
+            </div>
+          </div>
         </div>
 
-        <div className="cours-editor-split">
+        <div className="cours-editor-split" data-layout={desktopLayout}>
           <div className={`card cours-edit-pane${mobilePane !== 'editer' ? ' is-mobile-hidden' : ''}`}>
             <div className="cours-insert-bar" role="toolbar" aria-label="Inserts pédagogiques rapides">
-              {QUICK_INSERTS.map((item) => (
+              {PRIMARY_INSERTS.map((item) => (
                 <button
                   key={item.label}
                   type="button"
@@ -698,6 +750,26 @@ export default function Cours({
               >
                 + Scanner / Live Text
               </button>
+              <ActionsMenu label="+ Plus d’inserts ▾" buttonClassName="btn ghost expert-mini-btn" align="left">
+                {(close) => (
+                  <div className="lib-menu-group">
+                    <span className="lib-menu-title">Blocs &amp; formats</span>
+                    {MORE_INSERTS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          close();
+                          insertAtCursor(item.snippet);
+                        }}
+                      >
+                        + {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </ActionsMenu>
             </div>
 
             {showEditorScanner && (
@@ -727,20 +799,6 @@ export default function Cours({
               <FxButton fx="shine" className="btn" disabled={busy || !corpus || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
               <button className="btn ghost" disabled={busy || !corpus || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
               <AsyncButton className="btn ghost" successLabel="PDF exporté" run={exportViewPdf}>Exporter le rendu en PDF</AsyncButton>
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() =>
-                  printCours({
-                    title: extractCoursTitle(view.md, view.meta.chapitre || 'Cours'),
-                    matiere: view.meta.matiere,
-                    md: view.md,
-                    pdfStyle: getSettings().coursPdfStyle,
-                  })
-                }
-              >
-                Imprimer
-              </button>
               {onCreateAnki && (
                 <button
                   type="button"
@@ -752,7 +810,49 @@ export default function Cours({
               )}
               <span className="sp" />
               {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
-              <button onClick={() => { setView(null); setLots([]); setUndoMd(null); }}>Fermer</button>
+              <ActionsMenu label="Autres ▾">
+                {(close) => (
+                  <div className="lib-menu-group">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        close();
+                        printCours({
+                          title: extractCoursTitle(view.md, view.meta.chapitre || 'Cours'),
+                          matiere: view.meta.matiere,
+                          md: view.md,
+                          pdfStyle: getSettings().coursPdfStyle,
+                        });
+                      }}
+                    >
+                      Imprimer
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        close();
+                        setReaderOpen(true);
+                      }}
+                    >
+                      Mode lecture plein écran
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        close();
+                        setView(null);
+                        setLots([]);
+                        setUndoMd(null);
+                      }}
+                    >
+                      Fermer l’éditeur
+                    </button>
+                  </div>
+                )}
+              </ActionsMenu>
             </div>
             {msg && <Notice kind={msg.startsWith('Cours enregistré') || msg.includes('enregistré') || msg.includes('réparé') || msg.includes('auto-corrigé') || msg.includes('optimisée') || msg.includes('Wikipédia') ? 'ok' : 'info'}>{msg}</Notice>}
           </div>
@@ -762,14 +862,6 @@ export default function Cours({
               <h3 className="page-title" style={{ margin: 0 }}>
                 {rightPane === 'source' && showSourceTab ? 'Page source' : 'Rendu KaTeX en direct'}
               </h3>
-              <button
-                type="button"
-                className="btn ghost expert-mini-btn"
-                aria-pressed={wikiLinksActive}
-                onClick={() => setWikiOverride(!wikiLinksActive)}
-              >
-                {wikiLinksActive ? `Wikipédia (${wikiLinkCount})` : 'Wikipédia : non'}
-              </button>
               {showSourceTab && (
                 <div className="segmented" role="group" aria-label="Panneau de droite">
                   <button type="button" aria-pressed={rightPane === 'rendu'} onClick={() => { setRightPane('rendu'); setMobilePane('rendu'); }}>Rendu</button>
@@ -783,23 +875,60 @@ export default function Cours({
                 {total > 0 && (
                   <div className="toolbar">
                     <button disabled={page <= 1} onClick={() => setPage(page - 1)}>Précédente</button>
-                    <span className="muted" aria-live="polite">Page {page} sur {total}</span>
+                    <span className="muted tabular" aria-live="polite">Page {page} sur {total}</span>
                     <button disabled={page >= total} onClick={() => setPage(page + 1)}>Suivante</button>
                   </div>
                 )}
                 {imgUrl ? <img src={imgUrl} alt={`Page ${page}`} style={{ maxWidth: '100%' }} /> : lotOf ? <canvas ref={canvas} style={{ maxWidth: '100%' }} /> : <p>Pas de page source.</p>}
               </div>
             ) : (
-              <div ref={preview} className="md-preview cours-live-preview" />
+              <div className="cours-rendered-wrap">
+                <CoursReaderControls
+                  fontStep={fontStep}
+                  onFontStep={setFontStep}
+                  wikiActive={wikiLinksActive}
+                  wikiCount={wikiLinkCount}
+                  onToggleWiki={() => setWikiOverride(!wikiLinksActive)}
+                  maskMode={maskMode}
+                  maskCount={maskCount}
+                  onToggleMask={() => setMaskMode((v) => !v)}
+                  onRevealAll={() => setAllSpoilersOpen(preview.current, true)}
+                  onHideAll={() => setAllSpoilersOpen(preview.current, false)}
+                  onOpenModal={() => setReaderOpen(true)}
+                />
+                <AnnotationPdfBar />
+                <AbbreviationBanner />
+                <CoursToc entries={coursToc} containerRef={preview} />
+                <div ref={preview} className="md-preview cours-live-preview cours-reader-surface" data-font-step={fontStep} />
+              </div>
             )}
           </div>
         </div>
+        <CoursReaderModal
+          open={readerOpen}
+          title={extractCoursTitle(view.md, view.meta.chapitre || 'Cours')}
+          subtitle={view.meta.matiere}
+          toc={coursToc}
+          fontStep={fontStep}
+          onFontStep={setFontStep}
+          wikiActive={wikiLinksActive}
+          wikiCount={wikiLinkCount}
+          onToggleWiki={() => setWikiOverride(!wikiLinksActive)}
+          maskMode={maskMode}
+          maskCount={maskCount}
+          onToggleMask={() => setMaskMode((v) => !v)}
+          onRevealAll={() => setAllSpoilersOpen(modalPreview.current, true)}
+          onHideAll={() => setAllSpoilersOpen(modalPreview.current, false)}
+          previewRef={modalPreview}
+          onClose={() => setReaderOpen(false)}
+        />
       </div>
     );
   }
 
   return (
     <div>
+      <AbbreviationBanner />
       <div className="card">
         <Section title="Quel cours ?">
           <div className="grid3">

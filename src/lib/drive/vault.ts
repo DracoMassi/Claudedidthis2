@@ -1,4 +1,4 @@
-import { SAFE_SETTING_KEYS } from '../storage/backup';
+import { SAFE_SETTING_KEYS, sanitizeSafeSettings } from '../storage/backup';
 import { getSettings, saveSettings, type Settings } from '../storage/settings';
 import {
   deleteDriveFile,
@@ -123,20 +123,14 @@ export function collectLocalVaultSecrets(): VaultSecrets {
 
 /** Applique localement les clés et préférences déchiffrées depuis le coffre Google Drive. */
 export function applyRestoredVaultSecrets(secrets: VaultSecrets): void {
-  const patch: Record<string, unknown> = {};
-  if (secrets.settings && typeof secrets.settings === 'object') {
-    for (const k of SAFE_SETTING_KEYS) {
-      const val = secrets.settings[k];
-      if (val !== undefined) patch[k] = val;
-    }
-  }
+  const patch: Partial<Settings> = sanitizeSafeSettings(secrets.settings);
   patch.geminiKey = typeof secrets.geminiKey === 'string' ? secrets.geminiKey : '';
   patch.githubToken = typeof secrets.githubToken === 'string' ? secrets.githubToken : '';
   patch.owner = typeof secrets.owner === 'string' ? secrets.owner : '';
   patch.repo = typeof secrets.repo === 'string' ? secrets.repo : '';
   patch.modeAvance = Boolean(secrets.modeAvance);
 
-  saveSettings(patch as Partial<Settings>);
+  saveSettings(patch);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('sequentia-settings-changed'));
   }

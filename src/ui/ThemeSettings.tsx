@@ -16,7 +16,7 @@ const NOMS_FR: Record<string, string> = {
   '--text': 'texte', '--accent-text': 'titres rouges', '--accent': 'bouton', '--accent-dark': 'texte des pastilles', '--ok-text': 'pastille validée',
 };
 const UI_BG_LABELS: { id: UiBg; label: string }[] = [
-  { id: 'aurore', label: 'Aurore vivante' },
+  { id: 'aurore', label: 'Teinte papier' },
   { id: 'quadrille', label: 'Quadrillé fin' },
   { id: 'points', label: 'Papier pointillé' },
   { id: 'papier', label: 'Papier lisse' },
@@ -104,12 +104,12 @@ export default function ThemeSettings() {
 
   return (
     <div className="card">
-      <Section title="Apparence & ambiance" hint="Passe instantanément du Studio vivant (relief et halo animé) au style Classique statique d’origine.">
+      <Section title="Apparence & ambiance" hint="Passe du style Studio (surfaces nettes et relief discret) au style Classique d’origine.">
         <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Style visuel (réversible en un clic)</h3>
         <div className="segmented" role="group" aria-label="Style visuel de l’interface">
           {([
-            ['studio', 'Studio vivant'],
-            ['classique', 'Classique (statique)'],
+            ['studio', 'Studio éditorial'],
+            ['classique', 'Classique'],
           ] as [UiStyle, string][]).map(([id, label]) => (
             <button key={id} type="button" aria-pressed={s.uiStyle === id} onClick={() => update({ uiStyle: id })}>
               {label}

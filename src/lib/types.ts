@@ -5,9 +5,11 @@ export type Problem = {
   message: string;
   path?: string;
 };
+export type FicheDensite = 'synthese' | 'standard' | 'exhaustif';
 export type Brief = {
   id: string; matiere: string; niveau: string; chapitre: string; sujet: string;
-  format?: Format; contenu_obligatoire?: string[]; pieges?: string[]; exemples?: string[];
+  format?: Format; densite?: FicheDensite; source_cours?: string[];
+  contenu_obligatoire?: string[]; pieges?: string[]; exemples?: string[];
   nb_qcm?: number; themes_qcm?: string[]; exclure?: string[]; consignes?: string;
   /** Schémas : `auto` (défaut, quand c'est utile), `oui` (au moins un graphe), `non`. */
   schemas?: 'auto' | 'oui' | 'non';

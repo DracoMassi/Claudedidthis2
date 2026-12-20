@@ -1,3 +1,4 @@
+import { sanitizeLogoDataUrl } from '../lib/render/layout';
 import type { AppLogoConfig } from '../lib/storage/settings';
 
 const MONOGRAM_PATHS: Record<AppLogoConfig['monogramme'], string> = {
@@ -11,6 +12,10 @@ export default function AppLogo({ config }: { config: AppLogoConfig }) {
   const size = Math.max(18, Math.min(42, Number(config.taille) || 24));
   const label = (config.texte || '').trim() || 'sequentia';
   const styleClass = `logo app-logo-wrap app-logo-style-${config.style}`;
+  const cleanRaw = sanitizeLogoDataUrl(config.imageDataUrl);
+  const safeImageSrc = cleanRaw.startsWith('<svg')
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanRaw)}`
+    : cleanRaw;
 
   return (
     <div
@@ -18,9 +23,9 @@ export default function AppLogo({ config }: { config: AppLogoConfig }) {
       style={{ fontSize: `${size}px` }}
       aria-label={label}
     >
-      {config.mode === 'image' && config.imageDataUrl && (
+      {config.mode === 'image' && safeImageSrc && (
         <img
-          src={config.imageDataUrl}
+          src={safeImageSrc}
           alt={label}
           className="app-logo-img"
           style={{ height: `${Math.round(size * 1.25)}px` }}
@@ -42,7 +47,7 @@ export default function AppLogo({ config }: { config: AppLogoConfig }) {
           </svg>
         </span>
       )}
-      {(config.mode !== 'image' || !config.imageDataUrl || config.texte.trim().length > 0) && (
+      {(config.mode !== 'image' || !safeImageSrc || config.texte.trim().length > 0) && (
         <span className="app-logo-text">{label}</span>
       )}
     </div>

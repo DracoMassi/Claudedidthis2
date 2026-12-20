@@ -6,6 +6,7 @@ import {
 } from '../export/coursPdf';
 import { exportPng, isLikelyBlank } from '../export/png';
 import { extractCoursTitle } from './preview';
+import { ensureFontsReady } from '../render/fontsReady';
 import { getSettings } from '../storage/settings';
 import type { Problem } from '../types';
 import { checkMarkdown } from './checks';
@@ -26,13 +27,7 @@ export type CoursRenderSnapshot = {
   renderedImages: RenderedPageImage[];
 };
 
-const waitFontsBriefly = async (): Promise<void> => {
-  if (typeof document === 'undefined' || !document.fonts?.ready) return;
-  await Promise.race([
-    document.fonts.ready.then(() => undefined).catch(() => undefined),
-    new Promise<void>((resolve) => setTimeout(resolve, 250)),
-  ]);
-};
+const waitFontsBriefly = (): Promise<void> => ensureFontsReady(350);
 
 /**
  * Produit une copie exacte du rendu PDF A4 final (contrôle DOM/KaTeX + captures PNG A4 des pages paginées)

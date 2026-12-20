@@ -14,6 +14,9 @@ export type RetryOpts = {
   now?: () => number;
   onEvent?: (e: RetryEvent) => void;
   log?: (e: AttemptEvent) => void;
+  task?: string;
+  taskLabel?: string;
+  reason?: string;
 };
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -33,7 +36,14 @@ export async function withRetry<T>(fn: (model: string) => Promise<T>, o: RetryOp
   const maxQuota = o.maxQuotaWaitSec ?? 20;
   const log = o.log ?? logAttempt;
   const emit = (e: Omit<AttemptEvent, 't'>, message: string) => {
-    const full = { ...e, t: now(), message };
+    const full = {
+      ...e,
+      t: now(),
+      message,
+      ...(o.task ? { task: o.task } : {}),
+      ...(o.taskLabel ? { taskLabel: o.taskLabel } : {}),
+      ...(o.reason ? { reason: o.reason } : {}),
+    };
     log(full);
     o.onEvent?.(full);
   };

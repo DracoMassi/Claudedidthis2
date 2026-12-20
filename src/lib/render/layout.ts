@@ -1,6 +1,15 @@
-import type { FicheCouleurs } from './palette';
-import { DEFAULT_COULEURS } from './palette';
-import { DEFAULT_POLICES, DEFAULT_TAILLES, DEFAULT_TYPO_EXTRA, type FichePolices, type FicheTailles, type FicheTypoExtra } from './typo';
+import { ALL_PALETTE_PRESETS, DEFAULT_COULEURS, resolvePalette, type FicheCouleurs } from './palette';
+import { sanitizeSvg } from './sanitizeSvg';
+import {
+  DEFAULT_POLICES,
+  DEFAULT_TAILLES,
+  DEFAULT_TYPO_EXTRA,
+  resolveTypo,
+  resolveTypoExtra,
+  type FichePolices,
+  type FicheTailles,
+  type FicheTypoExtra,
+} from './typo';
 
 export type BlockStyleMode = 'epure' | 'filet' | 'carte' | 'contour';
 export type LogoMode = 'texte' | 'image' | 'aucun';
@@ -50,16 +59,45 @@ const clamp = (v: unknown, min: number, max: number, def: number): number => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
 };
 
-const isSafeLogoDataUrl = (u: string): boolean =>
-  /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,/i.test(u.trim()) ||
-  /^<svg[\s>]/i.test(u.trim());
+/** Assainit un logo (image PNG/JPEG/WEBP/GIF en base64 ou SVG nettoyé) pour bloquer tout contenu actif. */
+export function sanitizeLogoDataUrl(u: unknown): string {
+  if (typeof u !== 'string') return '';
+  const s = u.trim();
+  if (!s || s.length > 1_200_000) return '';
+  if (/^<svg[\s>]/i.test(s)) {
+    return sanitizeSvg(s);
+  }
+  if (/^data:image\/svg\+xml;charset=utf-8,/i.test(s)) {
+    try {
+      const decoded = decodeURIComponent(s.slice(s.indexOf(',') + 1));
+      const clean = sanitizeSvg(decoded);
+      return clean ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}` : '';
+    } catch {
+      return '';
+    }
+  }
+  if (/^data:image\/svg\+xml;base64,/i.test(s)) {
+    try {
+      const bin = atob(s.slice(s.indexOf(',') + 1).replace(/\s+/g, ''));
+      const decoded = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+      const clean = sanitizeSvg(decoded);
+      return clean ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(clean)}` : '';
+    } catch {
+      return '';
+    }
+  }
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(s)) {
+    return s;
+  }
+  return '';
+}
 
 export function resolveLayout(l?: Partial<FicheLayout>): FicheLayout {
   const styleBloc: BlockStyleMode =
     l?.styleBloc === 'filet' || l?.styleBloc === 'carte' || l?.styleBloc === 'contour' ? l.styleBloc : 'epure';
   const logoMode: LogoMode =
     l?.logoMode === 'image' || l?.logoMode === 'aucun' ? l.logoMode : 'texte';
-  const rawImg = typeof l?.logoImageDataUrl === 'string' ? l.logoImageDataUrl.trim() : '';
+  const safeLogo = sanitizeLogoDataUrl(l?.logoImageDataUrl);
   return {
     colonnes: l?.colonnes === 2 ? 2 : 1,
     margeY: clamp(l?.margeY, 20, 110, DEFAULT_LAYOUT.margeY),
@@ -74,7 +112,7 @@ export function resolveLayout(l?: Partial<FicheLayout>): FicheLayout {
     alignTitre: l?.alignTitre === 'left' ? 'left' : 'center',
     logoMode,
     logoTexte: typeof l?.logoTexte === 'string' ? l.logoTexte.slice(0, 40) : DEFAULT_LAYOUT.logoTexte,
-    logoImageDataUrl: isSafeLogoDataUrl(rawImg) ? rawImg : '',
+    logoImageDataUrl: safeLogo,
     logoTaille: clamp(l?.logoTaille, 20, 96, DEFAULT_LAYOUT.logoTaille),
     piedGauche: typeof l?.piedGauche === 'string' ? l.piedGauche.slice(0, 60) : DEFAULT_LAYOUT.piedGauche,
     afficherPagination: l?.afficherPagination !== false,
@@ -199,18 +237,32 @@ export function exportProfileJson(profile: SavedStyleProfile): string {
   return JSON.stringify({ sequentia_style: 1, ...profile }, null, 2);
 }
 
+export function sanitizeCouleurs(raw: unknown): FicheCouleurs {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return DEFAULT_COULEURS;
+  const c = raw as Partial<FicheCouleurs>;
+  const presetMatch = typeof c.preset === 'string' && ALL_PALETTE_PRESETS.some((p) => p.id === c.preset);
+  const preset = presetMatch ? String(c.preset) : 'perso';
+  const custom = resolvePalette({ preset: 'perso', custom: c.custom });
+  return { preset, custom };
+}
+
 export function parseProfileJson(raw: string): SavedStyleProfile | null {
   try {
     const o = JSON.parse(raw) as Partial<SavedStyleProfile> & { sequentia_style?: number };
-    if (!o || typeof o !== 'object' || typeof o.name !== 'string' || !o.name.trim()) return null;
+    if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.name !== 'string' || !o.name.trim()) return null;
     if (!o.couleurs || !o.polices || !o.tailles || !o.layout) return null;
+    const { polices, tailles } = resolveTypo(o.polices, o.tailles);
+    const id =
+      typeof o.id === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(o.id.trim())
+        ? o.id.trim()
+        : `custom-${Date.now().toString(36)}`;
     return {
-      id: typeof o.id === 'string' && o.id.trim() ? o.id : `custom-${Date.now().toString(36)}`,
+      id,
       name: o.name.trim().slice(0, 50),
-      couleurs: o.couleurs,
-      polices: o.polices,
-      tailles: o.tailles,
-      typoExtra: { ...DEFAULT_TYPO_EXTRA, ...(o.typoExtra ?? {}) },
+      couleurs: sanitizeCouleurs(o.couleurs),
+      polices,
+      tailles,
+      typoExtra: resolveTypoExtra(o.typoExtra),
       layout: resolveLayout(o.layout),
     };
   } catch {

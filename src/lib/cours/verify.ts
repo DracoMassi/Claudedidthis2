@@ -58,7 +58,8 @@ export function splitByPage(md: string): Map<number, string> {
 /** Texte de chaque page du PDF du lot, ou null si le lot n'a pas de couche texte (scan, photo). */
 export async function extractPdfPages(lot: Lot): Promise<string[] | null> {
   if (lot.mime && !lot.mime.includes('pdf')) return null;
-  const pdfjs = await import('pdfjs-dist');
+  const { loadPdfJs } = await import('../pdfjs');
+  const pdfjs = await loadPdfJs();
   const doc = await pdfjs.getDocument({ data: lot.data.slice() }).promise;
   const pages: string[] = [];
   for (let p = 1; p <= doc.numPages; p++) {

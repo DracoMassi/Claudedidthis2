@@ -1,5 +1,5 @@
 import { parseFontFile } from '../github/fonts';
-import { addAvailableFonts } from '../render/typo';
+import { addAvailableFonts, setAvailableFonts } from '../render/typo';
 import type { Db } from './db';
 
 export const CUSTOM_FONTS_KEY = 'sequentia.custom-fonts';
@@ -41,6 +41,11 @@ async function registerFace(rec: CustomFontRecord): Promise<boolean> {
     const face = new FontFace(rec.family, fromBase64(rec.dataB64), { weight: rec.weight, style: rec.style });
     await face.load();
     document.fonts.add(face);
+    if (typeof document.fonts.load === 'function') {
+      void document.fonts
+        .load(`${rec.style || 'normal'} ${rec.weight || '400'} 16px "${rec.family}"`, 'ÀÉÈÊàéèê0123456789AaBbCc')
+        .catch(() => []);
+    }
     return true;
   } catch {
     return false;
@@ -52,15 +57,60 @@ export async function listCustomFonts(db: Db): Promise<CustomFontInfo[]> {
   return (await readRecords(db)).map(({ id, fileName, family, weight, style }) => ({ id, fileName, family, weight, style }));
 }
 
-/** Charge toutes les polices importées depuis IndexedDB et les ajoute aux polices disponibles de l'appli. */
+export const REMOTE_FONTS_KEY = 'sequentia.remote-fonts';
+
+async function readRemoteRecords(db: Db): Promise<CustomFontRecord[]> {
+  const raw = await db.get(REMOTE_FONTS_KEY);
+  return Array.isArray(raw) ? (raw as CustomFontRecord[]) : [];
+}
+
+/** Liste les métadonnées des polices distantes mises en cache hors ligne dans IndexedDB. */
+export async function listRemoteFonts(db: Db): Promise<CustomFontInfo[]> {
+  return (await readRemoteRecords(db)).map(({ id, fileName, family, weight, style }) => ({ id, fileName, family, weight, style }));
+}
+
+/** Charge toutes les polices importées (et distantes en cache) depuis IndexedDB et les active. */
 export async function loadCustomFonts(db: Db): Promise<string[]> {
-  const recs = await readRecords(db);
-  const loaded: string[] = [];
-  for (const r of recs) {
-    if (await registerFace(r) && !loaded.includes(r.family)) loaded.push(r.family);
+  const [recs, remoteRecs] = await Promise.all([readRecords(db), readRemoteRecords(db)]);
+  const byFace = new Map<string, CustomFontRecord>();
+  for (const r of remoteRecs) {
+    byFace.set(`${r.family.toLowerCase()}|${r.weight}|${r.style || 'normal'}`, r);
   }
-  addAvailableFonts(loaded);
+  for (const r of recs) {
+    byFace.set(`${r.family.toLowerCase()}|${r.weight}|${r.style || 'normal'}`, r);
+  }
+  const loaded: string[] = [];
+  for (const r of byFace.values()) {
+    if ((await registerFace(r)) && !loaded.includes(r.family)) loaded.push(r.family);
+  }
+  if (loaded.length) addAvailableFonts(loaded);
   return loaded;
+}
+
+/** Met en cache local les polices téléchargées depuis GitHub (fusion sans écraser les autres polices déjà en cache). */
+export async function saveRemoteFontCache(
+  db: Db,
+  entries: { path: string; family: string; weight: string; style: string; data: ArrayBuffer }[],
+): Promise<void> {
+  if (!entries.length) return;
+  const existing = await readRemoteRecords(db);
+  const byKey = new Map<string, CustomFontRecord>();
+  for (const r of existing) {
+    byKey.set(`${r.fileName}|${r.weight}|${r.style || 'normal'}`, r);
+  }
+  for (const e of entries) {
+    const fileName = e.path.split('/').pop() ?? e.path;
+    const style = e.style || 'normal';
+    byKey.set(`${fileName}|${e.weight}|${style}`, {
+      id: `remote-${e.path}`,
+      fileName,
+      family: e.family,
+      weight: e.weight,
+      style,
+      dataB64: toBase64(e.data),
+    });
+  }
+  await db.put(REMOTE_FONTS_KEY, [...byKey.values()]);
 }
 
 /** Importe un ou plusieurs fichiers de police (.ttf, .otf, .woff, .woff2), les stocke en local et les active immédiatement. */
@@ -114,4 +164,6 @@ export async function importCustomFonts(db: Db, files: FileList | File[]): Promi
 export async function removeCustomFont(db: Db, id: string): Promise<void> {
   const next = (await readRecords(db)).filter((r) => r.id !== id);
   await db.put(CUSTOM_FONTS_KEY, next);
+  const remote = await readRemoteRecords(db);
+  setAvailableFonts([...remote, ...next].map((r) => r.family));
 }

@@ -16,7 +16,7 @@ const NIVEAUX: Record<string, string> = {
   terminale: 'Terminale', mpsi: 'MPSI', pcsi: 'PCSI', ptsi: 'PTSI', mp: 'MP', psi: 'PSI', bcpst: 'BCPST', l1: 'L1', l2: 'L2', autre: 'Autre',
 };
 
-const FULL_WIDTH_BLOCKS = new Set(['theoreme', 'demonstration', 'methode', 'formule', 'graphe', 'figure']);
+const FULL_WIDTH_BLOCKS = new Set(['theoreme', 'demonstration', 'methode', 'formule', 'formulaire', 'algorithme', 'graphe', 'figure']);
 
 const str = (b: Block, k: string): string => (typeof b[k] === 'string' ? (b[k] as string) : '');
 const arr = (b: Block, k: string): string[] => (Array.isArray(b[k]) ? (b[k] as string[]) : []);
@@ -82,6 +82,41 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
         if (str(b, 'legende')) d.append(el('div', 'legende', str(b, 'legende')));
         return [d];
       }
+      case 'question_cours': {
+        return [
+          el('h2', 'bloc-titre', 'Question de cours'),
+          el('p', 'qc-question', str(b, 'question')),
+          el('p', 'solution', `→ ${str(b, 'reponse')}`),
+        ];
+      }
+      case 'contre_exemple': {
+        return [
+          el('h2', 'bloc-titre', 'Contre-exemple'),
+          el('p', 'ce-propriete', `Propriété visée : ${str(b, 'propriete')}`),
+          el('p', 'piege-texte', `Contre-exemple : ${str(b, 'exemple')}`),
+        ];
+      }
+      case 'formulaire': {
+        const lignes = Array.isArray(b.lignes) ? (b.lignes as { label: string; latex: string }[]) : [];
+        const table = document.createElement('table');
+        table.className = 'formulaire-table';
+        lignes.forEach((lig) => {
+          const tr = document.createElement('tr');
+          tr.append(el('td', 'formulaire-label', lig.label), el('td', 'formulaire-math', `$$${lig.latex}$$`));
+          table.append(tr);
+        });
+        return [el('h2', 'bloc-titre', str(b, 'titre')), table];
+      }
+      case 'algorithme': {
+        const pre = document.createElement('pre');
+        pre.className = 'algo-code';
+        const code = document.createElement('code');
+        code.textContent = str(b, 'code');
+        pre.append(code);
+        const nodes = [el('h2', 'bloc-titre', str(b, 'titre')), pre];
+        if (str(b, 'complexite')) nodes.push(el('p', 'legende', `Complexité : ${str(b, 'complexite')}`));
+        return nodes;
+      }
       default: return [el('p', undefined, `[bloc « ${String(b.type)} » non pris en charge]`)];
     }
   };
@@ -145,4 +180,11 @@ export function checkOverflow(root: HTMLElement): number[] {
   return [...root.querySelectorAll<HTMLElement>('.fiche-page')].flatMap((p, i) =>
     p.scrollHeight > p.clientHeight + 1 ? [i + 1] : [],
   );
+}
+
+export function measureOverflowDetails(root: HTMLElement): { page: number; extraPx: number; blocks: number }[] {
+  return [...root.querySelectorAll<HTMLElement>('.fiche-page')].flatMap((p, i) => {
+    const extraPx = Math.round(p.scrollHeight - p.clientHeight);
+    return extraPx > 1 ? [{ page: i + 1, extraPx, blocks: p.querySelectorAll('.bloc').length }] : [];
+  });
 }

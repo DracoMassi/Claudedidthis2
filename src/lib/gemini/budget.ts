@@ -25,9 +25,17 @@ export class RequestBudget {
     const t = this.now();
     return this.times.filter((x) => x > t - MIN).length < this.limits.perMinute && this.times.length < this.limits.perDay;
   }
-  record(): void { this.prune(); this.times.push(this.now()); this.save(); }
-  /** Annule le dernier envoi enregistré (requête que le serveur n'a pas traitée : 5xx). */
-  refund(): void { this.times.pop(); this.save(); }
+  record(): number { this.prune(); const ts = this.now(); this.times.push(ts); this.save(); return ts; }
+  /** Annule un envoi enregistré (requête que le serveur n'a pas traitée : 5xx). */
+  refund(ts?: number): void {
+    if (ts !== undefined) {
+      const idx = this.times.lastIndexOf(ts);
+      if (idx !== -1) this.times.splice(idx, 1);
+    } else {
+      this.times.pop();
+    }
+    this.save();
+  }
   used(): { day: number; limit: number } { this.prune(); return { day: this.times.length, limit: this.limits.perDay }; }
   waitSeconds(): number {
     this.prune();

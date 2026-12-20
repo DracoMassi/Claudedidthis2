@@ -1,9 +1,10 @@
 import { buildBody } from '../lib/gemini/client';
 import { RequestBudget } from '../lib/gemini/budget';
-import { modelsOf, robustPost } from '../lib/gemini/robust';
+import { robustPost } from '../lib/gemini/robust';
+import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
 import type { RetryEvent } from '../lib/gemini/retry';
-import type { GenerateDeps } from '../lib/generate/loop';
-import { checkOverflow, renderFiche } from '../lib/render/renderFiche';
+import type { GenerateDeps, OverflowDetail } from '../lib/generate/loop';
+import { checkOverflow, measureOverflowDetails, renderFiche } from '../lib/render/renderFiche';
 import { styleFromSettings } from '../lib/render/style';
 import { lintLatex } from '../lib/schema/lint';
 import { validateFiche } from '../lib/schema/validate';
@@ -12,34 +13,46 @@ import { MAX_TOURS } from '../lib/generate/loop';
 import type { Fiche } from '../lib/types';
 
 /** Rend la fiche hors écran, aux dimensions de son format, pour mesurer erreurs KaTeX et débordement. */
-export function renderOffscreen(f: Fiche): { katexErrors: string[]; overflow: number[] } {
+export function renderOffscreen(f: Fiche): { katexErrors: string[]; overflow: number[]; overflowDetails: OverflowDetail[] } {
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;left:-99999px;top:0';
   document.body.appendChild(host);
   try {
     const { katexErrors } = renderFiche(host, f, styleFromSettings(getSettings())); // mêmes polices et tailles que l'affichage final
-    return { katexErrors, overflow: checkOverflow(host) };
+    return { katexErrors, overflow: checkOverflow(host), overflowDetails: measureOverflowDetails(host) };
   } finally { host.remove(); }
 }
 
 /**
- * Dépendances de la boucle de génération : Gemini (plafonds locaux, reprises, modèle de secours),
+ * Dépendances de la boucle de génération : Gemini (plafonds locaux, reprises, routeur par tâche),
  * validation, lint, rendu. `onEvent` reçoit chaque tentative (« Serveur surchargé, nouvel essai dans 2 s »).
  */
 export function makeGenerateDeps(
-  s: Settings, system: string, onTour: (n: number) => void, onEvent?: (e: RetryEvent) => void, onPhase?: (message: string) => void,
+  s: Settings,
+  system: string,
+  onTour: (n: number) => void,
+  onEvent?: (e: RetryEvent) => void,
+  onPhase?: (message: string) => void,
+  task: GeminiTaskId = 'fiche_stem',
 ): GenerateDeps {
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
   let n = 0;
   return {
     llm: async (messages) => {
       onTour(++n);
-      // Les modèles sont relus à chaque envoi : le bouton « Modèle utilisé » agit dès le prochain appel.
-      const models = modelsOf(getSettings());
-      onPhase?.(`Tour ${n} sur ${MAX_TOURS} : envoi à Gemini (${models[0]})…`);
-      const r = await robustPost({ key: s.geminiKey, models, budget, onEvent }, buildBody(system, messages));
+      const r = resolveModelsForTask(task, getSettings());
+      onPhase?.(`Tour ${n} sur ${MAX_TOURS} : envoi à Gemini (${r.primary} · ${r.taskLabel})…`);
+      const res = await robustPost({
+        key: s.geminiKey,
+        models: r.models,
+        budget,
+        onEvent,
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+      }, buildBody(system, messages));
       onPhase?.(`Tour ${n} sur ${MAX_TOURS} : réponse reçue, lecture du JSON…`);
-      return r.text;
+      return res.text;
     },
     validate: (d) => { onPhase?.('Contrôle du schéma…'); return validateFiche(d); },
     lint: (f) => { onPhase?.('Contrôle du LaTeX…'); return lintLatex(f); },

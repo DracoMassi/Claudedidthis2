@@ -3,6 +3,7 @@ export type AttemptEvent = {
   t: number; model: string; attempt: number;
   outcome: 'ok' | 'busy' | 'quota' | 'network' | 'auth' | 'other';
   status?: number; waitMs?: number; ms?: number; message?: string;
+  task?: string; taskLabel?: string; reason?: string;
 };
 
 const KEY = 'sequentia.journal';

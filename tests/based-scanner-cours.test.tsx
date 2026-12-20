@@ -18,6 +18,7 @@ import {
 import { getJob, resetJobs } from '../src/lib/jobs/store';
 import { NotFoundError } from '../src/lib/errors';
 import {
+  applyScanFilterPixels,
   COMPRESSION_PRESETS,
   detectCornersFromLuma,
   estimateScanPdfBytes,
@@ -227,6 +228,47 @@ describe('Scanner : perspective 4 coins & compression PDF', () => {
     const est = estimateScanPdfBytes([{ blob: { size: 500_000 } }, { blob: { size: 700_000 } }]);
     expect(est).toBeGreaterThan(1_200_000);
     expect(formatScanSize(est)).toContain('Mo');
+
+    // Feuille plein cadre contenant du texte noir interne : les coins restent près du cadre extérieur
+    const fw = 24;
+    const fh = 24;
+    const fullPageLuma = new Float32Array(fw * fh).fill(240);
+    for (let y = 7; y <= 16; y++) {
+      for (let x = 6; x <= 17; x++) {
+        if ((x + y) % 2 === 0) fullPageLuma[y * fw + x] = 20;
+      }
+    }
+    const fullQuad = detectCornersFromLuma(fullPageLuma, fw, fh);
+    expect(fullQuad[0].x).toBeLessThan(0.1);
+    expect(fullQuad[0].y).toBeLessThan(0.1);
+    expect(fullQuad[2].x).toBeGreaterThan(0.9);
+    expect(fullQuad[2].y).toBeGreaterThan(0.9);
+
+    // Ombre portée forte sur la moitié droite : applyScanFilterPixels('net') blanchit les deux moitiés tout en gardant l'encre noire
+    const sw = 48;
+    const sh = 32;
+    const rgba = new Uint8ClampedArray(sw * sh * 4);
+    for (let y = 0; y < sh; y++) {
+      for (let x = 0; x < sw; x++) {
+        const shadowed = x >= sw / 2;
+        const isInk = y >= 12 && y <= 19 && (x === 10 || x === 36);
+        const v = isInk ? (shadowed ? 18 : 32) : (shadowed ? 110 : 230);
+        const p = (y * sw + x) * 4;
+        rgba[p] = v;
+        rgba[p + 1] = v;
+        rgba[p + 2] = v;
+        rgba[p + 3] = 255;
+      }
+    }
+    applyScanFilterPixels(rgba, sw, sh, 'net');
+    const paperLit = rgba[(5 * sw + 10) * 4];
+    const paperShadow = rgba[(5 * sw + 36) * 4];
+    const inkLit = rgba[(16 * sw + 10) * 4];
+    const inkShadow = rgba[(16 * sw + 36) * 4];
+    expect(paperLit).toBeGreaterThan(240);
+    expect(paperShadow).toBeGreaterThan(235);
+    expect(inkLit).toBeLessThan(40);
+    expect(inkShadow).toBeLessThan(40);
   });
 });
 
@@ -311,7 +353,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const card = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('topologie'))!;
+    const card = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="topologie"]')!;
     await act(async () => {
       card.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -372,7 +414,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const card = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('filtres'))!;
+    const card = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="filtres"]')!;
     await act(async () => {
       card.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -695,7 +737,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const coursCard = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('series'))!;
+    const coursCard = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="series"]')!;
     await act(async () => {
       coursCard.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -835,7 +877,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       await new Promise((r) => setTimeout(r, 20));
     });
 
-    const histCard = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('guerre-froide'))!;
+    const histCard = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="guerre-froide"]')!;
     await act(async () => {
       histCard.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -937,7 +979,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     });
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Importer (.md, .json)')).toBe(true);
 
-    const woolfCard = [...host.querySelectorAll('button.libcard')].find((b) => b.textContent?.includes('virginia-woolf'))!;
+    const woolfCard = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="virginia-woolf"]')!;
     await act(async () => {
       woolfCard.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });

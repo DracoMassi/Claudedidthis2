@@ -70,6 +70,10 @@ export default function FitPreview({
     };
     measure();
     window.addEventListener('resize', measure);
+    window.addEventListener('sequentia-fonts-changed', measure);
+    const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
+    fontSet?.addEventListener?.('loadingdone', measure);
+    void fontSet?.ready?.then(measure);
     const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(measure) : null;
     mo?.observe(inner, { childList: true });
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
@@ -77,6 +81,8 @@ export default function FitPreview({
     ro?.observe(inner);
     return () => {
       window.removeEventListener('resize', measure);
+      window.removeEventListener('sequentia-fonts-changed', measure);
+      fontSet?.removeEventListener?.('loadingdone', measure);
       mo?.disconnect();
       ro?.disconnect();
     };
@@ -145,11 +151,17 @@ export default function FitPreview({
 
     syncClone();
     window.addEventListener('resize', computeModalSize);
+    window.addEventListener('sequentia-fonts-changed', syncClone);
+    const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
+    fontSet?.addEventListener?.('loadingdone', computeModalSize);
+    void fontSet?.ready?.then(computeModalSize);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(computeModalSize) : null;
     ro?.observe(viewport);
     ro?.observe(stage);
     return () => {
       window.removeEventListener('resize', computeModalSize);
+      window.removeEventListener('sequentia-fonts-changed', syncClone);
+      fontSet?.removeEventListener?.('loadingdone', computeModalSize);
       ro?.disconnect();
     };
   }, [readerOpen, innerRef, activePage, fit, manualZoom, applyPageFilter]);

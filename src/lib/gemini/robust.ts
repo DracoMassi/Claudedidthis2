@@ -12,6 +12,10 @@ export type RobustCfg = {
   onEvent?: (e: RetryEvent) => void;
   fetchImpl?: typeof fetch;
   retry?: Partial<RetryOpts>;
+  /** Métadonnées de tâche pour le journal de transparence des appels Gemini. */
+  task?: string;
+  taskLabel?: string;
+  reason?: string;
 };
 
 /**
@@ -27,15 +31,23 @@ export const modelsOf = (s: { model: string; modelSecours?: string; modeleActif?
 /** Un appel Gemini avec plafond local, reprises, attente exponentielle et modèle de secours. */
 export function robustPost(cfg: RobustCfg, body: unknown): Promise<GeminiResult> {
   return withRetry(async (model) => {
+    let ticket: number | undefined;
     if (cfg.budget) {
       if (!cfg.budget.canSend()) throw new RateLimitError(cfg.budget.waitSeconds(), true);
-      cfg.budget.record();
+      ticket = cfg.budget.record();
     }
     try {
       return await postGeminiDetailed({ key: cfg.key, model, body, fetchImpl: cfg.fetchImpl });
     } catch (e) {
-      if (e instanceof ServerBusyError) cfg.budget?.refund();
+      if (e instanceof ServerBusyError) cfg.budget?.refund(ticket);
       throw e;
     }
-  }, { ...cfg.retry, models: cfg.models, onEvent: cfg.onEvent });
+  }, {
+    ...cfg.retry,
+    models: cfg.models,
+    onEvent: cfg.onEvent,
+    task: cfg.task ?? cfg.retry?.task,
+    taskLabel: cfg.taskLabel ?? cfg.retry?.taskLabel,
+    reason: cfg.reason ?? cfg.retry?.reason,
+  });
 }

@@ -1,9 +1,11 @@
 import type { GeminiFilePart } from '../lib/gemini/client';
-import { buildPrompt } from '../lib/generate/context';
-import { MAX_TOURS, generateFiche } from '../lib/generate/loop';
+import { buildPrompt, splitCourseBatches } from '../lib/generate/context';
+import { auditFicheCoverage } from '../lib/generate/coverage';
+import { MAX_TOURS, generateFiche, generateMultiPartFiche } from '../lib/generate/loop';
 import { formatProgramContext, type ProgramEntry } from '../lib/generate/programmes';
 import { extractReferenceSlice, loadReferenceDocs } from '../lib/generate/referenceDocs';
 import type { RefSet } from '../lib/generate/refs';
+import { ensureFontsReady } from '../lib/render/fontsReady';
 import { loadSources } from '../lib/generate/sources';
 import { finishJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
 import schema from '../lib/schema/schema.json';
@@ -39,7 +41,7 @@ export async function runGenerate(o: {
   const corpus = o.repo ?? new CorpusStore(o.db, null);
   startJob('generate', { title: o.brief.sujet || o.brief.id, steps: MAX_TOURS, ref: o.brief.id, message: 'Préparation de ton espace : charte, exemples et cours…' });
   try {
-    await document.fonts?.ready;
+    await ensureFontsReady();
     let src;
     try { src = await loadSources(corpus, o.db, o.brief); }
     catch (e) {
@@ -75,29 +77,97 @@ export async function runGenerate(o: {
       }
     }
 
-    const prompt = buildPrompt({
-      charte: src.charte,
-      schema: schema as object,
-      examples: src.examples,
-      sections: src.sections,
-      brief: o.brief,
-      refs: o.refs,
-      programme,
-      referenceLabels,
-      referenceSnippets,
-      compareMode: o.compareMode,
-    });
-    updateJob('generate', { step: 1, message: 'Préparation de la requête…' });
-    const result = await generateFiche(o.brief, { ...prompt, files }, makeGenerateDeps(
-      s, prompt.system,
-      (n) => updateJob('generate', { step: n }),
-      (e) => updateJob('generate', { message: e.message }),
-      (m) => updateJob('generate', { message: m }),
-    ));
+    const allowMultiPart = o.brief.format !== 'post'
+      && (o.brief.densite === 'exhaustif' || ((o.brief.source_cours?.length ?? 0) > 0 && o.brief.densite !== 'synthese'));
+    const batches = allowMultiPart ? splitCourseBatches(src.sections, 18_000) : [];
+
+    let result;
+    if (batches.length > 1) {
+      let currentPart = 1;
+      let totalStepsDone = 0;
+      let systemForDeps = '';
+      const totalBatches = batches.length;
+      updateJob('generate', { step: 1, steps: totalBatches * MAX_TOURS, message: `Cours long détecté (${totalBatches} parties) : préparation…` });
+
+      const onTour = () => {
+        totalStepsDone += 1;
+        updateJob('generate', { step: totalStepsDone });
+      };
+      const onEvent = (e: { message: string }) => updateJob('generate', { message: `Partie ${currentPart}/${totalBatches} · ${e.message}` });
+      const onPhase = (m: string) => updateJob('generate', { message: `Partie ${currentPart}/${totalBatches} · ${m}` });
+      const checks = makeGenerateDeps(s, '', () => undefined, onEvent, onPhase);
+
+      result = await generateMultiPartFiche(
+        o.brief,
+        batches,
+        (batch, part, partBrief) => {
+          const p = buildPrompt({
+            charte: src.charte,
+            schema: schema as object,
+            examples: src.examples,
+            sections: batch,
+            brief: partBrief,
+            refs: o.refs,
+            programme,
+            referenceLabels,
+            referenceSnippets,
+            compareMode: o.compareMode,
+            part,
+          });
+          systemForDeps = p.system;
+          return { ...p, files };
+        },
+        {
+          llm: async (messages) => makeGenerateDeps(s, systemForDeps, onTour, onEvent, onPhase).llm(messages),
+          validate: checks.validate,
+          lint: checks.lint,
+          render: checks.render,
+        },
+        {
+          onPart: (idx) => {
+            currentPart = idx;
+            updateJob('generate', { message: `Partie ${idx}/${totalBatches} : génération approfondie du cours…` });
+          },
+        },
+      );
+    } else {
+      const prompt = buildPrompt({
+        charte: src.charte,
+        schema: schema as object,
+        examples: src.examples,
+        sections: src.sections,
+        brief: o.brief,
+        refs: o.refs,
+        programme,
+        referenceLabels,
+        referenceSnippets,
+        compareMode: o.compareMode,
+      });
+      updateJob('generate', { step: 1, message: 'Préparation de la requête…' });
+      result = await generateFiche(o.brief, { ...prompt, files }, makeGenerateDeps(
+        s, prompt.system,
+        (n) => updateJob('generate', { step: n }),
+        (e) => updateJob('generate', { message: e.message }),
+        (m) => updateJob('generate', { message: m }),
+      ));
+    }
+
     await putDraftFrom(o.db, o.brief, result);
+    const pagesCount = result.fiche?.pages.length ?? 0;
+    const pagesSuffix = pagesCount > 1 ? ` (${pagesCount} pages)` : '';
+    let coverageNote = '';
+    if (result.fiche && src.sections.length > 0) {
+      const cov = auditFicheCoverage(src.sections.join('\n\n'), result.fiche);
+      if (cov.expected.length > 0) {
+        const pct = Math.round(cov.ratio * 100);
+        coverageNote = cov.missing.length > 0
+          ? ` · Couverture ${pct}% (${cov.missing.length} point${cov.missing.length > 1 ? 's' : ''} à vérifier)`
+          : ` · Couverture ${pct}%`;
+      }
+    }
     const message = result.error ? messageFor(result.error)
       : !result.ok ? "La fiche n'a pas passé tous les contrôles. Le dernier essai est gardé dans les brouillons"
-      : `Brouillon prêt après ${result.tours} tour${result.tours > 1 ? 's' : ''}`;
+      : `Brouillon prêt${pagesSuffix}${coverageNote} après ${result.tours} tour${result.tours > 1 ? 's' : ''}`;
     finishJob('generate', { state: result.error ? 'error' : 'done', outcome: result.error ? 'error' : result.ok ? 'ok' : 'warn', message, problems: result.problems, ref: o.brief.id });
   } catch (e) {
     finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e) });

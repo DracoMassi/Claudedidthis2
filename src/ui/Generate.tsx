@@ -11,11 +11,14 @@ import { blockLabel, countBlocks, mergeRef, refFromJson, removeBlock, removeRef,
 import type { GithubRepo } from '../lib/github/repo';
 import { AuthError } from '../lib/errors';
 import { dismissJob, isActive, isRunning } from '../lib/jobs/store';
+import { loadIndex, itemDisplayTitle, type LibraryItem } from '../lib/library/index';
+import { formatProblemLabel } from '../lib/relire/labels';
 import { slugify } from '../lib/slug';
 import { draftFromJson } from '../lib/relire/importer';
+import { readLocalCorpus } from '../lib/storage/corpus';
 import { exportDraft, type Db, type Draft } from '../lib/storage/db';
 import { getSettings, saveSettings } from '../lib/storage/settings';
-import type { Brief } from '../lib/types';
+import type { Brief, FicheDensite } from '../lib/types';
 import { AttemptLog } from './status';
 import { TextArea, SelectField, TextField } from './Field';
 import { FxButton } from './fx';
@@ -33,22 +36,27 @@ type Props = {
   repo: GithubRepo | null; db: Db | null; initialBrief?: Brief | null; onOpenDraft: (d: Draft) => void;
   /** Blocs de la bibliothèque mis de côté pour cette génération (gérés par l'App : la Bibliothèque peut en ajouter). */
   refs: RefSet; onRefsChange: (r: RefSet) => void; onGoLibrary: () => void;
+  refreshSignal?: number;
 };
 
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
-const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto' };
+const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', densite: 'standard' as FicheDensite, sourceCours: [] as string[], contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto' };
 type Form = typeof EMPTY;
 
 const makeInitialForm = (): Form => ({ ...EMPTY, ...loadLastClassification() });
 
 const toBrief = (f: Form): Brief => ({
   id: slugify(f.sujet) || 'brouillon', matiere: f.matiere, niveau: f.niveau, chapitre: f.chapitre, sujet: f.sujet,
-  format: f.format === 'post' ? 'post' : 'fiche', contenu_obligatoire: lines(f.contenu), pieges: lines(f.pieges),
+  format: f.format === 'post' ? 'post' : 'fiche',
+  densite: f.densite === 'exhaustif' || f.densite === 'synthese' ? f.densite : 'standard',
+  ...(f.sourceCours.length ? { source_cours: f.sourceCours } : {}),
+  contenu_obligatoire: lines(f.contenu), pieges: lines(f.pieges),
   exemples: lines(f.exemples), nb_qcm: f.nbQcm, exclure: lines(f.exclure), ...(f.consignes ? { consignes: f.consignes } : {}),
   schemas: f.schemas === 'oui' || f.schemas === 'non' ? f.schemas : 'auto',
 });
 const fromBrief = (b: Brief): Form => ({
   matiere: b.matiere, niveau: b.niveau, chapitre: b.chapitre, sujet: b.sujet, format: b.format ?? 'fiche',
+  densite: b.densite ?? 'standard', sourceCours: b.source_cours ?? [],
   contenu: (b.contenu_obligatoire ?? []).join('\n'), pieges: (b.pieges ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
   nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
 });
@@ -61,14 +69,17 @@ export function downloadText(name: string, text: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary }: Props) {
+export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary, refreshSignal }: Props) {
   const corpus = useCorpus(db, repo);
   const [f, setF] = useState<Form>(makeInitialForm);
   const [msg, setMsg] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [used, setUsed] = useState('');
   const [pasteJson, setPasteJson] = useState('');
+  const [subjectCourses, setSubjectCourses] = useState<LibraryItem[]>([]);
+  const [courseSizes, setCourseSizes] = useState<Record<string, number>>({});
   const refsEl = useRef<HTMLDivElement>(null);
+  const draftsEl = useRef<HTMLHeadingElement>(null);
   const prevCount = useRef(countBlocks(refs));
 
   const programCtrl = useProgramAndRefs({
@@ -102,8 +113,28 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
     setUsed(`${u.day}/${u.limit}`);
   }, [db]);
-  useEffect(() => { void refresh(); }, [refresh, job?.state, rMine?.state]);
+  useEffect(() => { void refresh(); }, [refresh, job?.state, rMine?.state, refreshSignal]);
   useEffect(() => { if (initialBrief) setF(fromBrief(initialBrief)); }, [initialBrief]);
+  useEffect(() => {
+    let alive = true;
+    if (!corpus || !db) { setSubjectCourses([]); setCourseSizes({}); return; }
+    void Promise.all([loadIndex(corpus, db), readLocalCorpus(db).catch(() => ({} as Record<string, { content: string }>))])
+      .then(([items, local]) => {
+        if (!alive) return;
+        const matched = items.filter((x) => x.kind === 'cours' && x.matiere === f.matiere);
+        const sizes: Record<string, number> = {};
+        for (const c of matched) {
+          const entry = local[c.path];
+          if (entry?.content) sizes[c.path] = entry.content.length;
+        }
+        setSubjectCourses(matched);
+        setCourseSizes(sizes);
+      })
+      .catch(() => {
+        if (alive) { setSubjectCourses([]); setCourseSizes({}); }
+      });
+    return () => { alive = false; };
+  }, [corpus, db, f.matiere, refreshSignal]);
   useEffect(() => {
     const n = countBlocks(refs);
     if (n > prevCount.current) refsEl.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
@@ -111,6 +142,14 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   }, [refs]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
+  const toggleSourceCourse = (path: string) => {
+    setF((x) => ({
+      ...x,
+      sourceCours: x.sourceCours.includes(path)
+        ? x.sourceCours.filter((p) => p !== path)
+        : [...x.sourceCours, path],
+    }));
+  };
 
   /** Un fichier .json : un brief remplit le formulaire ; une fiche ou une liste de blocs devient une référence. */
   const importJson = async (file: File | undefined) => {
@@ -177,8 +216,33 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const notice = msg || finished?.message || '';
   const noticeKind = msg ? (/aux références|Brouillon ajouté|ajouté|ciblées/i.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
 
+  const selectedCoursesChars = (f.sourceCours.length ? f.sourceCours : subjectCourses.map((c) => c.path))
+    .reduce((acc, p) => acc + (courseSizes[p] ?? 0), 0);
+
   return (
     <div>
+      {drafts.length > 0 && (
+        <Notice
+          kind="info"
+          action={(
+            <div className="toolbar" style={{ marginBottom: 0 }}>
+              <button type="button" className="btn" onClick={() => onOpenDraft(drafts[0])}>
+                Relire le dernier
+              </button>
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => draftsEl.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
+              >
+                Voir ({drafts.length})
+              </button>
+            </div>
+          )}
+        >
+          <strong>{drafts.length} brouillon{drafts.length > 1 ? 's' : ''} prêt{drafts.length > 1 ? 's' : ''} à relire</strong>
+          {' '}({drafts[0].fiche?.meta.titre ?? drafts[0].id})
+        </Notice>
+      )}
       <div className="card">
         <label className="drop">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
@@ -188,14 +252,45 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
 
         <Section title="Le sujet" hint="Ces deux champs sont obligatoires.">
           <div className="grid3">
-            <SelectField label="Matière" value={f.matiere} onChange={(e) => { set('matiere', e.target.value); saveLastClassification({ matiere: e.target.value }); programCtrl.setManualProgIds(null); }}>{withCurrentOption(MATIERE_OPTIONS, f.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
+            <SelectField label="Matière" value={f.matiere} onChange={(e) => { setF((x) => ({ ...x, matiere: e.target.value, sourceCours: [] })); saveLastClassification({ matiere: e.target.value }); programCtrl.setManualProgIds(null); }}>{withCurrentOption(MATIERE_OPTIONS, f.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
             <SelectField label="Niveau" value={f.niveau} onChange={(e) => { set('niveau', e.target.value); saveLastClassification({ niveau: e.target.value }); programCtrl.setManualProgIds(null); }}>{withCurrentOption(NIVEAU_OPTIONS, f.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
             <SelectField label="Format" value={f.format} onChange={(e) => set('format', e.target.value)}><option value="fiche">Fiche A4</option><option value="post">Post 4:5</option></SelectField>
           </div>
+          {f.format !== 'post' && (
+            <SelectField label="Densité de la fiche" value={f.densite} onChange={(e) => set('densite', e.target.value as FicheDensite)}>
+              <option value="standard">Standard (équilibrée)</option>
+              <option value="exhaustif">Fiche exhaustive (tout le cours, sans limite de pages A4)</option>
+              <option value="synthese">Synthèse rapide (1–2 pages)</option>
+            </SelectField>
+          )}
           <div className="grid2">
             <TextField label="Chapitre" required value={f.chapitre} onChange={(e) => set('chapitre', e.target.value)} />
             <TextField label="Sujet de la fiche" required value={f.sujet} onChange={(e) => set('sujet', e.target.value)} />
           </div>
+          {subjectCourses.length > 0 && (
+            <details className="adv" open={f.sourceCours.length > 0 || f.densite === 'exhaustif'}>
+              <summary>
+                Cours scannés à inclure ({f.sourceCours.length ? `${f.sourceCours.length} ciblé${f.sourceCours.length > 1 ? 's' : ''}` : `${subjectCourses.length} disponibles`})
+              </summary>
+              <p className="muted" style={{ margin: '0 0 8px' }}>
+                {f.densite === 'exhaustif' && selectedCoursesChars > 0
+                  ? `Mode exhaustif sans plafond : ~${Math.max(1, Math.round(selectedCoursesChars / 1000))}k caractères seront couverts intégralement (${f.sourceCours.length ? `${f.sourceCours.length} cours ciblé(s)` : 'cours de la matière'}), en plusieurs passes automatiques si le cours est long.`
+                  : 'Par défaut les sections proches du sujet sont extraites automatiquement. Coche un cours complet pour couvrir son intégralité sans limitation.'}
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {subjectCourses.map((c) => {
+                  const checked = f.sourceCours.includes(c.path);
+                  const chars = courseSizes[c.path];
+                  return (
+                    <label key={c.path} className="btn ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, padding: '4px 12px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={checked} onChange={() => toggleSourceCourse(c.path)} />
+                      <span>{itemDisplayTitle(c)}{chars ? ` (${Math.max(1, Math.round(chars / 1000))}k)` : ''}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </details>
+          )}
         </Section>
 
         <Section title="Ce que la fiche doit contenir" hint="Une idée par ligne. Plus c’est précis, moins il y a de tours de correction.">
@@ -278,7 +373,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
       {problems.length > 0 && !busy && (
         <details className="adv" style={{ marginTop: -8, marginBottom: 20 }}>
           <summary>{problems.length} point{problems.length > 1 ? 's' : ''} à corriger dans la fiche</summary>
-          <ul>{problems.map((p, i) => <li key={i}>{p.code}{p.path ? ` ${p.path}` : ''} : {p.message}</li>)}</ul>
+          <ul>{problems.map((p, i) => <li key={i}>{formatProblemLabel(p)}</li>)}</ul>
         </details>
       )}
 
@@ -306,7 +401,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
       </div>
       <AttemptLog refreshKey={`${notice}|${job?.state}|${job?.step}`} />
 
-      <h2 className="h2">Brouillons <small>{drafts.length > 0 ? `${drafts.length} à relire` : ''}</small></h2>
+      <h2 ref={draftsEl} className="h2">Brouillons <small>{drafts.length > 0 ? `${drafts.length} à relire` : ''}</small></h2>
       <div className="toolbar">
         <label className="btn ghost" style={{ cursor: 'pointer' }}>
           Importer une fiche sauvegardée

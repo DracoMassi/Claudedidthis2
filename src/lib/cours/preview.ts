@@ -123,6 +123,37 @@ function detectCallout(lines: string[]): string | null {
   return null;
 }
 
+const MASKABLE_PATTERNS: { kind: string; label: string; re: RegExp }[] = [
+  { kind: 'demonstration', label: 'Démonstration', re: /^(?:demonstration|demo\b)/i },
+  { kind: 'preuve', label: 'Preuve', re: /^preuve\b/i },
+  { kind: 'corrige', label: 'Corrigé', re: /^(?:corrige|correction)\b/i },
+  { kind: 'solution', label: 'Solution', re: /^solution\b/i },
+  { kind: 'reponse', label: 'Réponse', re: /^reponse\b/i },
+  { kind: 'indication', label: 'Indication', re: /^indication\b/i },
+  { kind: 'piege', label: 'Piège', re: /^(?:piege|attention)\b/i },
+];
+
+/** Détecte si un bloc en citation contient une preuve/démonstration/corrigé masquable en mode Tapotement. */
+export function detectMaskableLabel(firstLine: string): { kind: string; label: string } | null {
+  const clean = firstLine
+    .trim()
+    .replace(/^[*_`\s]+/, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  for (const p of MASKABLE_PATTERNS) {
+    if (p.re.test(clean)) return { kind: p.kind, label: p.label };
+  }
+  return null;
+}
+
+/** Ouvre ou referme instantanément tous les blocs masquables rendus dans un conteneur. */
+export function setAllSpoilersOpen(root: HTMLElement | null, open: boolean): number {
+  if (!root) return 0;
+  const items = root.querySelectorAll<HTMLDetailsElement>('details.md-spoiler');
+  items.forEach((d) => { d.open = open; });
+  return items.length;
+}
+
 /** Trouve la position de fermeture d'une balise inline (** ou *) en sautant le code et les formules $...$ / $$...$$. */
 function findInlineClose(text: string, from: number, delim: string): number {
   let i = from;
@@ -347,20 +378,27 @@ export type RenderMarkdownPreviewOptions = {
   wikipediaLinks?: boolean;
   matiere?: string;
   hidePageMarkers?: boolean;
+  /** Active le mode Masque / Tapotement (démonstrations, preuves, corrigés, solutions, réponses, pièges). */
+  maskMode?: boolean;
+  /** État initial des blocs masquables (false = masqués par défaut). */
+  maskDefaultOpen?: boolean;
+  /** Mode export PDF « Entraînement vierge » : remplace le contenu masqué par un espace à rédiger. */
+  maskForPrint?: boolean;
 };
 
 /**
  * Aperçu enrichi d'un cours Markdown : titres (# à ####), paragraphes, gras/italique/code/liens,
  * blocs de code, tableaux, listes ordonnées et à puces, citations/encadrés pédagogiques,
- * repères de page (`<!-- page N -->`), filets horizontaux et formules KaTeX ($...$ et $$...$$).
+ * blocs masquables (tapotement), repères de page (`<!-- page N -->`), filets horizontaux et formules KaTeX ($...$ et $$...$$).
  * Tout texte est inséré comme nœud texte DOM (jamais innerHTML).
  */
 export function renderMarkdownPreview(
   root: HTMLElement,
   md: string,
   opts?: RenderMarkdownPreviewOptions,
-): { katexErrors: string[]; wikiLinkCount: number } {
+): { katexErrors: string[]; wikiLinkCount: number; maskableCount: number } {
   const errors: string[] = [];
+  let maskableCount = 0;
   root.innerHTML = '';
 
   const effectiveMd = opts?.hidePageMarkers ? mergePdfScanPageBreaks(md) : md;
@@ -426,6 +464,39 @@ export function renderMarkdownPreview(
     para = [];
   };
 
+  const appendMaskedBlock = (kind: string, label: string, contentEl: HTMLElement) => {
+    maskableCount += 1;
+    if (opts?.maskForPrint) {
+      const box = document.createElement('div');
+      box.className = 'md-blank-exercise-space';
+      box.dataset.maskKind = kind;
+      const head = document.createElement('div');
+      head.className = 'md-blank-space-label';
+      head.textContent = `${label} — espace d’entraînement vierge`;
+      box.append(head);
+      root.append(box);
+      return;
+    }
+    const details = document.createElement('details');
+    details.className = 'md-spoiler';
+    details.dataset.maskKind = kind;
+    details.open = Boolean(opts?.maskDefaultOpen);
+    const summary = document.createElement('summary');
+    summary.className = 'md-spoiler-summary';
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'md-spoiler-title';
+    titleSpan.textContent = label;
+    const hintSpan = document.createElement('span');
+    hintSpan.className = 'md-spoiler-hint';
+    hintSpan.textContent = 'Toucher pour révéler / masquer';
+    summary.append(titleSpan, hintSpan);
+    const body = document.createElement('div');
+    body.className = 'md-spoiler-body';
+    body.append(contentEl);
+    details.append(summary, body);
+    root.append(details);
+  };
+
   const flushQuote = () => {
     if (!quoteLines.length) return;
     const bq = document.createElement('blockquote');
@@ -457,7 +528,14 @@ export function renderMarkdownPreview(
       }
     }
     flushQPara();
-    root.append(bq);
+
+    const maskInfo = detectMaskableLabel(quoteLines[0] ?? '');
+    if (maskInfo && (opts?.maskMode || opts?.maskForPrint)) {
+      appendMaskedBlock(maskInfo.kind, maskInfo.label, bq);
+    } else {
+      if (maskInfo) maskableCount += 1;
+      root.append(bq);
+    }
     quoteLines = [];
   };
 
@@ -470,6 +548,29 @@ export function renderMarkdownPreview(
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
     const trimmed = line.trim();
+
+    // Bloc explicite :::spoiler Titre ... ::: ou :::masque Titre ... :::
+    const spoilerStart = trimmed.match(/^:::(?:spoiler|masque|demo|corrige)\s*(.*)$/i);
+    if (spoilerStart) {
+      flushAll();
+      const label = spoilerStart[1].trim() || 'Démonstration / Corrigé';
+      const innerLines: string[] = [];
+      idx++;
+      while (idx < lines.length && lines[idx].trim() !== ':::') {
+        innerLines.push(lines[idx]);
+        idx++;
+      }
+      const inner = document.createElement('div');
+      const innerRes = renderMarkdownPreview(inner, innerLines.join('\n'), {
+        ...opts,
+        maskMode: false,
+        maskForPrint: false,
+      });
+      errors.push(...innerRes.katexErrors);
+      wikiLinkCount += innerRes.wikiLinkCount;
+      appendMaskedBlock('spoiler', label, inner);
+      continue;
+    }
 
     // Bloc de code ``` (graphe, circuit, schema, svg ou code brut)
     if (trimmed.startsWith('```')) {
@@ -649,5 +750,5 @@ export function renderMarkdownPreview(
   }
 
   flushAll();
-  return { katexErrors: errors, wikiLinkCount };
+  return { katexErrors: errors, wikiLinkCount, maskableCount };
 }

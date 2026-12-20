@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { fxClass, Magnetic, spotMove, type Fx } from './fx';
+import type { Fx } from './fx';
 
 type State = 'idle' | 'loading' | 'success' | 'error';
 type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'children'> & {
@@ -50,9 +50,9 @@ export default function AsyncButton({ run, children, successLabel = 'Terminé', 
     timer.current = window.setTimeout(() => { setState('idle'); setWidth(undefined); }, ok ? 1600 : 2200);
   };
 
-  const btn = (
-    <button ref={ref} {...rest} className={`${className} async ${fxClass(fx)}`.trim()} data-state={state} aria-busy={state === 'loading'}
-      style={{ ...rest.style, minWidth: width }} onPointerMove={fx === 'spotlight' ? spotMove : undefined} onClick={() => void click()}>
+  return (
+    <button ref={ref} {...rest} className={`${className} async`.trim()} data-state={state} aria-busy={state === 'loading'}
+      style={{ ...rest.style, minWidth: width }} onClick={() => void click()}>
       <span className="async-label" key={state}>
         {state === 'loading' && <Spinner />}
         {state === 'success' && <><Check />{successLabel}</>}
@@ -61,5 +61,4 @@ export default function AsyncButton({ run, children, successLabel = 'Terminé', 
       </span>
     </button>
   );
-  return fx === 'magnetic' ? <Magnetic disabled={rest.disabled}>{btn}</Magnetic> : btn;
 }

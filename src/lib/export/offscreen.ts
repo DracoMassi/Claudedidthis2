@@ -1,3 +1,4 @@
+import { ensureFontsReady } from '../render/fontsReady';
 import { renderFiche } from '../render/renderFiche';
 import type { FicheStyle } from '../render/style';
 import type { Fiche } from '../types';
@@ -14,7 +15,7 @@ export async function withOffscreenPages<T>(fiche: Fiche, style: FicheStyle, fn:
   document.body.appendChild(host);
   try {
     renderFiche(root, fiche, style);
-    await document.fonts?.ready;
+    await ensureFontsReady();
     return await fn([...root.querySelectorAll<HTMLElement>('.fiche-page')]);
   } finally {
     host.remove();

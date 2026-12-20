@@ -16,6 +16,7 @@ import {
   removePageAt,
   type EditableBlockType,
 } from '../lib/relire/blockTemplates';
+import { formatProblemLabel, labelForBlockType, labelForField, parseFicheProblemPath } from '../lib/relire/labels';
 import { correctFiche, ficheSavePath, validerFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import schema from '../lib/schema/schema.json';
@@ -52,6 +53,23 @@ type Props = {
 };
 type Checks = { schema: Problem[]; lint: Problem[]; katex: string[]; overflow: number[] };
 
+function RawFicheEditor({ fiche, onApply }: { fiche: Fiche; onApply: (text: string) => void }) {
+  const serialized = JSON.stringify(fiche, null, 2);
+  const [raw, setRaw] = useState(serialized);
+  useEffect(() => {
+    setRaw(serialized);
+  }, [serialized]);
+  return (
+    <TextArea
+      label="JSON brut"
+      rows={12}
+      value={raw}
+      onChange={(e) => setRaw(e.target.value)}
+      onBlur={() => onApply(raw)}
+    />
+  );
+}
+
 function JsonFieldEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (v: unknown) => void }) {
   const [raw, setRaw] = useState(() => JSON.stringify(value, null, 2));
   const serialized = JSON.stringify(value, null, 2);
@@ -75,7 +93,15 @@ function JsonFieldEditor({ label, value, onChange }: { label: string; value: unk
   );
 }
 
-function FieldEditor({ label, value, onChange }: { label: string; value: unknown; onChange: (v: unknown) => void }) {
+function FieldEditor({ fieldKey, label, value, onChange }: { fieldKey?: string; label: string; value: unknown; onChange: (v: unknown) => void }) {
+  if (fieldKey === 'svg' && typeof value === 'string') {
+    return (
+      <details className="adv" style={{ marginTop: 8, paddingTop: 8 }}>
+        <summary>{label}</summary>
+        <TextArea label={label} rows={6} value={value} onChange={(e) => onChange(e.target.value)} />
+      </details>
+    );
+  }
   if (typeof value === 'string') return <TextArea label={label} rows={Math.min(8, 1 + Math.floor(value.length / 60))} value={value} onChange={(e) => onChange(e.target.value)} />;
   if (typeof value === 'number') return <TextField label={label} type="number" inputMode="numeric" value={value} onChange={(e) => onChange(Number(e.target.value))} />;
   if (Array.isArray(value) && value.every((x) => typeof x === 'string'))
@@ -106,7 +132,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const lastSaved = useRef('');
   const lastValidatedPath = useRef<string | null>(null);
 
-  useEffect(() => { setChecked(items.map(() => false)); }, [items]);
+  useEffect(() => { setChecked(items.map(() => false)); }, [items, draft?.id, path]);
   useEffect(() => {
     if (!corpus) return;
     corpus.readFile('charte.md').then((r) => setItems(parseChecklist(r.content)), () => setItems(parseChecklist('')));
@@ -275,6 +301,17 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const reste = !peutValider && !busy
     ? bloquants > 0 ? `${bloquants} contrôle${bloquants > 1 ? 's' : ''} à corriger avant de valider.` : `Coche la checklist (${nbCoches} sur ${items.length}) pour valider.`
     : '';
+
+  const jumpToTarget = (pageIndex?: number, blockIndex?: number) => {
+    if (pageIndex === undefined) return;
+    setTab('edit');
+    if (desktopLayout === 'preview') setDesktopLayout('split');
+    const targetId = blockIndex !== undefined ? `rev-block-${pageIndex}-${blockIndex}` : `rev-page-${pageIndex}`;
+    requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
   return (
     <div>
       <div className="tabs-review" style={{ display: 'flex', marginBottom: 12 }}>
@@ -293,7 +330,21 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
         {chk('LaTeX', checks.lint.length)}
         {chk('Formules', checks.katex.length)}
         {chk(checks.overflow.length ? `Débordement, page ${checks.overflow.join(', ')}` : 'Mise en page', checks.overflow.length)}
-        {[...checks.schema, ...checks.lint].map((p, i) => <div key={i} className="detail">{p.path ? `${p.path} : ` : ''}{p.message}</div>)}
+        {[...checks.schema, ...checks.lint].map((p, i) => {
+          const parsedTarget = parseFicheProblemPath(p.path);
+          return parsedTarget?.pageIndex !== undefined ? (
+            <button
+              key={i}
+              type="button"
+              className="detail check-jump-btn"
+              onClick={() => jumpToTarget(parsedTarget.pageIndex, parsedTarget.blockIndex)}
+            >
+              {formatProblemLabel(p)} →
+            </button>
+          ) : (
+            <div key={i} className="detail">{formatProblemLabel(p)}</div>
+          );
+        })}
         {checks.katex.map((m, i) => <div key={i} className="detail">Formule : {m}</div>)}
       </div>
       <div className="review" data-layout={desktopLayout}>
@@ -349,7 +400,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
           {fiche.pages.map((p, i) => {
             const chosenType = newBlockType[i] ?? 'definition';
             return (
-              <div key={i}>
+              <div key={i} id={`rev-page-${i}`}>
                 <div className="review-page-head">
                   <h3 className="page-title">Page {i + 1}</h3>
                   {fiche.pages.length > 1 && (
@@ -366,6 +417,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
                 {p.blocks.map((b: Block, j) => (
                   <fieldset
                     key={`${i}-${j}-${b.type}`}
+                    id={`rev-block-${i}-${j}`}
                     className={dragFrom?.page === i && dragFrom?.index === j ? 'block-fieldset is-dragging' : 'block-fieldset'}
                     draggable
                     onDragStart={() => setDragFrom({ page: i, index: j })}
@@ -381,14 +433,14 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
                     }}
                     onDragEnd={() => setDragFrom(null)}
                   >
-                    <legend>{b.type}</legend>
+                    <legend>{labelForBlockType(b.type)}</legend>
                     <div className="block-edit-bar">
                       <span className="block-drag-handle" title="Glisser-déposer pour réordonner" aria-hidden="true">⋮⋮</span>
                       <div className="block-edit-acts">
                         <button
                           type="button"
                           className="btn ghost expert-mini-btn"
-                          aria-label={`Monter le bloc ${b.type}`}
+                          aria-label={`Monter le bloc ${labelForBlockType(b.type)}`}
                           disabled={j === 0}
                           onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j - 1))}
                         >
@@ -397,7 +449,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
                         <button
                           type="button"
                           className="btn ghost expert-mini-btn"
-                          aria-label={`Descendre le bloc ${b.type}`}
+                          aria-label={`Descendre le bloc ${labelForBlockType(b.type)}`}
                           disabled={j === p.blocks.length - 1}
                           onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j + 1))}
                         >
@@ -419,7 +471,9 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
                         </button>
                       </div>
                     </div>
-                    {Object.entries(b).filter(([k]) => k !== 'type').map(([k, v]) => <FieldEditor key={k} label={k} value={v} onChange={(nv) => updateBlock(i, j, k, nv)} />)}
+                    {Object.entries(b).filter(([k]) => k !== 'type').map(([k, v]) => (
+                      <FieldEditor key={k} fieldKey={k} label={labelForField(k)} value={v} onChange={(nv) => updateBlock(i, j, k, nv)} />
+                    ))}
                   </fieldset>
                 ))}
                 <div className="add-block-bar">
@@ -451,8 +505,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
           </div>
           <details className="adv json">
             <summary>Modifier le JSON brut</summary>
-            <TextArea label="JSON brut" rows={12} defaultValue={JSON.stringify(fiche, null, 2)} key={JSON.stringify(fiche).length}
-              onBlur={(e) => appliquerRaw(e.target.value)} />
+            <RawFicheEditor fiche={fiche} onApply={appliquerRaw} />
             {rawMsg && <Notice kind="error">{rawMsg}</Notice>}
           </details>
         </div>
@@ -465,8 +518,21 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       {msg && <Notice kind={msg.startsWith('Fiche validée') || msg.startsWith('Correction') ? 'ok' : 'error'}>{msg}</Notice>}
 
       <div className="card" style={{ marginTop: 20 }}>
-        <h2 className="h2" style={{ margin: '0 0 4px' }}>Avant de valider</h2>
-        <p className="progress-text">{nbCoches} sur {items.length} contrôle{items.length > 1 ? 's' : ''} fait{nbCoches > 1 ? 's' : ''}</p>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+          <div>
+            <h2 className="h2" style={{ margin: '0 0 4px' }}>Avant de valider</h2>
+            <p className="progress-text">{nbCoches} sur {items.length} contrôle{items.length > 1 ? 's' : ''} fait{nbCoches > 1 ? 's' : ''}</p>
+          </div>
+          {nbCoches < items.length && (
+            <button
+              type="button"
+              className="btn ghost expert-mini-btn"
+              onClick={() => setChecked(items.map(() => true))}
+            >
+              Tout cocher après relecture
+            </button>
+          )}
+        </div>
         <div className="checklist">
           {items.map((it, i) => (
             <label key={it}>

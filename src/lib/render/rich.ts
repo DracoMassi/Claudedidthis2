@@ -1,27 +1,59 @@
 import katex from 'katex';
 import { MACROS } from './macros';
 
-/** Texte avec $…$ et $$…$$ ; le reste est inséré comme TEXTE (jamais comme HTML). */
+function isEscaped(s: string, idx: number): boolean {
+  let bs = 0;
+  for (let k = idx - 1; k >= 0 && s[k] === '\\'; k--) bs++;
+  return bs % 2 === 1;
+}
+
+/** Texte avec $…$ et $$…$$ ; les \$ échappés hors maths restent des « $ » littéraux. */
 export function renderRich(text: string, errors: string[]): DocumentFragment {
   const frag = document.createDocumentFragment();
-  const re = /\$\$([\s\S]+?)\$\$|\$([^$]+?)\$/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    if (m.index > last) frag.append(text.slice(last, m.index));
-    const span = document.createElement('span');
-    const display = m[1] !== undefined;
-    try {
-      katex.render(display ? m[1] : m[2], span, {
-        displayMode: display, macros: { ...MACROS }, throwOnError: true, strict: 'ignore',
-      });
-    } catch (e) {
-      errors.push(String((e as Error).message ?? e));
-      span.textContent = m[0];
+  let plain = '';
+  let i = 0;
+  const flushPlain = () => {
+    if (plain) {
+      frag.append(plain);
+      plain = '';
     }
-    frag.append(span);
-    last = re.lastIndex;
+  };
+
+  while (i < text.length) {
+    if (text[i] === '\\' && text[i + 1] === '$' && !isEscaped(text, i)) {
+      plain += '$';
+      i += 2;
+      continue;
+    }
+    if (text[i] === '$' && !isEscaped(text, i)) {
+      const display = text.startsWith('$$', i);
+      const delim = display ? '$$' : '$';
+      let j = i + delim.length;
+      while (j < text.length) {
+        if (text.startsWith(delim, j) && !isEscaped(text, j)) break;
+        j++;
+      }
+      if (j < text.length && j > i + delim.length) {
+        flushPlain();
+        const expr = text.slice(i + delim.length, j);
+        const raw = text.slice(i, j + delim.length);
+        const span = document.createElement('span');
+        try {
+          katex.render(expr, span, {
+            displayMode: display, macros: { ...MACROS }, throwOnError: true, strict: 'ignore',
+          });
+        } catch (e) {
+          errors.push(String((e as Error).message ?? e));
+          span.textContent = raw;
+        }
+        frag.append(span);
+        i = j + delim.length;
+        continue;
+      }
+    }
+    plain += text[i];
+    i++;
   }
-  if (last < text.length) frag.append(text.slice(last));
+  flushPlain();
   return frag;
 }

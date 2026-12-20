@@ -9,7 +9,11 @@ export type EditableBlockType =
   | 'exemple'
   | 'qcm'
   | 'proprietes'
-  | 'demonstration';
+  | 'demonstration'
+  | 'question_cours'
+  | 'contre_exemple'
+  | 'formulaire'
+  | 'algorithme';
 
 export const BLOCK_CATALOG: { type: EditableBlockType; label: string }[] = [
   { type: 'definition', label: 'Définition' },
@@ -21,6 +25,10 @@ export const BLOCK_CATALOG: { type: EditableBlockType; label: string }[] = [
   { type: 'qcm', label: 'QCM' },
   { type: 'proprietes', label: 'Propriétés' },
   { type: 'demonstration', label: 'Démonstration' },
+  { type: 'question_cours', label: 'Question de cours' },
+  { type: 'contre_exemple', label: 'Contre-exemple' },
+  { type: 'formulaire', label: 'Formulaire' },
+  { type: 'algorithme', label: 'Algorithme' },
 ];
 
 export function createBlockTemplate(type: EditableBlockType): Block {
@@ -57,6 +65,31 @@ export function createBlockTemplate(type: EditableBlockType): Block {
         type: 'proprietes',
         titre: 'Propriétés clés',
         items: [{ nom: 'Propriété 1', enonce: 'Description de la propriété.' }],
+      };
+    case 'question_cours':
+      return {
+        type: 'question_cours',
+        question: 'Énoncer et démontrer la propriété clé du chapitre.',
+        reponse: 'Rappel des hypothèses puis démonstration concise.',
+      };
+    case 'contre_exemple':
+      return {
+        type: 'contre_exemple',
+        propriete: 'Affirmation fausse sans hypothèse suffisante',
+        exemple: 'Construire une fonction ou matrice qui réfute l’énoncé.',
+      };
+    case 'formulaire':
+      return {
+        type: 'formulaire',
+        titre: 'Formulaire express',
+        lignes: [{ label: 'Relation clé', latex: 'e^{i\\pi} + 1 = 0' }],
+      };
+    case 'algorithme':
+      return {
+        type: 'algorithme',
+        titre: 'Algorithme classique',
+        code: 'def algo(x):\n    return x',
+        complexite: 'O(n)',
       };
   }
 }
@@ -100,7 +133,6 @@ export function insertBlockAt(pages: Pages, pageIndex: number, block: Block): Pa
 }
 
 export function appendPage(pages: Pages): Pages {
-  if (pages.length >= 8) return pages;
   return [...pages, { titre_page: `Page ${pages.length + 1}`, blocks: [createBlockTemplate('definition')] }];
 }
 

@@ -1,17 +1,38 @@
+import { parseCoursMd } from '../cours/checks';
+import { extractCoursTitle } from '../cours/preview';
 import { NetworkError } from '../errors';
 import type { GithubRepo, TreeEntry } from '../github/repo';
+import { readLocalCorpus } from '../storage/corpus';
 import type { Db } from '../storage/db';
 import type { Statut } from '../types';
 
 /** `json` : chemin de la version structurée d'un cours, quand elle existe (corpus/cours-json/). */
-export type LibraryItem = { kind: 'fiche' | 'cours'; matiere: string; slug: string; path: string; statut?: Statut; json?: string };
+export type LibraryItem = {
+  kind: 'fiche' | 'cours';
+  matiere: string;
+  slug: string;
+  path: string;
+  title?: string;
+  statut?: Statut;
+  json?: string;
+};
 
 const FICHE = /^corpus\/json\/([^/]+)\/([^/]+)\.json$/;
 const COURS = /^corpus\/cours\/([^/]+)\/([^/]+)\.md$/;
 const COURS_JSON = /^corpus\/cours-json\/([^/]+)\/([^/]+)\.json$/;
 const CACHE_KEY = 'library-index';
 
-/** Seules les fiches validées sont enregistrées dans le dépôt : statut `verifie`. Le statut d'un cours se lit à l'ouverture. */
+export function formatSlugTitle(slug: string): string {
+  const spaced = slug.replace(/[-_]+/g, ' ').trim();
+  if (!spaced) return slug;
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function itemDisplayTitle(item: Pick<LibraryItem, 'slug' | 'title'>): string {
+  return item.title?.trim() || formatSlugTitle(item.slug);
+}
+
+/** Seules les fiches validées sont enregistrées dans le dépôt : statut `verifie`. Le statut d'un cours se lit dans son en-tête. */
 export function buildIndex(tree: TreeEntry[]): LibraryItem[] {
   const items: LibraryItem[] = [];
   const jsons = new Map<string, string>();
@@ -31,17 +52,55 @@ export function buildIndex(tree: TreeEntry[]): LibraryItem[] {
 
 const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-export function filterItems(items: LibraryItem[], f: { matiere?: string; statut?: Statut; text?: string }): LibraryItem[] {
+export function filterItems(
+  items: LibraryItem[],
+  f: { matiere?: string; statut?: Statut; kind?: 'fiche' | 'cours'; text?: string },
+): LibraryItem[] {
   const q = f.text ? norm(f.text.trim()) : '';
   return items.filter(
-    (i) => (!f.matiere || i.matiere === f.matiere) && (!f.statut || i.statut === f.statut) && (!q || norm(`${i.slug} ${i.matiere}`).includes(q)),
+    (i) =>
+      (!f.matiere || i.matiere === f.matiere)
+      && (!f.kind || i.kind === f.kind)
+      && (!f.statut || i.statut === f.statut)
+      && (!q || norm(`${itemDisplayTitle(i)} ${i.slug} ${i.matiere}`).includes(q)),
   );
 }
 
-/** Un seul appel d'arbre ; le résultat est mis en cache et servi si le réseau échoue. */
+async function enrichFromLocalCorpus(items: LibraryItem[], db: Db): Promise<LibraryItem[]> {
+  try {
+    const local = await readLocalCorpus(db);
+    return items.map((item) => {
+      const file = local[item.path];
+      if (!file) return item;
+      if (item.kind === 'fiche') {
+        try {
+          const parsed = JSON.parse(file.content) as { meta?: { titre?: string; statut?: Statut } };
+          return {
+            ...item,
+            ...(parsed.meta?.titre ? { title: parsed.meta.titre } : {}),
+            ...(parsed.meta?.statut ? { statut: parsed.meta.statut } : {}),
+          };
+        } catch {
+          return item;
+        }
+      }
+      const parsed = parseCoursMd(file.content, { matiere: item.matiere, chapitre: item.slug });
+      const title = extractCoursTitle(file.content, parsed.meta.chapitre || formatSlugTitle(item.slug));
+      return {
+        ...item,
+        title,
+        statut: parsed.meta.statut,
+      };
+    });
+  } catch {
+    return items;
+  }
+}
+
+/** Un seul appel d'arbre ; enrichit les titres/statuts locaux et met en cache pour le hors-ligne. */
 export async function loadIndex(repo: Pick<GithubRepo, 'listTree'>, db: Db): Promise<LibraryItem[]> {
   try {
-    const items = buildIndex(await repo.listTree());
+    const items = await enrichFromLocalCorpus(buildIndex(await repo.listTree()), db);
     await db.put(CACHE_KEY, items);
     return items;
   } catch (e) {

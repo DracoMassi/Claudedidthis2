@@ -21,7 +21,7 @@ import {
   type AnkiStoreMap,
 } from '../lib/anki/sm2';
 import type { GithubRepo } from '../lib/github/repo';
-import { loadIndex, type LibraryItem } from '../lib/library/index';
+import { itemDisplayTitle, loadIndex, type LibraryItem } from '../lib/library/index';
 import { renderRich } from '../lib/render/rich';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
@@ -54,6 +54,7 @@ type Props = {
   db: Db | null;
   initialTarget?: AnkiPrefillTarget | null;
   onGoLibrary?: () => void;
+  refreshSignal?: number;
 };
 
 type SourceMode = 'drop' | 'library' | 'text';
@@ -71,8 +72,9 @@ function mimeFromName(name: string, fallback: string): string {
   return 'text/plain';
 }
 
-export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props) {
+export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary, refreshSignal }: Props) {
   const corpus = useCorpus(db, repo);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [decks, setDecks] = useState<AnkiDeckRecord[]>([]);
   const [activeDeckId, setActiveDeckId] = useState<string>('');
   const [schedule, setSchedule] = useState<AnkiStoreMap>({});
@@ -104,9 +106,9 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
   const [doneCount, setDoneCount] = useState(0);
   const [freeCursor, setFreeCursor] = useState(0);
 
-  const reloadAll = useCallback(async () => {
+  const reloadAll = useCallback(async (silent = false) => {
     if (!db) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const [savedDecks, ankiMap, lib] = await Promise.all([
         loadAnkiDecks(db),
@@ -118,16 +120,20 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
       setLibraryItems(lib);
       if (savedDecks.length > 0) {
         setActiveDeckId((cur) => (cur && savedDecks.some((d) => d.id === cur) ? cur : savedDecks[0].id));
-        if (!initialTarget) setShowStudio(false);
+        if (!silent && !initialTarget) setShowStudio(false);
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [db, corpus, initialTarget]);
 
   useEffect(() => {
-    void reloadAll();
+    void reloadAll(false);
   }, [reloadAll]);
+
+  useEffect(() => {
+    if (refreshSignal) void reloadAll(true);
+  }, [refreshSignal, reloadAll]);
 
   useEffect(() => {
     if (!initialTarget) return;
@@ -185,7 +191,8 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
 
   useEffect(() => {
     if (sourceMode === 'library' && selectedLibraryItem) {
-      setDeckTitle((cur) => (!cur.trim() || libraryItems.some((i) => i.slug === cur) ? selectedLibraryItem.slug : cur));
+      const label = itemDisplayTitle(selectedLibraryItem);
+      setDeckTitle((cur) => (!cur.trim() || libraryItems.some((i) => i.slug === cur || itemDisplayTitle(i) === cur) ? label : cur));
       setMatiere(selectedLibraryItem.matiere || 'maths');
     }
   }, [sourceMode, selectedLibraryItem, libraryItems]);
@@ -417,8 +424,10 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (rootRef.current?.closest('[hidden]')) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (!current || showStudio) return;
       if (e.code === 'Space' && !revealed) {
         e.preventDefault();
@@ -464,7 +473,7 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
   if (loading) return <div className="card muted">Chargement de l’espace de révision…</div>;
 
   return (
-    <div className="anki-wrap">
+    <div className="anki-wrap" ref={rootRef}>
       <div className="card anki-bar">
         <div className="toolbar" style={{ marginBottom: 0 }}>
           <button
@@ -586,7 +595,7 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
                       <option value="">Sélectionner un document…</option>
                       {libraryItems.map((it) => (
                         <option key={it.path} value={it.path}>
-                          [{it.kind === 'cours' ? 'Cours' : 'Fiche'}] {it.slug} ({it.matiere})
+                          [{it.kind === 'cours' ? 'Cours' : 'Fiche'}] {itemDisplayTitle(it)} ({it.matiere})
                         </option>
                       ))}
                     </SelectField>
@@ -692,11 +701,17 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
                 }}
                 fieldStyle={{ margin: 0 }}
               >
-                {decks.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.title} ({d.cards.length} cartes · {d.matiere})
-                  </option>
-                ))}
+                {decks.map((d) => {
+                  const dueCount = d.cards.filter((c) => {
+                    const s = schedule[c.id];
+                    return !s || s.dueAt <= now;
+                  }).length;
+                  return (
+                    <option key={d.id} value={d.id}>
+                      {d.title} ({d.cards.length} cartes · {dueCount} à revoir · {d.matiere})
+                    </option>
+                  );
+                })}
               </SelectField>
               <div className="anki-deck-meta-box">
                 <span className="muted" style={{ fontSize: 13 }}>
@@ -803,7 +818,7 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
               <button type="button" className="btn btn-lg" onClick={() => setRevealed(true)}>
                 Afficher la réponse
               </button>
-              <small className="muted">Raccourci : barre Espace</small>
+              <small className="muted">Raccourci : <kbd className="kbd-hint">Espace</kbd></small>
             </div>
           ) : (
             <div className="anki-back">
@@ -828,7 +843,10 @@ export default function AnkiDeck({ repo, db, initialTarget, onGoLibrary }: Props
                     data-tone={tone}
                     onClick={() => void rate(r)}
                   >
-                    <b>{label}</b>
+                    <span className="anki-rate-head">
+                      <kbd className="kbd-hint">{r}</kbd>
+                      <b>{label}</b>
+                    </span>
                     <small>{formatNextInterval(schedule[current.id], r)}</small>
                   </button>
                 ))}

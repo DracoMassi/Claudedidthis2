@@ -30,6 +30,13 @@ describe('validateFiche', () => {
     const f3 = clone(load('fiche-v10.json'));
     f3.pages[0].blocks[0] = { type: 'inconnu' };
     expect(validateFiche(f3).length).toBeGreaterThan(0);
+
+    const f12 = clone(load('fiche-v10.json'));
+    f12.pages = Array.from({ length: 12 }, (_, idx) => ({
+      titre_page: `Page ${idx + 1}`,
+      blocks: clone(f12.pages[0].blocks),
+    }));
+    expect(validateFiche(f12)).toEqual([]);
   });
 });
 
@@ -49,6 +56,20 @@ describe('lintLatex', () => {
       expect(p.length).toBeGreaterThan(0);
       expect(p[0].code).toBe('lint');
     }
+  });
+
+  it('signale un QCM hors bornes, une figure SVG vide après sanitisation et une formule vide/$', () => {
+    const fQcm = base();
+    fQcm.pages[0].blocks.push({ type: 'qcm', question: 'Q ?', choix: ['A', 'B'], reponse: 3, explication: 'e' });
+    expect(lintLatex(fQcm).some((p) => p.message.includes('QCM'))).toBe(true);
+
+    const fFig = base();
+    fFig.pages[0].blocks.push({ type: 'figure', legende: 'Test', svg: '<svg><script>alert(1)</script></svg>' });
+    expect(lintLatex(fFig).some((p) => p.message.includes('Figure'))).toBe(true);
+
+    const fForm = base();
+    fForm.pages[0].blocks.push({ type: 'formule', latex: '   ' });
+    expect(lintLatex(fForm).some((p) => p.message.includes('Formule'))).toBe(true);
   });
 });
 

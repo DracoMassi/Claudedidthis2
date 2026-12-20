@@ -455,6 +455,20 @@ export default function DocumentScanner({
                   className="scan-crop-poly"
                 />
               </svg>
+              {dragHandle !== null && cropSession.quad[dragHandle] && (
+                <div
+                  className="scan-crop-loupe"
+                  aria-hidden="true"
+                  style={{
+                    left: `${Math.min(82, Math.max(18, cropSession.quad[dragHandle].x * 100))}%`,
+                    top: `${cropSession.quad[dragHandle].y > 0.28 ? cropSession.quad[dragHandle].y * 100 - 16 : cropSession.quad[dragHandle].y * 100 + 18}%`,
+                    backgroundImage: `url("${cropSession.previewUrl}")`,
+                    backgroundPosition: `${cropSession.quad[dragHandle].x * 100}% ${cropSession.quad[dragHandle].y * 100}%`,
+                  }}
+                >
+                  <span className="scan-crop-loupe-cross" />
+                </div>
+              )}
               {cropSession.quad.map((pt, idx) => (
                 <button
                   key={idx}
@@ -485,11 +499,19 @@ export default function DocumentScanner({
           <div className="scan-pages-grid">
             {pages.map((p, idx) => (
               <div key={p.id} className="scan-page-card">
-                <img src={p.previewUrl} alt={`Page scannée ${idx + 1}`} />
+                <button
+                  type="button"
+                  className="scan-page-thumb"
+                  disabled={busy}
+                  aria-label={`Recadrer la page ${idx + 1}`}
+                  onClick={() => void openCropper(p)}
+                >
+                  <img src={p.previewUrl} alt={`Page scannée ${idx + 1}`} />
+                </button>
                 <div className="scan-page-foot">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span>Page {idx + 1}</span>
-                    <small className="muted">{formatScanSize(p.enhancedBlob.size)}</small>
+                    <small className="muted tabular">{formatScanSize(p.enhancedBlob.size)}</small>
                   </div>
                   <div className="scan-page-acts">
                     <button type="button" className="btn ghost expert-mini-btn" disabled={busy || idx === 0} onClick={() => movePage(idx, -1)} aria-label="Reculer la page">←</button>

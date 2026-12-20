@@ -4,7 +4,8 @@ import { transcribeLot, transcribeRobust, type TranscriptionContext } from '../l
 import { verifyLot } from '../lib/cours/verify';
 import { NetworkError, RateLimitError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
-import { modelsOf, type RobustCfg } from '../lib/gemini/robust';
+import { type RobustCfg } from '../lib/gemini/robust';
+import { resolveModelsForTask } from '../lib/gemini/router';
 import { dismissJob, finishJob, getJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
@@ -16,7 +17,7 @@ let timer: number | undefined;
 let autoTries = 0;
 let pending: { db: Db; id: string; title: string; context?: TranscriptionContext } | null = null;
 
-/** File d'import branchée sur Gemini : reprises, modèle de secours, plafonds locaux, contrôle de chaque lot. */
+/** File d'import branchée sur Gemini : reprises, routeur par tâche, plafonds locaux, contrôle de chaque lot. */
 function buildQueue(
   db: Db,
   onErr: (e: unknown) => void,
@@ -27,8 +28,17 @@ function buildQueue(
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
   return new ImportQueue(db, async (lot) => {
     try {
-      // Modèles relus à chaque lot : le bouton « Modèle utilisé » agit dès le lot suivant.
-      const cfg: RobustCfg = { key: s.geminiKey, models: modelsOf(getSettings()), budget, onEvent: (e) => onMessage(e.message) };
+      // Modèles relus à chaque lot : tout changement de routage ou de modèle agit dès le lot suivant.
+      const r = resolveModelsForTask('ocr_scan', getSettings());
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: r.models,
+        budget,
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+        onEvent: (e) => onMessage(`${r.taskLabel} · ${e.message}`),
+      };
       return await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
     } catch (e) { onErr(e); throw e; }
   }, (lot, md) => verifyLot(lot, md));
@@ -45,14 +55,18 @@ async function runPostScanFinalAudit(
   const meta = (await db.get(`import-meta:${id}`)) as { chapitre?: string; matiere?: string; niveau?: string } | undefined;
   const s = getSettings();
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+  const r = resolveModelsForTask('layout', s);
   const cfg: RobustCfg = {
     key: s.geminiKey,
-    models: modelsOf(s),
+    models: r.models,
     budget,
-    onEvent: (e) => updateJob('cours', { message: e.message }),
+    task: r.task,
+    taskLabel: r.taskLabel,
+    reason: r.reason,
+    onEvent: (e) => updateJob('cours', { message: `${r.taskLabel} · ${e.message}` }),
   };
 
-  updateJob('cours', { message: 'Contrôle du rendu final et auto-correction par Gemini…' });
+  updateJob('cours', { message: `Contrôle du rendu final (${r.primary}) et auto-correction par Gemini…` });
   try {
     const lots = await q.lots(id);
     const audit = await auditAndRepairFinalCours({
@@ -150,7 +164,10 @@ export async function startCoursRun(
   const q = buildQueue(db, (e) => { last = e; }, (m) => updateJob('cours', { message: m }), context);
   try {
     const r = await q.run(id, (p) => {
-      if (p.phase === 'start') updateJob('cours', { step: p.index + 1, steps: p.total, message: `${phaseText(p)} : transcription par Gemini (${modelsOf(getSettings())[0]})…` });
+      if (p.phase === 'start') {
+        const rr = resolveModelsForTask('ocr_scan', getSettings());
+        updateJob('cours', { step: p.index + 1, steps: p.total, message: `${phaseText(p)} : transcription par Gemini (${rr.primary})…` });
+      }
       else updateJob('cours', { message: `${phaseText(p)} ${p.state === 'ok' ? 'transcrit et vérifié' : p.state === 'suspect' ? 'transcrit, à contrôler' : 'en échec'}` });
     });
     if (r === 'done') {
@@ -190,7 +207,10 @@ export async function rerunCoursLot(
   startJob('cours', { title: `${title} · lot ${i + 1}`, ref: id, steps: 1, message: `Relance du lot ${i + 1}…` });
   try {
     const q = buildQueue(db, () => undefined, (m) => updateJob('cours', { message: m }), context);
-    const st = await q.rerun(id, i, (p) => updateJob('cours', { step: 1, message: `Lot ${p.index + 1} : transcription par Gemini (${modelsOf(getSettings())[0]})…` }));
+    const st = await q.rerun(id, i, (p) => {
+      const rr = resolveModelsForTask('ocr_scan', getSettings());
+      updateJob('cours', { step: 1, message: `Lot ${p.index + 1} : transcription par Gemini (${rr.primary})…` });
+    });
     const prog = await q.progress(id);
     if (context?.autoAudit !== false && prog.done >= prog.total) {
       const res = await runPostScanAuditMessage(db, q, id, title, context, st.state, i);

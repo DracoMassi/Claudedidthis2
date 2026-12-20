@@ -20,6 +20,7 @@ import {
   quickCleanCoursMarkdown,
   repairCoursWithGemini,
   shouldAcceptRepairedMarkdown,
+  splitCoursIntoChunks,
 } from '../src/lib/cours/repair';
 import { saveCours } from '../src/lib/cours/save';
 import { transcribeLot, transcriptionPrompt, transcribeWithGemini } from '../src/lib/cours/transcribe';
@@ -231,6 +232,9 @@ describe('checkMarkdown & buildCoursMd', () => {
     const p3 = checkMarkdown('# T\n<!-- page 1 -->\nun peu de texte ici\n<!-- page 2 -->\n\n<!-- page 3 -->\nsuite du cours');
     expect(p3.some((x) => x.message.includes('page 2') && x.message.includes('vide'))).toBe(true);
     expect(p3.some((x) => x.message.includes('page 1'))).toBe(false);
+
+    const p4 = checkMarkdown('# T\nPrix 5 \\$ et 10 \\$.\n`echo $HOME $PATH`\n```bash\n# commentaire\necho $PATH [illisible]\n```\n');
+    expect(p4).toEqual([]);
   });
 
   it('buildCoursMd produit le front matter de la spec §5.2, relisible par coursStatut', () => {
@@ -858,5 +862,73 @@ describe('saveCours, cours JSON & loadSources', () => {
     } finally {
       rectSpy.mockRestore();
     }
+  });
+
+  it('découpe proprement les longs cours hors code/$$, rejette MAX_TOKENS et répare sans perte', async () => {
+    // 1. splitCoursIntoChunks ne coupe ni un bloc ``` ni un bloc $$...$$
+    const longBody = 'Paragraphe détaillé sur la convergence des suites adjacentes. '.repeat(80);
+    const mdMath = [
+      '# Suites',
+      '<!-- page 1 -->',
+      '## 1. Définitions',
+      longBody,
+      '$$',
+      'u_n = \\sum_{k=1}^n \\frac{1}{k^2}\n' + longBody.slice(0, 600),
+      '$$',
+      '<!-- page 2 -->',
+      '## 2. Applications',
+      longBody,
+    ].join('\n\n');
+    const chunks = splitCoursIntoChunks(mdMath, 5200);
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    for (const c of chunks) {
+      expect((c.match(/\$\$/g) ?? []).length % 2).toBe(0);
+    }
+    expect(chunks.join('\n')).toContain('## 2. Applications');
+
+    // 2. shouldAcceptRepairedMarkdown rejette une perte >22% sur un cours long ou la disparition des titres
+    const multiSection = Array.from({ length: 6 }, (_, i) => `## Section ${i + 1}\n${'Contenu académique précis. '.repeat(12)}`).join('\n\n');
+    expect(shouldAcceptRepairedMarkdown(multiSection, multiSection.slice(0, Math.floor(multiSection.length * 0.6)))).toBe(false);
+
+    // 3. finishReason MAX_TOKENS lève TruncatedError en réparation, layout PDF et Wikipédia
+    const maxTokensFetch = vi.fn(async () => new Response(
+      JSON.stringify({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '# Suites\nCoupé...' }] } }] }),
+      { status: 200 },
+    ));
+    const cfgMax = { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: maxTokensFetch as unknown as typeof fetch };
+    await expect(repairCoursWithGemini({ cfg: cfgMax, md: '# Suites\nTexte court.' })).rejects.toBeInstanceOf(TruncatedError);
+    await expect(
+      optimizeCoursLayoutForPdf({
+        cfg: cfgMax,
+        md: '# Suites\nTexte court.',
+        captureSnapshot: async () => ({ problems: [], pageCount: 1, renderedImages: [] }),
+      }),
+    ).rejects.toBeInstanceOf(TruncatedError);
+    await expect(enrichCoursWikipediaWithGemini({ cfg: cfgMax, md: '# Kant\nCritique de la raison pure.' })).rejects.toBeInstanceOf(TruncatedError);
+
+    // 4. Un cours > 9500 chars est réparé tronçon par tronçon sans perdre les sections
+    const veryLong = [
+      '<!-- page 1 -->\n## Partie 1\n' + 'Démonstration détaillée sur les séries entières. '.repeat(130),
+      '<!-- page 2 -->\n## Partie 2\n' + 'Critère de d’Alembert et rayon de convergence. '.repeat(130),
+    ].join('\n\n');
+    let chunkCalls = 0;
+    const chunkFetch = vi.fn(async (_u: string, init?: RequestInit) => {
+      chunkCalls++;
+      const body = JSON.parse(String(init?.body));
+      const promptText: string = body.contents[0].parts.at(-1).text;
+      const slice = promptText.split('=== COURS À RÉPARER ===\n')[1].split('\n\nRéponds uniquement')[0];
+      return new Response(
+        JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: slice.replace('détaillée', 'rigoureuse') }] } }] }),
+        { status: 200 },
+      );
+    });
+    const repairedLong = await repairCoursWithGemini({
+      cfg: { key: 'K', models: ['gemini-2.5-flash'], fetchImpl: chunkFetch as unknown as typeof fetch },
+      md: veryLong,
+    });
+    expect(chunkCalls).toBeGreaterThanOrEqual(2);
+    expect(repairedLong).toContain('## Partie 1');
+    expect(repairedLong).toContain('## Partie 2');
+    expect(repairedLong).toContain('rigoureuse');
   });
 });

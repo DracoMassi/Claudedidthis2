@@ -13,10 +13,11 @@ import { callGemini, postGeminiDetailed } from '../src/lib/gemini/client';
 import { extractJson } from '../src/lib/gemini/json';
 import { withRetry } from '../src/lib/gemini/retry';
 import { modelsOf, robustPost } from '../src/lib/gemini/robust';
-import { buildPrompt, pickCourseSections, pickExamples } from '../src/lib/generate/context';
-import { generateFiche, type GenerateDeps } from '../src/lib/generate/loop';
+import { buildPrompt, pickCourseSections, pickExamples, splitCourseBatches } from '../src/lib/generate/context';
+import { generateFiche, generateMultiPartFiche, type GenerateDeps } from '../src/lib/generate/loop';
 import { EMPTY_REFS, blockLabel, countBlocks, loadRefs, mergeRef, refFromFiche, refFromJson, refsToPrompt, removeBlock, removeRef, saveRefs } from '../src/lib/generate/refs';
-import { splitSections } from '../src/lib/generate/sections';
+import { splitSections, splitSectionsWithIntro } from '../src/lib/generate/sections';
+import { loadSources } from '../src/lib/generate/sources';
 import { GithubRepo } from '../src/lib/github/repo';
 import { dismissJob, finishJob, getJob, isActive, isRunning, resetJobs, startJob, subscribeJobs, updateJob } from '../src/lib/jobs/store';
 import { specPath, type JobSpec } from '../src/lib/remote/spec';
@@ -77,6 +78,19 @@ describe('Gemini client, JSON, budget, robustPost & bascule', () => {
     expect(b.waitSeconds()).toBeGreaterThan(0);
     t = 61_000;
     expect(b.canSend()).toBe(true);
+
+    const bConc = new RequestBudget({ perMinute: 5, perDay: 100 }, () => t);
+    t = 1000;
+    const ticket1 = bConc.record();
+    t = 2000;
+    const ticket2 = bConc.record();
+    expect(bConc.used().day).toBe(2);
+    bConc.refund(ticket1);
+    expect(bConc.used().day).toBe(1);
+    t = 61_500;
+    // ticket2 (t=2000) reste encore dans la fenêtre de 60s ; ticket1 (t=1000) a bien été remboursé
+    bConc.refund(ticket2);
+    expect(bConc.used().day).toBe(0);
   });
 
   it('robustPost rembourse les 529, bascule après 4 essais et respecte le plafond local', async () => {
@@ -437,7 +451,7 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
   it('startCoursRun : progression lot par lot, bascule modèle, reprise auto annulable et « Reprendre maintenant »', async () => {
     const enqueue = async (n = 2) => { await new ImportQueue(db, async () => '').enqueue('imp', Array.from({ length: n }, (_, i) => lot(i))); };
     await enqueue();
-    saveSettings({ modelSecours: 'secours-m', modeleActif: 'secours' });
+    saveSettings({ modelSecours: 'secours-m', modeleActif: 'secours', geminiRoutingMode: 'manuel' });
     const urls: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => { urls.push(u); return transcription(init); }));
     startJob('cours', { title: 'autre', steps: 1, message: 'm' });
@@ -482,7 +496,7 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     expect(bodies).toHaveLength(4);
     expect(bodies[0]).toContain('BLOCS À REPRENDRE');
     expect(bodies[0]).toContain('Rolle');
-    expect(seen).toContain('Tour 1 sur 4 : envoi à Gemini (principal-m)…');
+    expect(seen.some((m) => m.includes('Tour 1 sur 4 : envoi à Gemini (gemini-4-neon'))).toBe(true);
     expect((await db.getDraft('b'))?.problems.length).toBeGreaterThan(0);
 
     const f = vi.fn();
@@ -492,5 +506,144 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     expect(f).not.toHaveBeenCalled();
     startJob('generate', { title: 'autre', steps: 4, message: 'm' });
     expect(await runGenerate({ repo, db, brief })).toBe(false);
+  });
+
+  it('mode fiche exhaustive : splitSectionsWithIntro, tokens courts (dl/rc), classement >6 cours, prompt exhaustif et overflowDetails', async () => {
+    // 1. splitSectionsWithIntro préserve l'intro avant ## et fonctionne sans ##
+    expect(splitSectionsWithIntro('---\nmatiere: physique\n---\n# Filtres\nLoi des mailles et pont diviseur.\n## Bode\nGain en dB.')).toEqual([
+      { titre: 'Introduction / Notions clés', texte: 'Loi des mailles et pont diviseur.' },
+      { titre: 'Bode', texte: 'Gain en dB.' },
+    ]);
+    expect(splitSectionsWithIntro('# Résumé\nTexte sans sous-titre.')).toEqual([
+      { titre: 'Résumé', texte: 'Texte sans sous-titre.' },
+    ]);
+
+    // 2. pickCourseSections reconnait les tokens techniques courts (dl, rc) avec bornes de mot
+    const rcBrief: Brief = {
+      id: 'rc',
+      matiere: 'physique',
+      niveau: 'mpsi',
+      chapitre: 'Circuit RC',
+      sujet: 'Réponse indicielle et DL',
+      densite: 'exhaustif',
+    };
+    const pickedShort = pickCourseSections(
+      [
+        { md: '## Régime libre RC\nÉquation différentielle du circuit RC.', statut: 'verifie' as const },
+        { md: '## Autre chapitre\nMédecine générale sans rapport.', statut: 'verifie' as const },
+      ],
+      rcBrief,
+      10,
+      20000,
+    );
+    expect(pickedShort).toHaveLength(1);
+    expect(pickedShort[0]).toContain('circuit RC');
+
+    // 3. loadSources classe par pertinence avant lecture même avec >10 cours dans la matière
+    const files: Record<string, string> = {};
+    const tree = Array.from({ length: 10 }, (_, idx) => {
+      const slug = idx === 8 ? 'z-developpements-limites' : `a-chapitre-${idx}`;
+      const path = `corpus/cours/maths/${slug}.md`;
+      files[path] = `---\nmatiere: maths\nniveau: mpsi\nchapitre: ${slug}\nstatut: verifie\n---\n# ${slug}\n## Formules\nDéveloppements limités de Taylor-Young.`;
+      return { path, sha: `s-${idx}`, type: 'blob' as const };
+    });
+    const fakeRepo = {
+      listTree: async () => tree,
+      readFile: async (p: string) => {
+        if (p in files) return { content: files[p], sha: '1' };
+        throw new NotFoundError();
+      },
+    };
+    const exhaustifBrief: Brief = {
+      id: 'dl',
+      matiere: 'maths',
+      niveau: 'mpsi',
+      chapitre: 'Développements limités',
+      sujet: 'Taylor-Young',
+      densite: 'exhaustif',
+    };
+    const loaded = await loadSources(fakeRepo, db, exhaustifBrief);
+    expect(loaded.sections.some((s) => s.includes('Taylor-Young'))).toBe(true);
+
+    // 4. buildPrompt et loop en mode exhaustif conservent le contenu lors d'un débordement chiffré en pixels
+    const promptEx = buildPrompt({ charte: 'C', schema: {}, examples: [], sections: loaded.sections, brief: exhaustifBrief });
+    expect(promptEx.system).toContain('fiche exhaustive A4');
+    expect(promptEx.system).toContain('DÉPLACE les derniers blocs');
+
+    const v10: Fiche = JSON.parse(readFileSync('tests/fixtures/fiche-v10.json', 'utf8'));
+    let calls = 0;
+    const llmOv = vi.fn(async () => JSON.stringify(v10));
+    const resOv = await generateFiche(exhaustifBrief, promptEx, {
+      llm: llmOv,
+      validate: () => [],
+      lint: () => [],
+      render: () => (++calls === 1
+        ? { katexErrors: [], overflow: [1], overflowDetails: [{ page: 1, extraPx: 145, blocks: 5 }] }
+        : { katexErrors: [], overflow: [], overflowDetails: [] }),
+    });
+    expect(resOv.ok).toBe(true);
+    const feedback = (llmOv.mock.calls[1][0] as { text: string }[]).at(-1)!.text;
+    expect(feedback).toContain('+145 px sur 5 blocs');
+    expect(feedback).toContain('sans supprimer de notions du cours');
+  });
+
+  it('passe outre les plafonds : >12 sections, >24k car. dans l’ordre du cours, >8 pages et génération multi-parties', async () => {
+    const longBody = 'Définition précise et démonstration complète. '.repeat(80); // ~3.5k par section
+    const sectionsMd = Array.from({ length: 16 }, (_, idx) => `## Section ${idx + 1}\n${longBody} (repère S${idx + 1})`).join('\n\n');
+    const coursePath = 'corpus/cours/maths/algebre-lineaire.md';
+    const fakeRepo = {
+      listTree: async () => [{ path: coursePath, sha: 's1', type: 'blob' as const }],
+      readFile: async (p: string) => {
+        if (p === coursePath) return { content: `---\nmatiere: maths\nniveau: mpsi\nchapitre: Algèbre linéaire\nstatut: verifie\n---\n# Algèbre linéaire\n\n${sectionsMd}`, sha: '1' };
+        throw new NotFoundError();
+      },
+    };
+    const targetedBrief: Brief = {
+      id: 'alg',
+      matiere: 'maths',
+      niveau: 'mpsi',
+      chapitre: 'Algèbre linéaire',
+      sujet: 'Espaces vectoriels',
+      densite: 'exhaustif',
+      source_cours: [coursePath],
+      nb_qcm: 3,
+    };
+
+    const loaded = await loadSources(fakeRepo, db, targetedBrief);
+    expect(loaded.sections).toHaveLength(16);
+    expect(loaded.sections[0]).toContain('repère S1');
+    expect(loaded.sections[15]).toContain('repère S16');
+
+    const batches = splitCourseBatches(loaded.sections, 18_000);
+    expect(batches.length).toBeGreaterThanOrEqual(3);
+
+    const seenParts: string[] = [];
+    const perPartPageCount = 4;
+    const llm = vi.fn(async (msgs: { role: string; text: string }[]) => {
+      const userTxt = msgs[0].text;
+      seenParts.push(userTxt);
+      const partFiche: Fiche = {
+        schema_version: '1.1',
+        meta: { titre: 'Algèbre linéaire', matiere: 'maths', niveau: 'mpsi', chapitre: 'Algèbre linéaire', statut: 'a_verifier' },
+        pages: Array.from({ length: perPartPageCount }, (_, k) => ({
+          titre_page: `Page ${k + 1}`,
+          blocks: [{ type: 'definition', terme: `Terme ${k + 1}`, enonce: 'Énoncé rigoureux.' }],
+        })),
+      };
+      return JSON.stringify(partFiche);
+    });
+
+    const multi = await generateMultiPartFiche(
+      targetedBrief,
+      batches,
+      (batch, part, partBrief) => buildPrompt({ charte: 'C', schema: {}, examples: [], sections: batch, brief: partBrief, part }),
+      { llm, validate: () => [], lint: () => [], render: () => ({ katexErrors: [], overflow: [] }) },
+    );
+
+    expect(multi.ok).toBe(true);
+    expect(multi.fiche?.pages.length).toBe(batches.length * perPartPageCount);
+    expect(multi.fiche?.pages.length).toBeGreaterThan(8);
+    expect(seenParts[0]).toContain('Partie 1 sur');
+    expect(seenParts.at(-1)).toContain(`Partie ${batches.length} sur ${batches.length}`);
   });
 });

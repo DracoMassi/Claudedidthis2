@@ -2,6 +2,8 @@ import { toBase64 } from '../bytes';
 import { TruncatedError } from '../errors';
 import { postGemini } from '../gemini/client';
 import { robustPost, type RobustCfg } from '../gemini/robust';
+import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
+import type { GlossaryEntry } from '../gemini/router';
 import type { Lot } from './chunk';
 
 export type TranscriptionContext = {
@@ -11,20 +13,41 @@ export type TranscriptionContext = {
   referenceFiles?: { mime: string; data: Uint8Array }[];
   compareMode?: boolean;
   autoAudit?: boolean;
+  /** Lexique d'abréviations (si omis, lit les réglages locaux). */
+  glossary?: GlossaryEntry[];
+  /** Demande à Gemini de signaler les abréviations manuscrites inconnues en fin de réponse. */
+  detectAbbreviations?: boolean;
 };
 
-/** Consigne de transcription (spec §7.2), enrichie optionnellement par le BO MPSI et les manuels joints. */
+/** Consigne de transcription (spec §7.2), enrichie par le plan strict, le lexique d'abréviations et le BO MPSI. */
 export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): string {
+  const glossary = ctx?.glossary ?? loadGlossary();
+  const glossaryBlock = formatGlossaryForPrompt(glossary);
+
   const parts: string[] = [
     `Transcris fidèlement les pages de ${lot.fromPage} à ${lot.toPage} de ce cours en Markdown.
 - Commence chaque page par le commentaire <!-- page N --> (N = numéro de la page dans le document d'origine) et n'écris JAMAIS « de N à M » dans le texte visible du cours.
-- Titres : # pour le chapitre, ## pour les sections ; blocs en citation, par exemple > **Définition.** ou > **Théorème (nom).**
+- PLAN & HIÉRARCHIE STRICTE (respect absolu du document source) :
+  - # pour le titre du chapitre uniquement (une seule fois si présent sur la page)
+  - ## pour les grandes parties romaines (ex. ## I. Espaces vectoriels)
+  - ### pour les sous-parties lettrées (ex. ### A. Familles libres)
+  - #### pour les sous-sections numérotées (ex. #### 1. Caractérisation)
+  - Préserve la numérotation exacte et les encadrés d'origine sans fusionner ni déplacer de sections.
+- Blocs pédagogiques en citation : > **Définition N.** / > **Théorème N (nom).** / > **Proposition N.** / > **Corollaire N.** / > **Démonstration.** / > **Exemple.** / > **Remarque.** / > **Piège.** / > **Méthode.**
 - Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n'utilise jamais \\text{...} hors des délimiteurs $…$).
 - Clarté, orthographe et typographie française : rends chaque phrase immédiatement compréhensible, rétablis les majuscules en début de phrase et sur les noms propres (sans majuscules aléatoires au milieu d'une phrase), corrige la ponctuation et les coupures de fin de ligne issues du scan sans dénaturer ni inventer le contenu.
 - Résolution des passages flous : N'invente rien ; exploite d'abord le sens de la phrase, le contexte mathématique/physique/littéraire et les documents d'appui pour déchiffrer les mots difficiles, et n'écris [illisible] qu'en tout dernier recours si un mot ou symbole reste véritablement indéchiffrable.
 - Figures et schémas : pour chaque courbe, graphe ou circuit, utilise soit un bloc \`\`\`graphe { ...JSON... }\`\`\` (axes, courbes, points, droites), soit un bloc \`\`\`circuit { ...JSON... }\`\`\`, soit une légende entre crochets précise, par exemple [Figure : circuit RC série passe-bas avec R, C, u_e et u_s] ou [Figure : courbe de f sur [a, b]].`,
   ];
 
+  if (glossaryBlock) {
+    parts.push(glossaryBlock);
+  }
+  if (ctx?.detectAbbreviations !== false) {
+    parts.push(
+      `=== DÉTECTION D’ABRÉVIATIONS MANUSCRITES ===\nSi tu rencontres une abréviation manuscrite ou personnelle absente du lexique et potentiellement ambiguë (ex. « cqfd », « evn », « f° », « th. », « prop. », « p.p. », etc.), ajoute TOUT À LA FIN de ta réponse une unique ligne invisible au format :\n<!-- abbrev_candidates: [{"abbr":"...","guess":"développement proposé","context":"court extrait"}] -->\nN’ajoute cette ligne que s’il existe vraiment de nouvelles abréviations incertaines.`,
+    );
+  }
   if (ctx?.programme?.trim()) {
     parts.push(
       `=== PROGRAMME OFFICIEL & BORNES HORS-PROGRAMME ===\n${ctx.programme.trim()}\nUtilise ce programme pour orthographier exactement les théorèmes, hypothèses et notations exigibles.`,
@@ -44,13 +67,16 @@ export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): strin
     );
   }
 
-  parts.push('Réponds uniquement par le Markdown.');
+  parts.push('Réponds uniquement par le Markdown (suivi éventuellement de la ligne invisible abbrev_candidates).');
   return parts.join('\n\n');
 }
 
 export async function transcribeLot(lot: Lot, deps: { llm(lot: Lot): Promise<string> }): Promise<string> {
   const t = await deps.llm(lot);
-  return t.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+  const cleaned = t.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+  const { cleanMd, candidates } = extractAbbreviationCandidates(cleaned);
+  if (candidates.length) queuePendingCandidates(candidates);
+  return cleanMd;
 }
 
 function buildTranscriptionParts(lot: Lot, ctx?: TranscriptionContext): unknown[] {

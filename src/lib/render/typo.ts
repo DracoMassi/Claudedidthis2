@@ -33,11 +33,24 @@ export const TAILLE_PRESETS = [
   { id: 'confort', label: 'Confort', global: 115 },
 ] as const;
 
+/** Polices embarquées hors ligne dans l'application (toujours disponibles sans réseau). */
+export const POLICES_INTEGREES = ['IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono'];
+
 /** Polices présentes sur les appareils Apple/Windows/Web, proposées en plus de celles du dépôt et des polices importées. */
 export const POLICES_SYSTEME = ['Georgia', 'Palatino', 'Helvetica Neue', 'Avenir Next', 'Times New Roman', 'Arial'];
 
+const VARIABLE_ALIASES: Record<string, string> = {
+  Inter: '"Inter", "Inter Variable", "IBM Plex Sans"',
+  'Source Serif 4': '"Source Serif 4", "Source Serif 4 Variable"',
+  'JetBrains Mono': '"JetBrains Mono", "JetBrains Mono Variable"',
+  Andaluz: '"Andaluz", "Source Serif 4 Variable", "Source Serif 4"',
+  Melbourne: '"Melbourne", "IBM Plex Sans", "Inter Variable"',
+};
+
 const GENERIC: Record<keyof FichePolices, string> = {
-  titre: 'Georgia, serif', section: '"Helvetica Neue", Arial, sans-serif', corps: 'Inter, "Helvetica Neue", Arial, sans-serif',
+  titre: 'Georgia, serif',
+  section: '"Helvetica Neue", Arial, sans-serif',
+  corps: 'Inter, "Helvetica Neue", Arial, sans-serif',
 };
 
 /** Pourcentage borné entre 70 et 150 ; toute valeur invalide donne 100. */
@@ -56,12 +69,19 @@ const clamp = (v: unknown, min: number, max: number, def: number, step = 1): num
 /** `"Nom", repli` ; les caractères qui pourraient sortir de la déclaration CSS sont retirés. */
 export function fontStack(role: keyof FichePolices, name: string | undefined): string {
   const n = String(name ?? '').replace(/["'\\;{}<>]/g, '').trim();
-  return n ? `"${n}", ${GENERIC[role]}` : GENERIC[role];
+  if (!n) return GENERIC[role];
+  const primary = VARIABLE_ALIASES[n] ?? `"${n}"`;
+  return `${primary}, ${GENERIC[role]}`;
 }
 
 export function resolveTypo(p?: Partial<FichePolices>, t?: Partial<FicheTailles>): { polices: FichePolices; tailles: FicheTailles } {
+  const cleanName = (v: unknown, def: string): string => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : def);
   return {
-    polices: { titre: p?.titre || DEFAULT_POLICES.titre, section: p?.section || DEFAULT_POLICES.section, corps: p?.corps || DEFAULT_POLICES.corps },
+    polices: {
+      titre: cleanName(p?.titre, DEFAULT_POLICES.titre),
+      section: cleanName(p?.section, DEFAULT_POLICES.section),
+      corps: cleanName(p?.corps, DEFAULT_POLICES.corps),
+    },
     tailles: { global: pct(t?.global ?? 100), titre: pct(t?.titre ?? 100), section: pct(t?.section ?? 100), corps: pct(t?.corps ?? 100) },
   };
 }

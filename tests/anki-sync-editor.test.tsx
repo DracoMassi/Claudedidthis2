@@ -315,14 +315,14 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
     await act(async () => { root.render(<Library repo={null} db={db} onStudy={vi.fn()} />); });
     await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
 
-    const coursCard = buttonByText('continuite-et-tvi-exemple');
-    expect(coursCard).toBeDefined();
-    await act(async () => { coursCard!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const coursCard = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="continuite-et-tvi-exemple"]')!;
+    expect(coursCard).not.toBeNull();
+    await act(async () => { coursCard.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
 
     expect(buttonByText('Mode lecture')).toBeDefined();
     expect(buttonByText('Exporter en PDF')).toBeDefined();
-    expect(buttonByText('Réviser (Anki)')).toBeDefined();
+    expect(buttonByText('Khôlles & TD')).toBeDefined();
     const moreBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Plus d’actions'));
     expect(moreBtn).toBeDefined();
     await act(async () => { moreBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -373,11 +373,11 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
     expect(countLegends()).toBe(initial + 1);
   });
 
-  it('ThemeSettings permet de basculer vers Classique (statique) et de personnaliser le logo', async () => {
+  it('ThemeSettings permet de basculer vers Classique et de personnaliser le logo', async () => {
     await act(async () => { root.render(<ThemeSettings />); });
     expect(getSettings().uiStyle).toBe('studio');
 
-    await act(async () => { buttonByText('Classique (statique)')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { buttonByText('Classique')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(getSettings().uiStyle).toBe('classique');
 
     await act(async () => { buttonByText('Papier pointillé')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });

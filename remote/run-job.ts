@@ -19,8 +19,8 @@ import { NotFoundError } from '../src/lib/errors';
 import { buildBody } from '../src/lib/gemini/client';
 import { robustPost, type RobustCfg } from '../src/lib/gemini/robust';
 import type { RetryOpts } from '../src/lib/gemini/retry';
-import { buildPrompt } from '../src/lib/generate/context';
-import { MAX_TOURS, generateFiche } from '../src/lib/generate/loop';
+import { buildPrompt, splitCourseBatches } from '../src/lib/generate/context';
+import { MAX_TOURS, generateFiche, generateMultiPartFiche } from '../src/lib/generate/loop';
 import { loadSources } from '../src/lib/generate/sources';
 import type { GithubRepo } from '../src/lib/github/repo';
 import { renderFiche } from '../src/lib/render/renderFiche';
@@ -90,19 +90,53 @@ export async function runJob(o: RunOpts): Promise<JobStatus> {
       if (!brief) throw new Error('job.json : brief manquant');
       status({ etat: 'en_cours', etape: 'Lecture du dépôt : charte, exemples et cours…', step: 1, steps: 3 });
       const src = await loadSources(new FsRepo(o.contentDir) as unknown as GithubRepo, memDb(), brief);
-      const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief, refs: spec.refs });
-      let tour = 0;
+      const allowMultiPart = brief.format !== 'post'
+        && (brief.densite === 'exhaustif' || ((brief.source_cours?.length ?? 0) > 0 && brief.densite !== 'synthese'));
+      const batches = allowMultiPart ? splitCourseBatches(src.sections, 18_000) : [];
+      const maxTours = Math.min(MAX_TOURS, spec.options?.tours || MAX_TOURS);
       let annule = false; // generateFiche garde toute erreur du modèle comme résultat : on mémorise l'annulation à part
-      const result = await generateFiche(brief, prompt, {
-        llm: async (messages) => {
-          if (cancelled()) { annule = true; throw new Cancelled(); }
-          status({ etat: 'en_cours', etape: `Tour ${++tour} sur ${MAX_TOURS} : envoi à Gemini (${models[0]})`, step: 2, steps: 3 });
-          return (await robustPost({ key: o.key, models, fetchImpl: o.fetchImpl, retry: o.retry }, buildBody(prompt.system, messages))).text;
-        },
-        validate: validateFiche,
-        lint: lintLatex,
-        render: (f) => ({ katexErrors: renderFiche(document.createElement('div'), f).katexErrors, overflow: [] }),
-      }, Math.min(MAX_TOURS, spec.options?.tours || MAX_TOURS));
+      let result;
+      if (batches.length > 1) {
+        let currentPart = 1;
+        let systemForDeps = '';
+        let partTour = 0;
+        result = await generateMultiPartFiche(
+          brief,
+          batches,
+          (batch, part, partBrief) => {
+            const p = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: batch, brief: partBrief, refs: spec.refs, part });
+            systemForDeps = p.system;
+            return p;
+          },
+          {
+            llm: async (messages) => {
+              if (cancelled()) { annule = true; throw new Cancelled(); }
+              status({ etat: 'en_cours', etape: `Partie ${currentPart}/${batches.length} · Tour ${++partTour} sur ${maxTours} : envoi à Gemini (${models[0]})`, step: 2, steps: 3 });
+              return (await robustPost({ key: o.key, models, fetchImpl: o.fetchImpl, retry: o.retry }, buildBody(systemForDeps, messages))).text;
+            },
+            validate: validateFiche,
+            lint: lintLatex,
+            render: (f) => ({ katexErrors: renderFiche(document.createElement('div'), f).katexErrors, overflow: [] }),
+          },
+          {
+            maxTours,
+            onPart: (idx) => { currentPart = idx; partTour = 0; },
+          },
+        );
+      } else {
+        const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief, refs: spec.refs });
+        let tour = 0;
+        result = await generateFiche(brief, prompt, {
+          llm: async (messages) => {
+            if (cancelled()) { annule = true; throw new Cancelled(); }
+            status({ etat: 'en_cours', etape: `Tour ${++tour} sur ${MAX_TOURS} : envoi à Gemini (${models[0]})`, step: 2, steps: 3 });
+            return (await robustPost({ key: o.key, models, fetchImpl: o.fetchImpl, retry: o.retry }, buildBody(prompt.system, messages))).text;
+          },
+          validate: validateFiche,
+          lint: lintLatex,
+          render: (f) => ({ katexErrors: renderFiche(document.createElement('div'), f).katexErrors, overflow: [] }),
+        }, maxTours);
+      }
       if (annule) throw new Cancelled();
       let draft: Draft | undefined;
       await putDraftFrom({ putDraft: async (d: Draft) => { draft = d; } } as unknown as Db, brief, result);

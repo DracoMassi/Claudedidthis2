@@ -1,5 +1,6 @@
+import { TruncatedError } from '../errors';
 import { robustPost, type RobustCfg } from '../gemini/robust';
-import { shouldAcceptRepairedMarkdown } from './repair';
+import { shouldAcceptRepairedMarkdown, splitCoursIntoChunks } from './repair';
 
 export type WikiEntry = {
   slug: string;
@@ -304,22 +305,67 @@ export async function enrichCoursWikipediaWithGemini(o: {
   title?: string;
   matiere?: string;
 }): Promise<{ md: string; changed: boolean; linkedCount: number }> {
-  const res = await robustPost(o.cfg, {
-    contents: [{ role: 'user', parts: [{ text: buildWikipediaLinkPrompt(o) }] }],
-    generationConfig: { temperature: 0.1, responseMimeType: 'text/plain' },
-  });
-
-  const enriched = res.text
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*\n?/i, '')
-    .replace(/\n?```\s*$/, '')
-    .trim();
-
-  const accepted = shouldAcceptRepairedMarkdown(o.md, enriched);
-  const finalMd = accepted ? enriched : o.md;
+  const chunks = o.md.length > 9500 ? splitCoursIntoChunks(o.md, 9000) : [o.md];
   const beforeLinks = (o.md.match(/https:\/\/fr\.wikipedia\.org\/wiki\//g) ?? []).length;
-  const afterLinks = (finalMd.match(/https:\/\/fr\.wikipedia\.org\/wiki\//g) ?? []).length;
 
+  const runChunk = async (chunkMd: string, extraNote?: string) => {
+    const prompt = extraNote ? `${buildWikipediaLinkPrompt({ ...o, md: chunkMd })}\n\n${extraNote}` : buildWikipediaLinkPrompt({ ...o, md: chunkMd });
+    const res = await robustPost(o.cfg, {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.1, responseMimeType: 'text/plain' },
+    });
+    if (res.finishReason === 'MAX_TOKENS') {
+      throw new TruncatedError('Réponse tronquée par Gemini lors de l’enrichissement Wikipédia.');
+    }
+    return res.text
+      .trim()
+      .replace(/^```(?:markdown|md)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/, '')
+      .trim();
+  };
+
+  let finalMd: string;
+  if (chunks.length <= 1) {
+    const enriched = await runChunk(o.md);
+    const accepted = shouldAcceptRepairedMarkdown(o.md, enriched);
+    finalMd = accepted ? enriched : o.md;
+  } else {
+    const seenSlugs = new Set<string>();
+    const outChunks: string[] = [];
+    let truncatedCount = 0;
+
+    for (const chunk of chunks) {
+      const existing = [...chunk.matchAll(/https:\/\/fr\.wikipedia\.org\/wiki\/([^\s)\]]+)/g)].map((m) => m[1]);
+      for (const s of existing) seenSlugs.add(s);
+
+      try {
+        const note = seenSlugs.size
+          ? `Articles Wikipédia déjà liés dans les parties précédentes (ne pas les lier à nouveau) : ${[...seenSlugs].slice(0, 60).join(', ')}`
+          : undefined;
+        const candidate = await runChunk(chunk, note);
+        const chosen = shouldAcceptRepairedMarkdown(chunk, candidate) ? candidate : chunk;
+        for (const m of chosen.matchAll(/https:\/\/fr\.wikipedia\.org\/wiki\/([^\s)\]]+)/g)) {
+          seenSlugs.add(m[1]);
+        }
+        outChunks.push(chosen);
+      } catch (e) {
+        if (e instanceof TruncatedError) {
+          truncatedCount++;
+          outChunks.push(chunk);
+        } else {
+          throw e;
+        }
+      }
+    }
+
+    if (truncatedCount === chunks.length) {
+      throw new TruncatedError('Réponse tronquée par Gemini sur tous les tronçons Wikipédia.');
+    }
+    const joined = outChunks.join('\n\n').trim();
+    finalMd = shouldAcceptRepairedMarkdown(o.md, joined) ? joined : o.md;
+  }
+
+  const afterLinks = (finalMd.match(/https:\/\/fr\.wikipedia\.org\/wiki\//g) ?? []).length;
   return {
     md: finalMd,
     changed: finalMd !== o.md,

@@ -69,7 +69,8 @@ async function indexPdfPages(bytes: Uint8Array, maxIndexed = 320): Promise<{ pag
   if (typeof window === 'undefined') return { pageCount, previews };
 
   try {
-    const pdfjs = await import('pdfjs-dist');
+    const { loadPdfJs } = await import('../pdfjs');
+    const pdfjs = await loadPdfJs();
     const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
     const limit = Math.min(pdf.numPages, maxIndexed);
     for (let p = 1; p <= limit; p++) {

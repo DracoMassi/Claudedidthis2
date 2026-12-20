@@ -1,0 +1,280 @@
+import { useEffect, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import type { CoursTocEntry } from '../lib/cours/preview';
+
+export const COURS_FONT_SIZES = [14, 15, 16, 18, 20] as const;
+
+export function useCoursFontStep(): [number, (next: number) => void] {
+  const [step, setStep] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('sequentia.cours.fontStep');
+      if (raw === null || raw === '') return 2;
+      const n = Number(raw);
+      return Number.isInteger(n) && n >= 0 && n <= 4 ? n : 2;
+    } catch {
+      return 2;
+    }
+  });
+
+  const update = (next: number) => {
+    const clamped = Math.max(0, Math.min(4, next));
+    setStep(clamped);
+    try { localStorage.setItem('sequentia.cours.fontStep', String(clamped)); } catch { /* ignore */ }
+  };
+
+  return [step, update];
+}
+
+export function scrollToCoursHeading(container: HTMLDivElement | null, id: string): void {
+  if (!container) return;
+  const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id;
+  const target = container.querySelector<HTMLElement>(`#${escaped}`);
+  target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+}
+
+export function CoursReaderControls({
+  fontStep,
+  onFontStep,
+  wikiActive,
+  wikiCount,
+  onToggleWiki,
+  onOpenModal,
+  maskMode,
+  maskCount,
+  onToggleMask,
+  onRevealAll,
+  onHideAll,
+}: {
+  fontStep: number;
+  onFontStep: (next: number) => void;
+  wikiActive: boolean;
+  wikiCount: number;
+  onToggleWiki: () => void;
+  onOpenModal?: () => void;
+  maskMode?: boolean;
+  maskCount?: number;
+  onToggleMask?: () => void;
+  onRevealAll?: () => void;
+  onHideAll?: () => void;
+}) {
+  return (
+    <div className="cours-reader-bar" role="toolbar" aria-label="Confort de lecture du cours">
+      <div className="reader-zoom-group">
+        <button
+          type="button"
+          className="btn ghost"
+          aria-label="Réduire la taille du texte"
+          disabled={fontStep <= 0}
+          onClick={() => onFontStep(fontStep - 1)}
+        >
+          A−
+        </button>
+        <span className="reader-meta-text">{COURS_FONT_SIZES[fontStep]} px</span>
+        <button
+          type="button"
+          className="btn ghost"
+          aria-label="Agrandir la taille du texte"
+          disabled={fontStep >= 4}
+          onClick={() => onFontStep(fontStep + 1)}
+        >
+          A+
+        </button>
+      </div>
+      <div className="reader-zoom-group">
+        {onToggleMask && (
+          <>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-pressed={Boolean(maskMode)}
+              onClick={onToggleMask}
+              title="Masquer les démonstrations, preuves, corrigés et pièges pour les révéler au tapotement"
+            >
+              {maskMode
+                ? `Tapotement (${maskCount ?? 0})`
+                : 'Mode masque'}
+            </button>
+            {maskMode && (maskCount ?? 0) > 0 && onRevealAll && onHideAll && (
+              <>
+                <button type="button" className="btn ghost" onClick={onHideAll}>
+                  Tout masquer
+                </button>
+                <button type="button" className="btn ghost" onClick={onRevealAll}>
+                  Tout révéler
+                </button>
+              </>
+            )}
+          </>
+        )}
+        <button
+          type="button"
+          className="btn ghost"
+          aria-pressed={wikiActive}
+          onClick={onToggleWiki}
+        >
+          {wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+        </button>
+        {onOpenModal && (
+          <button type="button" className="btn ghost" onClick={onOpenModal}>
+            Mode lecture
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CoursToc({
+  entries,
+  containerRef,
+}: {
+  entries: CoursTocEntry[];
+  containerRef: RefObject<HTMLDivElement>;
+}) {
+  if (entries.length < 2) return null;
+  return (
+    <details className="cours-toc">
+      <summary>Sommaire ({entries.length} sections)</summary>
+      <div className="cours-toc-list">
+        {entries.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            className="cours-toc-link"
+            data-level={entry.level}
+            onClick={() => scrollToCoursHeading(containerRef.current, entry.id)}
+          >
+            {entry.title}
+          </button>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+export function CoursReaderModal({
+  open,
+  title,
+  subtitle,
+  toc,
+  fontStep,
+  onFontStep,
+  wikiActive,
+  wikiCount,
+  onToggleWiki,
+  maskMode,
+  maskCount,
+  onToggleMask,
+  onRevealAll,
+  onHideAll,
+  previewRef,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  toc: CoursTocEntry[];
+  fontStep: number;
+  onFontStep: (next: number) => void;
+  wikiActive: boolean;
+  wikiCount: number;
+  onToggleWiki: () => void;
+  maskMode?: boolean;
+  maskCount?: number;
+  onToggleMask?: () => void;
+  onRevealAll?: () => void;
+  onHideAll?: () => void;
+  previewRef: RefObject<HTMLDivElement>;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const modal = (
+    <div
+      className="reader-modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Mode lecture : ${title}`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="reader-modal">
+        <div className="reader-modal-head">
+          <div className="reader-modal-title">
+            <b>{title}</b>
+            {subtitle && <span className="reader-meta-text">{subtitle}</span>}
+          </div>
+          <div className="reader-zoom-group">
+            <button
+              type="button"
+              className="btn ghost"
+              aria-label="Réduire la taille du texte"
+              disabled={fontStep <= 0}
+              onClick={() => onFontStep(fontStep - 1)}
+            >
+              A−
+            </button>
+            <span className="reader-meta-text">{COURS_FONT_SIZES[fontStep]} px</span>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-label="Agrandir la taille du texte"
+              disabled={fontStep >= 4}
+              onClick={() => onFontStep(fontStep + 1)}
+            >
+              A+
+            </button>
+            {onToggleMask && (
+              <>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  aria-pressed={Boolean(maskMode)}
+                  onClick={onToggleMask}
+                >
+                  {maskMode ? `Tapotement (${maskCount ?? 0})` : 'Mode masque'}
+                </button>
+                {maskMode && (maskCount ?? 0) > 0 && onRevealAll && onHideAll && (
+                  <>
+                    <button type="button" className="btn ghost" onClick={onHideAll}>Tout masquer</button>
+                    <button type="button" className="btn ghost" onClick={onRevealAll}>Tout révéler</button>
+                  </>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              className="btn ghost"
+              aria-pressed={wikiActive}
+              onClick={onToggleWiki}
+            >
+              {wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+            </button>
+          </div>
+          <button type="button" className="btn reader-close-btn" onClick={onClose}>Fermer</button>
+        </div>
+        <div className="reader-modal-body reader-cours-body">
+          <CoursToc entries={toc} containerRef={previewRef} />
+          <div ref={previewRef} className="md-preview cours-reader-surface" data-font-step={fontStep} />
+        </div>
+      </div>
+    </div>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
+}

@@ -4,26 +4,84 @@ import type { Problem, Statut } from '../types';
 
 export type CoursMeta = { matiere: string; niveau: string; chapitre: string; source: string; statut: Statut };
 
+function isEscaped(s: string, idx: number): boolean {
+  let bs = 0;
+  for (let k = idx - 1; k >= 0 && s[k] === '\\'; k--) bs++;
+  return bs % 2 === 1;
+}
+
+function stripMarkdownCode(md: string): string {
+  const lines = md.split(/\r?\n/);
+  const out: string[] = [];
+  let inFence = false;
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      out.push('');
+      continue;
+    }
+    if (inFence) {
+      out.push('');
+      continue;
+    }
+    out.push(line.replace(/`[^`\n]+`/g, ' '));
+  }
+  return out.join('\n');
+}
+
+function extractMathSegments(s: string): { expr: string; display: boolean }[] {
+  const segments: { expr: string; display: boolean }[] = [];
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === '$' && !isEscaped(s, i)) {
+      if (s.startsWith('$$', i)) {
+        let j = i + 2;
+        while (j < s.length) {
+          if (s.startsWith('$$', j) && !isEscaped(s, j)) break;
+          j++;
+        }
+        if (j < s.length && j > i + 2) {
+          segments.push({ expr: s.slice(i + 2, j), display: true });
+          i = j + 2;
+          continue;
+        }
+      } else {
+        let j = i + 1;
+        while (j < s.length && s[j] !== '\n') {
+          if (s[j] === '$' && !isEscaped(s, j)) break;
+          j++;
+        }
+        if (j < s.length && s[j] === '$' && j > i + 1) {
+          segments.push({ expr: s.slice(i + 1, j), display: false });
+          i = j + 1;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+  return segments;
+}
+
 /** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles. */
 export function checkMarkdown(md: string): Problem[] {
   const out: Problem[] = [];
-  const re = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(md)) !== null) {
+  const prose = stripMarkdownCode(md);
+  for (const seg of extractMathSegments(prose)) {
     try {
-      katex.renderToString(m[1] ?? m[2], { displayMode: m[1] !== undefined, macros: { ...MACROS }, throwOnError: true, strict: 'ignore' });
+      katex.renderToString(seg.expr, { displayMode: seg.display, macros: { ...MACROS }, throwOnError: true, strict: 'ignore' });
     } catch (e) { out.push({ code: 'katex', message: (e as Error).message }); }
   }
-  if (!/^#\s+\S/m.test(md)) out.push({ code: 'lint', message: 'Aucun titre « # » trouvé (titre du chapitre)' });
+  if (!/^#\s+\S/m.test(prose)) out.push({ code: 'lint', message: 'Aucun titre « # » trouvé (titre du chapitre)' });
   const marks = [...md.matchAll(/<!--\s*page\s+(\d+)\s*-->/g)];
   marks.forEach((mk, i) => {
     const debut = (mk.index ?? 0) + mk[0].length;
     const fin = i + 1 < marks.length ? (marks[i + 1].index ?? md.length) : md.length;
     if (md.slice(debut, fin).replace(/\s+/g, '').length < 10) out.push({ code: 'lint', message: `La page ${mk[1]} est vide ou presque` });
   });
-  const n = (md.match(/\[illisible\]/g) ?? []).length;
+  const n = (prose.match(/\[illisible\]/g) ?? []).length;
   if (n > 0) out.push({ code: 'lint', message: `${n} passage${n > 1 ? 's' : ''} [illisible] à relire` });
-  const nl = (md.match(/\[lot non transcrit/g) ?? []).length;
+  const nl = (prose.match(/\[lot non transcrit/g) ?? []).length;
   if (nl > 0) out.push({ code: 'lint', message: `${nl} lot${nl > 1 ? 's' : ''} non transcrit${nl > 1 ? 's' : ''} : relance-le dans Imports en cours` });
   return out;
 }

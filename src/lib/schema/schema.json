@@ -79,7 +79,6 @@
     "pages": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 8,
       "items": {
         "type": "object",
         "required": [
@@ -147,6 +146,18 @@
         },
         {
           "$ref": "#/$defs/b_graphe"
+        },
+        {
+          "$ref": "#/$defs/b_question_cours"
+        },
+        {
+          "$ref": "#/$defs/b_contre_exemple"
+        },
+        {
+          "$ref": "#/$defs/b_formulaire"
+        },
+        {
+          "$ref": "#/$defs/b_algorithme"
         }
       ]
     },
@@ -589,6 +600,108 @@
               }
             }
           }
+        }
+      }
+    },
+    "b_question_cours": {
+      "type": "object",
+      "required": [
+        "type",
+        "question",
+        "reponse"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "question_cours"
+        },
+        "question": {
+          "$ref": "#/$defs/str"
+        },
+        "reponse": {
+          "$ref": "#/$defs/str"
+        }
+      }
+    },
+    "b_contre_exemple": {
+      "type": "object",
+      "required": [
+        "type",
+        "propriete",
+        "exemple"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "contre_exemple"
+        },
+        "propriete": {
+          "$ref": "#/$defs/str"
+        },
+        "exemple": {
+          "$ref": "#/$defs/str"
+        }
+      }
+    },
+    "b_formulaire": {
+      "type": "object",
+      "required": [
+        "type",
+        "titre",
+        "lignes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "formulaire"
+        },
+        "titre": {
+          "$ref": "#/$defs/str"
+        },
+        "lignes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "latex"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "$ref": "#/$defs/str"
+              },
+              "latex": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^$]+$"
+              }
+            }
+          }
+        }
+      }
+    },
+    "b_algorithme": {
+      "type": "object",
+      "required": [
+        "type",
+        "titre",
+        "code"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "algorithme"
+        },
+        "titre": {
+          "$ref": "#/$defs/str"
+        },
+        "code": {
+          "$ref": "#/$defs/str"
+        },
+        "complexite": {
+          "type": "string"
         }
       }
     }

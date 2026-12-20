@@ -1,8 +1,10 @@
 import { useEffect, useState, type CSSProperties } from 'react';
+import { getMissingSignatureFonts, isFontFamilyLoaded } from '../lib/render/fontsReady';
 import {
   DEFAULT_POLICES,
   DEFAULT_TAILLES,
   DEFAULT_TYPO_EXTRA,
+  POLICES_INTEGREES,
   POLICES_SYSTEME,
   TAILLE_PRESETS,
   pct,
@@ -14,7 +16,8 @@ import {
   type FicheTailles,
   type FicheTypoExtra,
 } from '../lib/render/typo';
-import { importCustomFonts, listCustomFonts, removeCustomFont, type CustomFontInfo } from '../lib/storage/fontsDb';
+import { importCustomFonts, listCustomFonts, listRemoteFonts, removeCustomFont, type CustomFontInfo } from '../lib/storage/fontsDb';
+import { syncRemoteFontsNow } from '../lib/storage/fontSync';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import { SelectField } from './Field';
 import { useDb } from './hooks';
@@ -34,13 +37,29 @@ export default function FicheTypoSettings() {
   const [cur, setCur] = useState(() => resolveTypo(getSettings().fichePolices, getSettings().ficheTailles));
   const [extra, setExtra] = useState(() => resolveTypoExtra(getSettings().ficheTypoExtra));
   const [customFonts, setCustomFonts] = useState<CustomFontInfo[]>([]);
+  const [remoteFonts, setRemoteFonts] = useState<CustomFontInfo[]>([]);
   const [fontMsg, setFontMsg] = useState('');
+  const [syncingGithub, setSyncingGithub] = useState(false);
+  const [, setFontTick] = useState(0);
   const chargees = useAvailableFonts();
   const db = useDb();
 
   useEffect(() => {
-    if (db) void listCustomFonts(db).then(setCustomFonts);
-  }, [db]);
+    if (!db) return;
+    void listCustomFonts(db).then(setCustomFonts);
+    void listRemoteFonts(db).then(setRemoteFonts);
+  }, [db, chargees]);
+
+  useEffect(() => {
+    const bump = () => setFontTick((n) => n + 1);
+    window.addEventListener('sequentia-fonts-changed', bump);
+    const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
+    fontSet?.addEventListener?.('loadingdone', bump);
+    return () => {
+      window.removeEventListener('sequentia-fonts-changed', bump);
+      fontSet?.removeEventListener?.('loadingdone', bump);
+    };
+  }, []);
 
   const update = (n: { polices: FichePolices; tailles: FicheTailles }, nextExtra: FicheTypoExtra = extra) => {
     saveSettings({ fichePolices: n.polices, ficheTailles: n.tailles, ficheTypoExtra: nextExtra });
@@ -62,13 +81,55 @@ export default function FicheTypoSettings() {
     else if (res.added.length) setFontMsg(`${res.added.length} police${res.added.length > 1 ? 's' : ''} ajoutée${res.added.length > 1 ? 's' : ''} : ${res.added.map((f) => f.family).join(', ')}`);
   };
 
+  const onSyncFromGithub = async () => {
+    if (!db) return;
+    setSyncingGithub(true);
+    setFontMsg('');
+    try {
+      const loaded = await syncRemoteFontsNow(Promise.resolve(db), { force: true, allowWithoutModeAvance: true });
+      setRemoteFonts(await listRemoteFonts(db));
+      if (loaded.length) {
+        setFontMsg(`Polices chargées et enregistrées hors ligne : ${loaded.join(', ')}.`);
+      } else {
+        setFontMsg('Aucune police trouvée dans fonts/ sur ce dépôt GitHub.');
+      }
+    } catch {
+      setFontMsg('Impossible de joindre le dossier fonts/ du dépôt GitHub.');
+    } finally {
+      setSyncingGithub(false);
+    }
+  };
+
   const onDeleteFont = async (id: string) => {
     if (!db) return;
     await removeCustomFont(db, id);
     setCustomFonts(await listCustomFonts(db));
   };
 
-  const options = (courante: string) => [...new Set([...Object.values(DEFAULT_POLICES), ...chargees, ...customFonts.map((f) => f.family), ...POLICES_SYSTEME, courante])];
+  const s = getSettings();
+  const hasGithubCreds = Boolean(s.githubToken.trim() && s.owner.trim() && s.repo.trim());
+  const cachedFamilies = new Set([
+    ...chargees.map((x) => x.toLowerCase()),
+    ...customFonts.map((f) => f.family.toLowerCase()),
+    ...remoteFonts.map((f) => f.family.toLowerCase()),
+  ]);
+  const missingSignature = getMissingSignatureFonts().filter((f) => !cachedFamilies.has(f.toLowerCase()));
+  const selectedMissing = [...new Set(Object.values(cur.polices))].filter(
+    (f) => !isFontFamilyLoaded(f) && !cachedFamilies.has(f.toLowerCase()),
+  );
+  const missingList = [...new Set([...missingSignature, ...selectedMissing])];
+
+  const options = (courante: string) => [
+    ...new Set([
+      ...Object.values(DEFAULT_POLICES),
+      ...POLICES_INTEGREES,
+      ...chargees,
+      ...remoteFonts.map((f) => f.family),
+      ...customFonts.map((f) => f.family),
+      ...POLICES_SYSTEME,
+      courante,
+    ]),
+  ];
 
   return (
     <div className="card">
@@ -82,18 +143,47 @@ export default function FicheTypoSettings() {
         </div>
 
         <div className="expert-font-import">
+          {missingList.length > 0 ? (
+            <Notice
+              kind="info"
+              action={
+                hasGithubCreds ? (
+                  <button type="button" className="btn ghost" disabled={syncingGithub} onClick={() => void onSyncFromGithub()}>
+                    {syncingGithub ? 'Chargement…' : 'Charger depuis GitHub'}
+                  </button>
+                ) : undefined
+              }
+            >
+              Polices non encore chargées sur cet appareil : <b>{missingList.join(', ')}</b>. Importe les fichiers (<code>Andaluz-Regular.otf</code>, <code>melbourne.ttf</code>, <code>melbournebold.ttf</code>) ci-dessous une seule fois : elles seront conservées hors ligne et incluses dans tes sauvegardes Drive.
+            </Notice>
+          ) : (
+            <div className="expert-chip-list" style={{ marginBottom: 8 }}>
+              <span className="chip" data-k="ok">Andaluz &amp; Melbourne actives</span>
+              {hasGithubCreds && (
+                <button type="button" className="btn ghost expert-mini-btn" disabled={syncingGithub} onClick={() => void onSyncFromGithub()}>
+                  {syncingGithub ? 'Synchronisation…' : 'Actualiser fonts/ GitHub'}
+                </button>
+              )}
+            </div>
+          )}
+
           <label className="drop" style={{ marginBottom: 8 }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M4 7V4h16v3" /><path d="M9 20h6" /><path d="M12 4v16" />
             </svg>
             <div>
-              <b>Ajouter tes propres polices</b>
+              <b>Ajouter tes propres polices (Andaluz, Melbourne…)</b>
               <span>Fichiers .ttf, .otf, .woff ou .woff2 stockés localement sur cet appareil</span>
             </div>
             <input type="file" multiple accept=".ttf,.otf,.woff,.woff2" onChange={(e) => { void onImportFonts(e.target.files); e.target.value = ''; }} />
           </label>
-          {customFonts.length > 0 && (
+          {(customFonts.length > 0 || remoteFonts.length > 0) && (
             <div className="expert-chip-list">
+              {remoteFonts.map((f) => (
+                <span key={f.id} className="chip" data-k="accent">
+                  {f.family} ({f.weight === '700' ? 'Gras' : f.weight}) · GitHub
+                </span>
+              ))}
               {customFonts.map((f) => (
                 <span key={f.id} className="chip">
                   {f.family} ({f.weight === '700' ? 'Gras' : f.weight})
@@ -102,7 +192,7 @@ export default function FicheTypoSettings() {
               ))}
             </div>
           )}
-          {fontMsg && <Notice kind={fontMsg.includes('impossible') || fontMsg.includes('trop') || fontMsg.includes('non pris') ? 'error' : 'ok'}>{fontMsg}</Notice>}
+          {fontMsg && <Notice kind={fontMsg.includes('impossible') || fontMsg.includes('trop') || fontMsg.includes('non pris') || fontMsg.includes('Impossible') || fontMsg.includes('Aucune') ? 'error' : 'ok'}>{fontMsg}</Notice>}
         </div>
 
         <div className="swatches" role="group" aria-label="Taille du texte" style={{ marginTop: 16 }}>
