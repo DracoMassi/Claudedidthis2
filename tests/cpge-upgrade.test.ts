@@ -26,11 +26,11 @@ describe('Routeur Gemini, Abréviations, Tapotement, RSS & Blocs CPGE', () => {
     const base = { model: 'gemini-helium', modelSecours: 'gemini-3.5-flash-lite', modeleActif: 'principal' as const };
     expect(resolveModelsForTask('lite_meta', base).primary).toBe('gemini-3.5-flash-lite');
     expect(resolveModelsForTask('ocr_scan', base).primary).toBe('gemini-helium');
-    expect(resolveModelsForTask('fiche_stem', base).primary).toBe('gemini-4-neon');
-    expect(resolveModelsForTask('deep_proof', base).primary).toBe('gemini-4-carbon');
+    expect(resolveModelsForTask('fiche_stem', base).primary).toBe('gemini-4-hydrogen');
+    expect(resolveModelsForTask('deep_proof', base).primary).toBe('gemini-4-hydrogen');
 
-    const overridden = resolveModelsForTask('lite_meta', { ...base, geminiTaskModels: { lite_meta: 'gemini-4-neon' } });
-    expect(overridden.primary).toBe('gemini-4-neon');
+    const overridden = resolveModelsForTask('lite_meta', { ...base, geminiTaskModels: { lite_meta: 'gemini-4-hydrogen' } });
+    expect(overridden.primary).toBe('gemini-4-hydrogen');
 
     const manual = resolveModelsForTask('deep_proof', {
       ...base,

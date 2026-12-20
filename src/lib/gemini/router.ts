@@ -48,8 +48,8 @@ export const GEMINI_TASKS: Record<GeminiTaskId, GeminiTaskSpec> = {
     label: 'Scan & OCR manuscrit',
     shortLabel: 'OCR scan',
     recommendedModel: 'gemini-helium',
-    fallbackModel: 'gemini-4-neon',
-    reason: 'Bonne vision manuscrite/LaTeX à débit soutenu pour les lots de pages.',
+    fallbackModel: 'gemini-4-hydrogen',
+    reason: 'Gratuit — bonne vision manuscrite/LaTeX à débit soutenu pour les lots de pages.',
     tier: 'equilibre',
   },
   abbreviations: {
@@ -58,7 +58,7 @@ export const GEMINI_TASKS: Record<GeminiTaskId, GeminiTaskSpec> = {
     shortLabel: 'Abréviations',
     recommendedModel: 'gemini-helium',
     fallbackModel: 'gemini-3.5-flash-lite',
-    reason: 'Repère les abréviations ambiguës dans le contexte du cours.',
+    reason: 'Gratuit — repère les abréviations ambiguës dans le contexte du cours.',
     tier: 'equilibre',
   },
   fusion: {
@@ -66,8 +66,8 @@ export const GEMINI_TASKS: Record<GeminiTaskId, GeminiTaskSpec> = {
     label: 'Fusion poly + notes',
     shortLabel: 'Fusion',
     recommendedModel: 'gemini-helium',
-    fallbackModel: 'gemini-4-neon',
-    reason: 'Aligne la structure du poly officiel avec les ajouts manuscrits.',
+    fallbackModel: 'gemini-4-hydrogen',
+    reason: 'Gratuit — aligne la structure du poly officiel avec les ajouts manuscrits.',
     tier: 'equilibre',
   },
   layout: {
@@ -75,35 +75,35 @@ export const GEMINI_TASKS: Record<GeminiTaskId, GeminiTaskSpec> = {
     label: 'Audit & mise en page PDF',
     shortLabel: 'Audit PDF',
     recommendedModel: 'gemini-helium',
-    fallbackModel: 'gemini-4-neon',
-    reason: 'Contrôle la pagination A4, les formules KaTeX et le balisage Markdown.',
+    fallbackModel: 'gemini-4-hydrogen',
+    reason: 'Gratuit — contrôle la pagination A4, les formules KaTeX et le balisage Markdown.',
     tier: 'equilibre',
   },
   fiche_stem: {
     id: 'fiche_stem',
     label: 'Fiches multi-parties exhaustives',
     shortLabel: 'Fiches',
-    recommendedModel: 'gemini-4-neon',
+    recommendedModel: 'gemini-4-hydrogen',
     fallbackModel: 'gemini-helium',
-    reason: 'Rédaction dense et rigoureuse sans tronquer les théorèmes ni exemples.',
+    reason: 'Gratuit — meilleur modèle sans facturation pour rédiger des fiches denses et complètes.',
     tier: 'puissant',
   },
   td_kholle: {
     id: 'td_kholle',
     label: 'Programmes de khôlle & TD',
     shortLabel: 'Khôlle / TD',
-    recommendedModel: 'gemini-4-neon',
-    fallbackModel: 'gemini-4-carbon',
-    reason: 'Structure les questions de cours, preuves masquables et corrections d’exercices.',
+    recommendedModel: 'gemini-4-hydrogen',
+    fallbackModel: 'gemini-helium',
+    reason: 'Gratuit — structure les questions de cours, preuves masquables et corrections d’exercices.',
     tier: 'puissant',
   },
   deep_proof: {
     id: 'deep_proof',
     label: 'Démonstrations & vérification profonde',
     shortLabel: 'Preuves',
-    recommendedModel: 'gemini-4-carbon',
-    fallbackModel: 'gemini-4-neon',
-    reason: 'Raisonnement maximal pour les démonstrations délicates et la vérification.',
+    recommendedModel: 'gemini-4-hydrogen',
+    fallbackModel: 'gemini-helium',
+    reason: 'Gratuit — raisonnement avancé disponible sur le quota gratuit Google AI Studio.',
     tier: 'raisonnement',
   },
 };
@@ -111,10 +111,9 @@ export const GEMINI_TASKS: Record<GeminiTaskId, GeminiTaskSpec> = {
 export const GEMINI_TASK_LIST: GeminiTaskSpec[] = Object.values(GEMINI_TASKS);
 
 export const AVAILABLE_GEMINI_MODELS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (rapide, économique)' },
-  { id: 'gemini-helium', label: 'Gemini Helium (équilibré, OCR & mise en page)' },
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (puissant, fiches & TD exhaustifs)' },
-  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (raisonnement profond & preuves)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (gratuit, rapide)' },
+  { id: 'gemini-helium', label: 'Gemini Helium (gratuit, équilibré, OCR & mise en page)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (gratuit, raisonnement & fiches)' },
 ] as const;
 
 export type TaskRoutingSettings = {

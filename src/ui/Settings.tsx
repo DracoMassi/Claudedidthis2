@@ -593,7 +593,7 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
         <details className="settings-fold-inner" open={group === 'avance'}>
           <summary className="settings-fold-title">Modèle Gemini, limites de quota &amp; dépôt GitHub</summary>
           <div style={{ marginTop: 12 }}>
-            <Section title="Modèle & routeur intelligent par tâche" hint="En mode Auto, Séquentia choisit le modèle Gemini le plus adapté à chaque tâche. Tu peux personnaliser chaque ligne ou repasser en mode Manuel.">
+            <Section title="Modèle & routeur intelligent par tâche" hint="En mode Auto, Séquentia choisit uniquement des modèles Gemini gratuits (quota gratuit Google AI Studio) adaptés à chaque tâche. Tu peux personnaliser chaque ligne ou repasser en mode Manuel.">
               <div className="grid2">
                 {text('model', 'Modèle principal (repli / manuel)')}
                 {text('modelSecours', 'Modèle de secours (optionnel)')}

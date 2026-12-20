@@ -496,7 +496,7 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     expect(bodies).toHaveLength(4);
     expect(bodies[0]).toContain('BLOCS À REPRENDRE');
     expect(bodies[0]).toContain('Rolle');
-    expect(seen.some((m) => m.includes('Tour 1 sur 4 : envoi à Gemini (gemini-4-neon'))).toBe(true);
+    expect(seen.some((m) => m.includes('Tour 1 sur 4 : envoi à Gemini (gemini-4-hydrogen'))).toBe(true);
     expect((await db.getDraft('b'))?.problems.length).toBeGreaterThan(0);
 
     const f = vi.fn();
