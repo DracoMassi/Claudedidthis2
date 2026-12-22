@@ -28,16 +28,6 @@ export function lintLatex(fiche: Fiche): Problem[] {
     const path = `/pages/${i}/blocks/${j}`;
     if (b.type === 'graphe') {
       for (const message of graphProblems(b as unknown as Graphe)) out.push({ code: 'lint', message: `Graphe : ${message}`, path });
-    } else if (b.type === 'qcm') {
-      const choix = Array.isArray(b.choix) ? b.choix : [];
-      const rep = b.reponse;
-      if (choix.length === 0 || typeof rep !== 'number' || !Number.isInteger(rep) || rep < 0 || rep >= choix.length) {
-        out.push({
-          code: 'lint',
-          message: `QCM : l’indice de réponse (${String(rep)}) doit être compris entre 0 et ${Math.max(0, choix.length - 1)}`,
-          path,
-        });
-      }
     } else if (b.type === 'figure') {
       const rawSvg = typeof b.svg === 'string' ? b.svg : '';
       const cleaned = sanitizeSvg(rawSvg);

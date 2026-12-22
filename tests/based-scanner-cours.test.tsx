@@ -697,8 +697,8 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
         />,
       );
     });
-    expect([...host.querySelectorAll('select')].some((s) => s.value === 'physique')).toBe(true);
-    expect([...host.querySelectorAll('select')].some((s) => s.value === 'pcsi')).toBe(true);
+    expect(host.querySelector('.radial-trigger')?.textContent).toContain('Physique');
+    expect([...host.querySelectorAll<HTMLButtonElement>('.segbar-btn[role="radio"]')].some((b) => b.textContent?.trim() === 'PCSI' && b.getAttribute('aria-checked') === 'true')).toBe(true);
 
     // 4. Library : Reclasser une fiche + Optimiser mise en page PDF (IA) sur un cours + Annuler
     saveSettings({

@@ -1,0 +1,982 @@
+There's a massive combination of
+different sets of rules that define
+where an object is placed when you paste
+it. If you've ever been in a design
+document where you selected a bunch of
+different things and you needed to be
+precise about it, you make one misclick,
+most tools don't allow you to undo a
+selection. That wasn't worth undoing.
+And I'm like, no, that was [ __ ] worth
+worth undoing. This element goes
+underneath, but this layer is above it.
+And so, if I now click and drag, which
+layer is going to move?
+That's crazy.
+So, this design tool, unlike all other
+creative apps, looks so weirdly simple.
+Almost simpler than Paint at this point.
+Yet, most of the tech that you used for
+the last 10 years has been designed in
+here. And it became the default design
+tool for, well, everything. So, how did
+this happen? See, behind every seemingly
+simple product there's an insane amount
+of design, engineering, and psychology
+that most people never get to see. To
+uncover it, I flew to San Francisco and
+locked myself in a room with the people
+that actually built the product. They
+opened up their design files and showed
+me the secrets that made them turn
+creative software from scary and complex
+to something that even a kid can use.
+And the catch is that to make it simple,
+it's actually way more complex behind
+the scenes. They showed me how the
+products that seem so simple and
+magical, the ones that just work, are
+actually the ones that hide the most
+complexity. You just never get to see
+it. They showed me the alternative
+versions that didn't ship and, yeah,
+also the ones that failed. And how now
+they are forced to take this and
+reinvent it all over again. I'm Enrico
+and in this series we go behind the
+scenes of how great products are
+actually built with the people who
+actually built it.
+See, on the surface, Figma doesn't look
+that different from many other creative
+tools. You can select objects, move them
+around, resize them, copy and paste,
+pretty standard. But when I used it for
+the first time, it felt different. It
+felt more natural and intuitive and I
+couldn't really pinpoint why. I felt the
+same as when I used an iPhone for the
+first time with its touch interface and
+multi-touch. You can probably think
+right now about a product that you use
+where you cannot really pinpoint why,
+but it just works. Well, the secret to
+build something that just works are the
+insane design and engineering details
+behind the almost everything you do. And
+this is difference between good products
+and great ones.
+I've an element selected, and this
+element goes underneath, but this layer
+is above it. And so, if I now click and
+drag, which layer is going to move? Is
+it the red layer that is still selected,
+or is it the blue layer that is
+technically above? In most tools, the
+default is that the layer you're
+hovering is going to be prioritized. So,
+if I drag now, right? I'm using the red
+one. This was one of the small things
+because the pattern previously in most
+other design tools that I've worked with
+as a designer, once it's behind
+something, you have to like use shift,
+and you kind of like have to hope that
+it's in the right position. So, that was
+one thing. The other one that was
+immediately after that, too, while I'm
+moving things around with like the
+keyboard shortcuts, for a second, right?
+Um the selection bounds disappear. Cuz
+the selection bounds sometimes annoying
+if you're trying to really like
+precisely position something. Like
+really, really, really foundational
+pieces. Cuz this is not the default
+behavior. We're tracking the metric of
+how many people are using this behavior.
+Like, no, of course not. If you do use
+it, you're like, "Oh, yeah, this is
+clearly better. We should keep like this
+is the right thing to do." Users don't
+care about your rules. They care about
+that it works how they expect. And
+they're not the same thing.
+Yeah. Copy and paste is a whole other
+mess in terms of rules. But because we
+spent so much time deciding what the
+rules are, what happens on different
+scenarios for copy and paste, it now
+mostly does the right thing. The rules
+for it are really complicated. There's a
+massive combination of different sets of
+rules that define where an object is
+placed when you paste it. We'll do a
+very simple rule. If you copy a frame,
+and the frame is at like the X and Y
+position here, right? And you paste that
+into another frame that might be of a
+different size, it pastes in those
+location. Makes a ton of sense, right?
+But let's say there's a really big
+frame. Or like this element is down
+here. If I copy this one now, if you
+follow that rule precisely, this is what
+you would see. And you'd be like, "I
+don't see it. Where the [ __ ] am I? What
+just happened?" So, this is accurate,
+built to spec. If you paste it with an
+extremely large position, that would put
+it out of bounds, we put it in the
+center. So, if you zoom in really far,
+we paste where you're looking at. And
+then, here's a bunch of other rules.
+Did you copy it from an asset frame? If
+you paste it from here to here, it
+pastes it in the center, right? If you
+paste it from here to here, it pastes
+it, but it's barely visible. But, I
+think that this is exactly how you
+design a system that feels simple. Each
+rule in and of itself isn't complicated.
+There's just so many of them that it's a
+complex system. I have these three
+layers selected, right? They're all in a
+frame. I hit left alignment. Where do
+they go? What happened in the past is
+this. It's the same with resizing. If I
+resize those, this resizing doesn't make
+sense, right? What we're doing now is
+we're just drawing three selection
+boxes. And now, if I left align, it does
+exactly what you expect. And it's like,
+of course it works like this, right? And
+then, like you resize it, but now, what
+do we What do you do with this
+selection? This title belongs to this
+object. This title belongs to this
+object. This title belongs to this
+object. But, if I only have those
+selected and I align them left, they
+should all go into one place. If I have
+this combination of elements selected
+and I align them left, we search for the
+smallest spot to align. There's so many
+of those little things.
+end, like the best products and the best
+product decisions are one that leads to
+simplicity. Getting to the simplicity is
+the hardest part.
+Once you get it, like, of course that
+Yeah, yeah. It's like, just make it work
+the way I expect it to.
+come up with it, though.
+You don't get to that, right? By having
+a simple set of rules and you strictly
+follow the simple set of rules.
+the founders of Figma, Dylan and Evan,
+wanted to build something that nobody
+thought was possible. A design tool
+that, unlike all the others, didn't melt
+your computer and then instead was
+running in the browser. They wanted to
+kill the mess of V3 final ultra final
+files going back and forth with
+real-time collaboration. Basically, they
+wanted to build something that just
+works. But, that's where the problem
+works. But, that's where the problem started.
+People were so afraid of two things. Why
+the [ __ ] is the design tool in the
+browser? It cannot be performing. But
+the second part was like the multiplayer
+cursors. Why do I see you
+in [laughter] my file?
+Now, don't worry. We'll get to the
+genius solution they have for number
+one. Now, the second problem is
+interesting because it plays with human
+psychology and the way they solved it is
+quite genius.
+This is 8 years ago and we basically did
+our sales demos. It was like a city
+builder workshop. We just told people to
+just build a city. Some people were
+putting emojis, fire emojis on houses
+and then other people would bring like
+fire truck emojis
+fire truck emojis Nice.
+and spray the water. You don't need a
+tutorial and like this was the coolest
+part because people were like, "Wait,
+this is kind of fun working together."
+So, it got them over this initial hump
+of we're afraid of having other people
+in my file.
+So, this was to sell Figma.
+This was to sell Figma.
+That's crazy. [laughter]
+Let me ask you this. We're both
+collaborating real-time. We have nice
+cursors, but if I'm editing something
+while you're editing something, what
+happens? [music] What happens if I undo
+with control Z? What happens if I'm on a
+plane and I make changes and you're
+making changes and we go home back and
+you'll get synced. See, real-time
+collaboration that looks simple and
+smooth has much more complexity than you
+think. [music]
+We've worked long to make it just work.
+So, what we decided to do first was to
+do the simplest thing, which is just
+whoever writes last wins. So, if Nico
+and I are editing the same thing,
+whoever hits it second, that is the edit
+that lands. However, both of them land
+in version history and in undo history.
+But figuring all this out means they
+were able to create something [music]
+new. Something that felt almost like
+new. Something that felt almost like magic.
+It's the same problem offline. Like if
+we're in the same file and I'm offline
+and working on a plane and you're
+working online, like I can't receive the
+edits that you're making, but I can
+continue to work in the file and then
+when I go online, what's going to
+happen? Like my changes are going to
+overwrite his if I have been editing
+offline and they sync. So, this was
+something we thought a lot about too.
+Like should we put people in a separate
+space if we can tell they're offline so
+they don't ruin the file. But you can
+always go back online, will make
+something you didn't mean to do and you
+can go back in version history and go
+back to where you want to go.
+Your cursor is here and you're trying to
+edit something. While you're moving
+this, I actually can change the color
+[music] of it. Right? Like I have it
+selected, I can change the color of it.
+It really does feel like I'm placing
+something, you're placing something.
+Like I'm making a change, I'm making
+space for the thing you need to put in.
+So there's just like tiny moments of
+where it's like this like synergy
+like we're just working on different
+parts of the puzzle, but we're not like,
+oh, sorry, sorry. Like it's just we're
+both able to work.
+But even once you solve collaboration,
+there's still something missing. For
+example, another thing that we all take
+for granted are these lines of moving
+things around that let you align what
+you're moving to other elements. Well,
+even something that looks very simple is
+hiding much more complexity than you
+When you're zoomed in and you have that
+larger like shape or frame next to it,
+it'll try to use something that is close
+to this position-wise and it'll use
+start, center, end because the viewport
+doesn't see anything.
+soon as I bring this in, it should
+Yeah, exactly. When you're all the way
+zoomed out, it's going to also do this
+hierarchical by top-level frames. So if
+you have sections or you have frames,
+it'll try to align there first.
+Or sometimes it's taking a behavior
+that's an industry standard, like
+control-z undos changes to a file,
+pretty basic. And change the behavior to
+make it not only undo changes to the
+file, but also behavior that are
+technically not changes, but that makes
+it feel more natural.
+If you've ever been in a design document
+where you selected a bunch of different
+things, right? And you needed to be
+precise about it, then it's like you
+make one misclick. Most tools don't
+allow you to undo a selection. Like,
+that wasn't worth undoing. And I'm like,
+no, that was [ __ ] worth worth
+undoing. Please just like undo this for
+The only thing that's hard about this is
+your undo history takes up memory. So at
+some point, if you have a really massive
+undo history, it can start to corrode
+your file's performance, but also just
+like your browser. And so we do have now
+like some limits of how many undos you
+can do.
+See, the difference between products
+that feel simple and intuitive and those
+that feel complex is not that there's
+less complexity. The complexity is still
+there. Probably there's even more of it,
+but it's just hidden. The user never get
+to see it, but that's what makes it all
+work. Now, all of this is really cool,
+but it all sits on top of something that
+technically shouldn't be possible.
+Remember the fear that early users had.
+If you think of creative apps, today you
+think of these huge apps living on
+computer where you need powerful
+graphics cards, it sends your laptop
+fans to hyperspace. So, how are they
+able to make this happen on a browser at
+60 frames per second on any crusty
+computer all around the world? Well, it
+all started with a bunch of water.
+Web GL when it came out was like very,
+very early and people were you know, it
+was too new to like take on at like a
+big company, but we were so small at the
+time that it was like, oh, let's try it
+time that it was like, oh, let's try it out.
+pool of water running in the browser was
+one of the technical demos that the
+co-founder of Figma, Evan, made back in
+2011 to prove that thanks to this new,
+still improving technology called Web
+GL, you can actually do things on the
+browser that people thought were only
+reserved for powerful desktop apps.
+When Figma was starting out, all the
+other design tools that were being
+leveraged were all like desktop apps.
+They have the ability to do really
+complex graphics because they're
+actually using the CPU, GPU on your
+machine, but that's really hard in the
+browser. So, I feel like that was sort
+of one of the unique things for Figma
+was we were experimenting with using Web
+GL in the browser to try to like
+recreate those types of capabilities.
+So, now you can do complex different
+shader processing and like different
+types of rendering algorithms.
+If you look at a Figma file, all of
+these like toolbars and um layers panels
+and whatnot, these are just like your
+classic React HTML whatnot. But,
+everything on the canvas is rendered
+using Web GPU. And so, these are not DOM
+nodes, these aren't code HTML, these are
+uh our own like schema that we use.
+Because they're not just like normal
+HTML, we can't anchor these exactly. So,
+whenever we move this around, uh we're
+getting like constant updates about the
+position of this
+Yeah, you're trying to re-guess
+the position and convert it
+And that can be really
+performance-intensive. And so, some of
+the constraints that we've had with this
+entry point are like discussions about
+what we can render in React versus what
+we have to move into this like canvas
+rendering, which is like a different
+rendering architecture.
+But this creates a problem because now
+they're adding a new assistant that
+lives on any object.
+Oh, and by the way, if you look for it
+in Figma, this is called agent now.
+But we showed this while they were
+actually building it and assistant was
+the internal code name.
+You can click on it, it pops up, but
+there's smart as one of you might have
+figured out
+that there's a problem with this.
+This is part of the top layer. It's not
+part of the actual design, but they need
+to make it move as if it was attached to
+the bottom layer.
+All this while the user zooms around and
+pans and needs to be perfect. So, they
+use the X and Y position of where the
+user's looking at, the zoom level, where
+the element is, the element coordinates
+to calculate for every single frame
+where this guy should be positioned. All
+of this 60 times a second and for all
+the others.
+By the way, comments have the exact same
+problem and work in the exact same way.
+Now, I have a question.
+Why doesn't Figma look [music]
+Why doesn't Figma look [music] scary?
+I mean, for my whole life, I thought,
+"Hey, this is how a professional tool
+should look like. Panels and knobs and
+YouTube tutorial after YouTube tutorial,
+this is how powerful products should
+look like."
+And this happens because once you
+actually start to have users doing
+things and things start to go well,
+these people start to ask you for
+[music] more or stuff, more features,
+more views, more customization. But the
+best products are built by being able to
+best products are built by being able to say
+People ask, "Can I have an incognito
+mode of entering a file?"
+mode of entering a file?" Secret.
+Right? Be secret. I understand that you
+ask, but I so strongly disagree putting
+that into the system because it opens up
+that door for you not feeling safe
+anymore. And seeing that somebody else
+joins your little face pile is like Oh,
+joins your little face pile is like Oh, hello.
+And when you do want to add complexity,
+say when they decided to add developer
+mode or draw mode, that's when you have
+to be the most careful.
+So, when we were like redoing the UI and
+introducing draw, we were talking about
+what this should look like and this is
+just for what this mode looks like. At
+the time it was called texture, but we
+explored like
+hundreds and hundreds of options of how
+you could switch. Should it come from
+the cursor tool? Should it be its own
+thing? Should it be a or a modal or
+menu? Should it be a like a mode? Should
+it be in the toolbar? How does it scale
+if we add a new product? There's just
+like so much that goes into getting
+ready to show people options and then
+aligning on which one to go with. And
+then the toolbar, I feel like the
+opinion here is that this is for things
+that change your cursor. So, this
+changes my cursor to the frame tool.
+This changes my cursor to put in text.
+It's not a perfect world, but like that
+that's sort of like a principle that we
+can maintain.
+is quick action?
+Well, I know this is [laughter] where it
+broke it because then
+this broke [clears throat] it, but you
+know, it does make me sad.
+Having simple product rules like this,
+even if you can't really name them, as a
+user is a magic that makes powerful
+products feel approachable.
+When you start a new file, it should go
+from highest level to most detailed from
+left to right like a book. I come in
+here and I'm oriented with the page that
+I'm on. And then from there, I can see
+like the next level of context, which
+would maybe be like the top level frame,
+etc. And then if I go to the canvas, I
+can click something and then reveal more
+details about something and then I
+actually can control the properties
+[snorts] and details of things in the
+most granular view in the right side.
+So, it's like a smooth gradient of
+complexity. And then there's many
+different ways of applying this. In a
+way, it's progressive disclosure, but
+it's also how do you treat free form to
+structured experience? If I have a
+layer, I can like duplicate this layer,
+right? And I'm going to duplicate a
+bunch of times, right? And sure, like
+like I can work with all three layers,
+right? At some point though, I can work
+with multi-edit or selection colors to
+edit them all at once. At some point, I
+might want to like say it's okay, this
+cluster of layers, one of them is
+actually a main component, and the
+others are instances. Now I have more
+control. Some point I say I want to
+actually have this in the library, and
+then I'm using this, and then I'm
+connecting this, I'm connecting this to
+code, it's connected to a system. This
+comes in in in a slow progression of
+curves. Do you want to use a design
+curves. Do you want to use a design system?
+Cool, use a design system. Do you just
+want to duplicate your frame 10,000
+times and edit every border by yourself?
+That is okay, too.
+Also fine.
+So when your product has powerful system
+for advanced users, the way you keep it
+simple is to let them explore the most
+of complex version step by step. But in
+the quest for simplicity and power at
+the same time, what's surely going to
+happen is that at some point, you're
+going to piss off some people. Like when
+they launched this new left sidebar,
+which left some people confused.
+It has a lot of things here, but the
+reality is we launched it with just a
+couple things because other things were
+being worked on or trying to decide, and
+people are like, why is this taking up
+So much space.
+54 pixels of my gorgeous canvas, and
+giving us a lot of spicy feedback. Then
+we've been trying to figure out like,
+well, what should deserve a place here,
+and how do we make sure this is also
+like full enough, but not overwhelming
+to people. We have like this whole
+framework of the principles, the
+structure of it. There's sort of canvas
+interactions on the top, and then views
+on the bottom. What's a view? Need to
+hold definition. We have basically
+decided like at the top, it makes sense
+to have oriented orientation with your
+file, which like brings you to your
+pages, your layers, inserts.
+This one we're currently still debating,
+but it is like search across your file,
+um which like we think makes sense, but
+could also live with your layers, so
+TBD. And then the new assistant product.
+We've put like all of your warnings and
+like library updates, missing fonts at
+the bottom, but there's been feedback
+about that as well, that people are
+missing it.
+those decisions, and at some point they
+reach an inconsistent breaking point,
+and you got to make this hard call to be
+like, got to redesign this, we got to
+shift this around,
+and some people will not like it.
+Well, you can just let your users build
+it instead of you.
+Uh the immediate thing is that you need
+to be able to scratch your own itch.
+There's a long tail of features, so
+plugins need to exist. And that was the
+cool part of like that we're all on the
+web. Plugins, of course, they're just
+code that live in the browser already.
+They live on our servers, and [music]
+you just turn them on.
+Now, when you have millions of users,
+and they all want very specific features
+to do very specific things, sometimes
+the best thing you can do is, well, just
+do nothing. See, Figma built a system
+where people can develop plugins so the
+community could really build what they
+need. But the plugins also became one of
+the most useful sources for deciding
+what to actually build next into the
+actual product. For example, remember
+when Apple shipped this? Yeah, I'm
+talking about liquid glass.
+And so we realized that like those
+features are necessary.
+So you get the feature request, you're
+like, "Hey, you know what? There's that
+There is a plugin.
+Sometimes there's like something's not
+quite totally native about it, or
+instant, or yeah, exactly. Maybe not
+like compatible with how your design
+system works, or maybe it's just not
+something that you can then like share
+to your company as like a standard
+workflow because then your org needs to
+approve the plugin. So there's always a
+case where it does make sense to be like
+a native tool, but I feel like if it's
+not super critical to a design workflow,
+or it doesn't feel like it needs to be a
+feature, it should be a plugin. When
+liquid glass came out, immediately our
+entire community was like, "We need
+liquid glass." And overnight there were
+like dozens of liquid glass plugins, but
+they weren't perfect because [music]
+it's very hard to rebuild liquid glass.
+So then we were like, "Oh, okay, that
+one makes sense for us to take on."
+Did you reverse engineer all the
+reflection and refractions and
+reflection and refractions and everything?
+Uh we we we were able to talk to Apple
+and like get some help about it.
+We were actually out for drinks in the
+sun. It was like one of the bars had
+like had like really good bubbleless ice
+cubes, clean ice cubes.
+Oh, the like clear ice.
+Clear clear ice. And he's like takes
+this glass and he's like
+Oh, let me see. How will I do this?
+Like what is that?
+We're off work now.
+By the way, on this series, we go behind
+the scenes of how great tech products
+are built with the people who actually
+built them. So, comment down below which
+one of your favorite products you'd like
+to see a behind-the-scenes of, just like
+this one. And subscribe to the channel
+if you don't want to miss the next one.
+It also really helps to make these
+possible. Now, Figma has become so many
+things that basically became an industry
+standard, like real-time collaboration,
+design on the web. Now, they have a
+problem. They need to do one of the
+hardest things in tech. If I show you
+this, in 0.1 seconds, you immediately
+know that if you click on this, you will
+open up a story, that you have progress
+up top, that if you tap left or right,
+it goes back and forth. And in 24 hours,
+all this will be gone. I didn't need to
+teach you that. You just know, because
+this is a design pattern. It's something
+that today has become obvious. Like if I
+see these squares, I know that I can
+just drag a corner and resize. This is
+obvious, but think about it. Someone,
+sometime, [music] had to invent this
+behavior. They had to invent the
+obvious. So, how do you do it? Now,
+Figma is implementing AI into their
+existing canvas. They need exactly this,
+a new pattern that will become obvious.
+But building it is harder than it looks.
+We originally had all these features um
+in our quick actions menu, yes, where
+you could have like replace content,
+check designs. And the problem with this
+is you have to first know that it exists
+to begin with, and then you have to go
+in there and search for it. What we want
+to offer is, I'm trying to get something
+done. Let me just click on this thing,
+and anytime I prompt [music] anything, I
+should be able to just
+do it here. Under the hood, we can
+understand what is it that you are
+trying to accomplish, and route you to
+the right tool. When we started this
+project at the very beginning, I wanted
+to start with something that felt more
+on canvas. And one of the things I was
+struggling with was having [music] it be
+so far away from your mouse. That being
+said, I did explore a version where it
+just opened up a prompt box for you on
+canvas. This is a direction I'm still
+kind of excited to explore more, but
+this iteration would allow you to hide
+to the the prompt box down here. The
+reason I didn't want to explore that
+quite yet is because I wanted to keep
+people in their flow state and keep
+everything within their mouse. So, while
+you're working directly on canvas, I
+find that a lot of the time is my panels
+and my toolbars, everything kind of
+fade. Just really focused in on this
+space, especially for people who have
+significantly larger screens. The action
+of going down here can either feel like
+out of sight, out of mind, and just like
+it's really far away. So,
+think for power users, I don't use this.
+I use the keyboard shortcuts and then I
+almost never look at it.
+Yeah. And so, what I wanted was an entry
+point here, which is actually also like
+if I select something, I have a command
+enter shortcut that can put me into this
+if I want it. But, at the same time,
+like I wanted to give people a way of
+getting into it because one of those
+like discoverability things as well. We
+tried it in like every position you
+could possibly imagine. Should it go
+below the image or Should it go below
+it? Tied to the object itself? I tried a
+version where it's down like a bunch of
+extra tools. I tried a version where
+it's just like down at the bottom. We
+tried an entry point that exists So,
+here's an example of you can type.
+here's an example of you can type. [music]
+Um we tried a version where it was like
+up at the top. We tried versions like
+basically every corner of the And so,
+the reason we kind of ended up in this
+right corner here is cuz we wanted this
+to be very similar to experience that
+people already had in Figma and that is
+comments. It's styled very similar to
+the way that comments are. And when you
+look at the interaction patterns of
+comments, we tried to keep it almost
+exactly the same so that there's this
+system of like we already have something
+on canvas that does typing and
+interaction. How can we keep that? When
+I'm typing in assistant, when I'm typing
+in a comment, the system is the same.
+Same thing with like if I had to leave a
+comment and then I finish it off, it's
+fixed size. Same thing with like the
+comment system. By default, it's like a
+single line and then as I start typing,
+it expands bigger. Assistant has the
+exact same like feel, which is it starts
+smaller and then as I start typing, once
+it hits the end, it becomes like a full
+box. Of all the four corners that exist,
+the left is by far the place where
+people interact the least, but when you
+have it on the left, the prompt box
+covers thing that you're selecting. And
+so we've decided to like keep it on the
+right as the second place that has at
+least interaction. And then once we
+created this as a system, we had like a
+pretty interesting experience where that
+people are like, "Hey, this thing is
+getting in my way all the time." Because
+it appears on every single click, you
+can imagine when if I zoom in really
+tiny, like something beside it might get
+the way. So we had to think about like
+how do we fix that? And then for that
+specifically, I thought about how do we
+make it so it's still there when you
+need it, but then it isn't in your way
+when you don't need it. Did a bunch of
+explorations. One of these was this idea
+where how do we understand intent that
+somebody wants to click there? And so I
+had built this prototype where what if
+we could use fits law and the speed of
+the mouse of how quickly you're going to
+that entry point to show you if we're
+going to show it. So if you're like
+zooming your mouse really quickly back
+and forth, it doesn't show up, but if
+you approach it at a specific speed, it
+would scale to meet you. The reason we
+didn't end up shipping this is because
+it felt like again, this is
+undiscoverable. You don't know it
+exists. You're going to be moving your
+If you cannot find it, you're going to
+be running around and that's where you
+cannot find it even more.
+Yes. It doesn't show up. Exactly. And so
+we were really excited about this idea,
+but we knew that like it probably
+wouldn't work. We realized that when you
+are done with an element, you are no
+longer going to be mousing over it. What
+we realized is what if when you selected
+an object, that's your way into the
+entry point, but when you mouse away
+from it, that's when it goes away. We
+have a little touch target that kind of
+starts as a little box here and then
+comes down as a as a triangle to the
+bottom as a way of trying to gauge where
+their mouse is in order to make sure
+that you can actually select this guy.
+The touch target has this safe polygon.
+So if you're down here, you actually go
+up there and it's interesting. Yes.
+Yeah. And then so if you're mousing away
+here, then it should disappear faster
+because your intent is I'm not going up
+there. And so the intent was like if
+your mouse is down here and you're going
+away, then like it shouldn't have to.
+Once we did try that, we also got
+feedback that some people would
+overshoot this and then it'd be like, oh
+shoot, and then it disappear and then
+they couldn't get back to it. And so
+what we introduced was a small delay so
+that even if your mouse goes over
+slightly, it will stay for just a little
+bit longer in case you overshoot.
+triangular polygon behavior and the
+A a little time delay.
+Now, all of this is a peek into what
+happens when you're trying to create a
+new pattern. Their goal is that you in a
+few years will be like, of course,
+there's the little indicator here and of
+course when you type on it, things will
+happen and the eye will start doing
+stuff on my canvas. And if they're
+successful and this will become the new
+obvious thing, all other products will
+adopt it as well.
+Feel like collectively this master
+memory on like this is exactly how it
+should work hasn't necessarily been
+developed that much. Moving faster and
+figuring out what it works is still
+open. You guys changing the mental model
+of something once it does exist, it's
+really hard.
+But remember this, how the canvas and UI
+are two completely separate pieces?
+Well, that decision taken a long time
+ago now is creating problems that no one
+could have predicted.
+When we first started working on this,
+the model would make a lot of
+misunderstandings. All of the buttons
+were just rendered like this and then we
+were like, why the heck is it doing it
+like that? And what we realized is
+because the model in HTML and CSS, you
+don't actually need to apply flex to get
+spacing, but in Figma in order to get
+the spacing rules, you need to apply
+auto layout. We realized that like,
+okay, we have to make sure the model
+understands Figma's layout. We have
+fine-tuned model as well as our own
+custom prompting stuff as well.
+When Figma was first built, there was a
+decision made to render this using a
+custom renderer versus rendering versus
+using HTML CSS and the reason behind
+that is because we wanted anything that
+you see in Figma to look the same across
+any platform, across any device. And so
+for example, there's certain masks or
+like blend modes or uh blurs that will
+render one way on like Chrome and one
+way on Safari. Well, because of that, we
+use certain primitives that don't map
+exactly to HTML CSS. And so, when we're
+working on Assistant, AIs are more
+comfortable with the HTML CSS. And they
+give us stuff that is not that doesn't
+exactly map to a Figma primitive.
+So, what was actually happening is that
+every Figma file is basically a tree of
+objects, which is very similar to how
+regular web pages are built in HTML, but
+not quite. It's not the same language.
+But, since most AI models were trained
+on HTML, they just started treating the
+Figma files as regular HTML. So, the
+challenge today is that these AI systems
+are incredibly powerful, but you have to
+treat them in a whole different way and
+teach them things that for a human are
+kind of obvious.
+For example, if I'm asking it to draw me
+like a happy sun, this is what we get.
+It's not quite there, but there are very
+talented engineers working on like
+vectorization tools and um integrating
+Some of the things that we notice is
+that it still makes a lot of like weird
+layout mistakes from time to time. You
+can see like it continuously just pushes
+things off the edge or it makes weird
+charts that feel kind of messy. So, as
+you can see, I have no idea what the
+heck this is.
+Like, I don't know what it was trying to
+do. And I'm like, uh okay.
+But, this is where I think the edge of
+Figma is, to be honest, because I don't
+think that any other tool / model is
+going to be dramatically better to get
+like one shot this perfectly. But, the
+difference is that you guys have a super
+strong canvas that you built 10 years
+where now it's like, "Okay, I don't know
+what the thing is, but I can quickly fix
+it and make it what I want it to be."
+so, what we had to do is kind of
+determine like, "Okay, what cases matter
+to us? And what are we going to be
+actually thinking about? And do things
+have right answers? Like, if I say make
+this centered, does that have a right
+answer? Yes. But, something as like you
+make just a title paint, does that have
+a right answer? And it will that
+depends. What is the title? And so then
+we had to really think about when
+somebody is giving free form prompts
+like make this paint. How do we know
+what they're talking about? And that is
+really, really difficult. For us, we
+know what we are talking about, but to
+the AI they're like, what are you
+talking about? And so how do we make
+sure that's very clear to the AI to that
+we can align with the expectations. And
+then how do we make sure that all these
+different cases that we have are
+accounted for.
+And once you figured all of this out,
+then it's back to creating obvious
+patterns and how to show this to users
+in a way that actually makes sense.
+If you ask anything on Canva so like
+make this pink or whatever and there's a
+it shows you the states, it's tied all
+to the state of the AI. This one's
+letting you know that, hey, I have a
+question for you. So this is an
+experience that now lets you work
+creatively on Canva so while getting
+little hints into what the AI is doing
+all over the place. So if I open this
+guy up, it's like, oh, it has a question
+for me. And I can say like what do you
+want which one do you want? Like, oh,
+there's missing fonts.
+Do you want to add fonts to it or
+whatever? I can say yes, proceed anyway,
+go for it. And then it can like go off.
+Now another product that has a ton of
+design engineering and psychology hidden
+inside it is Notion. I mean, in a
+previous episode of this series, I went
+behind the scenes of Notion with their
+product team. And you can learn all
+about it in this video right here. I'm
+Amrico and I'll see you in the next one.

@@ -236,18 +236,18 @@ describe('context, generateFiche & références', () => {
       meta: { titre: 'Continuité', matiere: 'maths', niveau: 'mpsi', chapitre: 'C', statut: 'verifie' },
       pages: [
         { titre_page: 'Bases', blocks: [{ type: 'definition', terme: 'Continuité', enonce: 'f est continue en a si…' }, { type: 'theoreme', nom: 'TVI', enonce: 'Soit f…' }] },
-        { blocks: [{ type: 'formule', latex: '\\int_a^b f' }, { type: 'qcm', question: 'Quelle proposition ?', choix: [], reponse: 0, explication: '' }] },
+        { blocks: [{ type: 'formule', latex: '\\int_a^b f' }, { type: 'question_cours', question: 'Quelle propriété ?', reponse: 'Énoncé.' }] },
       ],
     };
     expect(blockLabel(fiche.pages[0].blocks[0])).toBe('Définition : Continuité');
     expect(blockLabel(fiche.pages[1].blocks[0])).toBe('Formule : \\int_a^b f');
-    expect(blockLabel({ type: 'piege', texte: 'x'.repeat(200) }).length).toBeLessThan(80);
+    expect(blockLabel({ type: 'exemple', enonce: 'x'.repeat(200) }).length).toBeLessThan(80);
     expect(refFromFiche(fiche, 'p').blocks.map((b) => [b.page, b.index])).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]]);
     expect(refFromFiche(fiche, 'p', (page, i) => page === 1 && i === 0).blocks).toHaveLength(1);
 
     expect(refFromJson(JSON.stringify(fiche)).blocks).toHaveLength(4);
     expect(refFromJson(JSON.stringify(fiche.pages[0].blocks), 'mes blocs')).toMatchObject({ titre: 'mes blocs' });
-    expect(refFromJson('{"type":"piege","texte":"a"}').blocks).toHaveLength(1);
+    expect(refFromJson('{"type":"formulaire","titre":"Loi","lignes":[{"label":"GP","latex":"PV=nRT"}]}').blocks).toHaveLength(1);
     expect(() => refFromJson('pas du json')).toThrow('pas du JSON valide');
     expect(() => refFromJson('[1,2]')).toThrow('Aucun bloc reconnu');
 
@@ -497,7 +497,7 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     expect(bodies[0]).toContain('BLOCS À REPRENDRE');
     expect(bodies[0]).toContain('Rolle');
     expect(seen.some((m) => m.includes('Tour 1 sur 4 : envoi à Gemini (gemini-4-hydrogen'))).toBe(true);
-    expect((await db.getDraft('b'))?.problems.length).toBeGreaterThan(0);
+    expect(await db.getDraft('b')).toBeUndefined();
 
     const f = vi.fn();
     vi.stubGlobal('fetch', f);
@@ -606,7 +606,6 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
       sujet: 'Espaces vectoriels',
       densite: 'exhaustif',
       source_cours: [coursePath],
-      nb_qcm: 3,
     };
 
     const loaded = await loadSources(fakeRepo, db, targetedBrief);

@@ -58,10 +58,14 @@ describe('lintLatex', () => {
     }
   });
 
-  it('signale un QCM hors bornes, une figure SVG vide après sanitisation et une formule vide/$', () => {
+  it('refuse les blocs piege et qcm supprimés, et signale une figure SVG vide après sanitisation et une formule vide/$', () => {
+    const fPiege = base();
+    fPiege.pages[0].blocks.push({ type: 'piege', texte: 'Erreur', correction: 'Fix' });
+    expect(validateFiche(fPiege).length).toBeGreaterThan(0);
+
     const fQcm = base();
-    fQcm.pages[0].blocks.push({ type: 'qcm', question: 'Q ?', choix: ['A', 'B'], reponse: 3, explication: 'e' });
-    expect(lintLatex(fQcm).some((p) => p.message.includes('QCM'))).toBe(true);
+    fQcm.pages[0].blocks.push({ type: 'qcm', question: 'Q ?', choix: ['A', 'B'], reponse: 0, explication: 'e' });
+    expect(validateFiche(fQcm).length).toBeGreaterThan(0);
 
     const fFig = base();
     fFig.pages[0].blocks.push({ type: 'figure', legende: 'Test', svg: '<svg><script>alert(1)</script></svg>' });

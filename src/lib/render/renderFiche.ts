@@ -54,14 +54,7 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
         if (!layout.masquerLegendeFormule && str(b, 'legende')) d.append(el('div', 'legende', str(b, 'legende')));
         return [d];
       }
-      case 'piege': return [el('h2', 'bloc-titre', 'Piège'), el('p', 'piege-texte', `✗ ${str(b, 'texte')}`), el('p', 'piege-correction', `✓ ${str(b, 'correction')}`)];
       case 'exemple': return [el('h2', 'bloc-titre', 'Exemple'), el('p', undefined, str(b, 'enonce')), el('p', 'solution', `→ ${str(b, 'solution')}`)];
-      case 'qcm': {
-        const l = list(arr(b, 'choix'), 'ol');
-        l.classList.add('qcm-choix');
-        const rep = typeof b.reponse === 'number' ? String.fromCharCode(65 + b.reponse) : '?';
-        return [el('h2', 'bloc-titre', 'QCM'), el('p', undefined, str(b, 'question')), l, el('p', 'solution', `Réponse : ${rep} — ${str(b, 'explication')}`)];
-      }
       case 'proprietes': {
         const items = Array.isArray(b.items) ? (b.items as { nom: string; enonce: string }[]) : [];
         return [el('h2', 'bloc-titre', str(b, 'titre')), ...items.map((it) => {
@@ -93,7 +86,7 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
         return [
           el('h2', 'bloc-titre', 'Contre-exemple'),
           el('p', 'ce-propriete', `Propriété visée : ${str(b, 'propriete')}`),
-          el('p', 'piege-texte', `Contre-exemple : ${str(b, 'exemple')}`),
+          el('p', 'ce-exemple', `Contre-exemple : ${str(b, 'exemple')}`),
         ];
       }
       case 'formulaire': {

@@ -8,10 +8,11 @@ import {
   queuePendingCandidates,
   upsertGlossaryEntry,
 } from '../src/lib/cours/abbreviations';
-import { isValidRssUrl, parseRssXml } from '../src/lib/cours/kholle';
+import { findPairedRssItem, isValidRssUrl, matchRssItems, parseRssXml } from '../src/lib/cours/kholle';
 import { renderMarkdownPreview, setAllSpoilersOpen } from '../src/lib/cours/preview';
 import { transcriptionPrompt } from '../src/lib/cours/transcribe';
 import { resolveModelsForTask } from '../src/lib/gemini/router';
+import { buildPrompt } from '../src/lib/generate/context';
 import { auditFicheCoverage, extractCourseKeyItems } from '../src/lib/generate/coverage';
 import { renderFiche } from '../src/lib/render/renderFiche';
 import { validateFiche } from '../src/lib/schema/validate';
@@ -115,6 +116,25 @@ describe('Routeur Gemini, Abréviations, Tapotement, RSS & Blocs CPGE', () => {
     expect(isValidRssUrl('javascript:alert(1)')).toBe(false);
   });
 
+  it('matchRssItems retrouve un nom copié Cahier de Prépa et apparie son corrigé', () => {
+    const items = [
+      { title: 'T01 A 2026 - 2027 entiers et réels', link: 'https://cahier-de-prepa.fr/mpsi/t01', description: '', category: 'td' as const },
+      { title: 'T01 A 2026 - 2027 entiers et réels Correction', link: 'https://cahier-de-prepa.fr/mpsi/t01-corr', description: '', category: 'td' as const },
+      { title: 'T06 A 2026 - 2027 primitives et équations différentielles du premier ordre', link: 'https://cahier-de-prepa.fr/mpsi/t06', description: '', category: 'td' as const },
+    ];
+    const matches = matchRssItems('T01 A 2026 - 2027 entiers et réels', items);
+    expect(matches[0].item.link).toBe('https://cahier-de-prepa.fr/mpsi/t01');
+    expect(matches[0].code).toBe('T1');
+    expect(matches[0].isCorrection).toBe(false);
+
+    const corrMatches = matchRssItems('T01 entiers et reels Correction', items);
+    expect(corrMatches[0].item.link).toBe('https://cahier-de-prepa.fr/mpsi/t01-corr');
+    expect(corrMatches[0].isCorrection).toBe(true);
+
+    const pair = findPairedRssItem(matches[0].item, items);
+    expect(pair?.link).toBe('https://cahier-de-prepa.fr/mpsi/t01-corr');
+  });
+
   it('valide et rend les 4 nouveaux blocs CPGE et vérifie l’audit de couverture', () => {
     const fiche: Fiche = {
       schema_version: '1.2',
@@ -148,5 +168,15 @@ describe('Routeur Gemini, Abréviations, Tapotement, RSS & Blocs CPGE', () => {
     const cov = auditFicheCoverage(md, fiche);
     expect(cov.covered.some((c) => c.label === 'Rolle')).toBe(true);
     expect(cov.missing.some((c) => c.label === 'Continuité')).toBe(true);
+
+    const prompt = buildPrompt({
+      charte: 'Charte',
+      schema: {},
+      examples: [],
+      sections: [],
+      brief: { id: 'p1', matiere: 'physique', niveau: 'terminale', chapitre: 'Ondes', sujet: 'Effet Doppler' },
+    });
+    expect(prompt.system).toContain('Physique-Chimie');
+    expect(prompt.system).toContain('N\'AJOUTE JAMAIS de bloc « piege » ni de bloc « qcm »');
   });
 });

@@ -7,7 +7,7 @@ import { extractReferenceSlice, loadReferenceDocs } from '../lib/generate/refere
 import type { RefSet } from '../lib/generate/refs';
 import { ensureFontsReady } from '../lib/render/fontsReady';
 import { loadSources } from '../lib/generate/sources';
-import { finishJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
+import { finishJob, isRunning, startJob, updateJob, updateJobStream } from '../lib/jobs/store';
 import schema from '../lib/schema/schema.json';
 import { CorpusStore, type CorpusRepoLike } from '../lib/storage/corpus';
 import type { Db } from '../lib/storage/db';
@@ -39,7 +39,13 @@ export async function runGenerate(o: {
   if (isRunning('generate')) return false;
   const s = getSettings();
   const corpus = o.repo ?? new CorpusStore(o.db, null);
-  startJob('generate', { title: o.brief.sujet || o.brief.id, steps: MAX_TOURS, ref: o.brief.id, message: 'Préparation de ton espace : charte, exemples et cours…' });
+  startJob('generate', {
+    title: o.brief.sujet || o.brief.id,
+    steps: MAX_TOURS,
+    ref: o.brief.id,
+    message: 'Préparation de ton espace : charte, exemples et cours…',
+    stations: ['Rédaction', 'Reprise', 'Contrôle', 'Finalisation'],
+  });
   try {
     await ensureFontsReady();
     let src;
@@ -95,7 +101,8 @@ export async function runGenerate(o: {
       };
       const onEvent = (e: { message: string }) => updateJob('generate', { message: `Partie ${currentPart}/${totalBatches} · ${e.message}` });
       const onPhase = (m: string) => updateJob('generate', { message: `Partie ${currentPart}/${totalBatches} · ${m}` });
-      const checks = makeGenerateDeps(s, '', () => undefined, onEvent, onPhase);
+      const onStream = (lines: string[]) => updateJobStream('generate', lines);
+      const checks = makeGenerateDeps(s, '', () => undefined, onEvent, onPhase, 'fiche_stem', onStream);
 
       result = await generateMultiPartFiche(
         o.brief,
@@ -118,7 +125,7 @@ export async function runGenerate(o: {
           return { ...p, files };
         },
         {
-          llm: async (messages) => makeGenerateDeps(s, systemForDeps, onTour, onEvent, onPhase).llm(messages),
+          llm: async (messages) => makeGenerateDeps(s, systemForDeps, onTour, onEvent, onPhase, 'fiche_stem', onStream).llm(messages),
           validate: checks.validate,
           lint: checks.lint,
           render: checks.render,
@@ -149,14 +156,19 @@ export async function runGenerate(o: {
         (n) => updateJob('generate', { step: n }),
         (e) => updateJob('generate', { message: e.message }),
         (m) => updateJob('generate', { message: m }),
+        'fiche_stem',
+        (lines) => updateJobStream('generate', lines),
       ));
     }
 
-    await putDraftFrom(o.db, o.brief, result);
+    const savedDraft = result.ok && Boolean(result.fiche) && !result.error;
+    if (savedDraft) {
+      await putDraftFrom(o.db, o.brief, result);
+    }
     const pagesCount = result.fiche?.pages.length ?? 0;
     const pagesSuffix = pagesCount > 1 ? ` (${pagesCount} pages)` : '';
     let coverageNote = '';
-    if (result.fiche && src.sections.length > 0) {
+    if (savedDraft && result.fiche && src.sections.length > 0) {
       const cov = auditFicheCoverage(src.sections.join('\n\n'), result.fiche);
       if (cov.expected.length > 0) {
         const pct = Math.round(cov.ratio * 100);
@@ -166,9 +178,9 @@ export async function runGenerate(o: {
       }
     }
     const message = result.error ? messageFor(result.error)
-      : !result.ok ? "La fiche n'a pas passé tous les contrôles. Le dernier essai est gardé dans les brouillons"
+      : !savedDraft ? "La génération n'a pas abouti — aucun brouillon gardé dans Relire."
       : `Brouillon prêt${pagesSuffix}${coverageNote} après ${result.tours} tour${result.tours > 1 ? 's' : ''}`;
-    finishJob('generate', { state: result.error ? 'error' : 'done', outcome: result.error ? 'error' : result.ok ? 'ok' : 'warn', message, problems: result.problems, ref: o.brief.id });
+    finishJob('generate', { state: result.error ? 'error' : 'done', outcome: result.error ? 'error' : savedDraft ? 'ok' : 'warn', message, problems: result.problems, ref: o.brief.id });
   } catch (e) {
     finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e) });
   }

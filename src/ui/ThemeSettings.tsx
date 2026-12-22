@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { sanitizeSvg } from '../lib/render/sanitizeSvg';
-import { DEFAULT_APP_LOGO, getSettings, saveSettings, type AppLogoConfig, type UiBg, type UiStyle } from '../lib/storage/settings';
+import { DEFAULT_APP_LOGO, getSettings, saveSettings, type AppLogoConfig, type UiDensity, type UiMeasure, type UiStyle } from '../lib/storage/settings';
 import { THEMES, contrastWarnings, effectiveTokens, resolveMode, type Mode, type ThemeId, type TokenName } from '../theme/themes';
 import { TextField } from './Field';
 import { Notice, Section } from './kit';
+import SlidingGroup from './SlidingGroup';
 
 const COULEURS: { label: string; tokens: TokenName[] }[] = [
   { label: 'Fond', tokens: ['--page-bg'] },
@@ -15,24 +16,45 @@ const COULEURS: { label: string; tokens: TokenName[] }[] = [
 const NOMS_FR: Record<string, string> = {
   '--text': 'texte', '--accent-text': 'titres rouges', '--accent': 'bouton', '--accent-dark': 'texte des pastilles', '--ok-text': 'pastille validée',
 };
-const UI_BG_LABELS: { id: UiBg; label: string }[] = [
-  { id: 'aurore', label: 'Teinte papier' },
-  { id: 'quadrille', label: 'Quadrillé fin' },
-  { id: 'points', label: 'Papier pointillé' },
-  { id: 'papier', label: 'Papier lisse' },
-];
-const LOGO_MONOGRAMS: { id: AppLogoConfig['monogramme']; label: string }[] = [
-  { id: 'sigma', label: 'Sigma Σ' },
-  { id: 'etoile', label: 'Étoile' },
-  { id: 'cahier', label: 'Cahier' },
-  { id: 'infini', label: 'Infini ∞' },
-];
+const LOGO_MONOGRAMS = [
+  { value: 'sigma', label: 'Sigma Σ' },
+  { value: 'etoile', label: 'Étoile' },
+  { value: 'cahier', label: 'Cahier' },
+  { value: 'infini', label: 'Infini ∞' },
+] as const;
 const LOGO_SIZES = [
-  { px: 20, label: 'Discret' },
-  { px: 24, label: 'Standard' },
-  { px: 30, label: 'Présent' },
-  { px: 36, label: 'Grand' },
-];
+  { value: '20', label: 'Discret' },
+  { value: '24', label: 'Standard' },
+  { value: '30', label: 'Présent' },
+  { value: '36', label: 'Grand' },
+] as const;
+const UI_STYLE_OPTIONS = [
+  { value: 'studio', label: 'Studio éditorial' },
+  { value: 'classique', label: 'Classique' },
+] as const;
+const UI_DENSITY_OPTIONS = [
+  { value: 'compact', label: 'Compacte' },
+  { value: 'confort', label: 'Aérée' },
+] as const;
+const UI_MEASURE_OPTIONS = [
+  { value: 'full', label: 'Pleine largeur' },
+  { value: 'prose', label: 'Centrée (68 ch)' },
+] as const;
+const MODE_OPTIONS = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'clair', label: 'Clair' },
+  { value: 'sombre', label: 'Sombre' },
+] as const;
+const LOGO_MODE_OPTIONS = [
+  { value: 'texte', label: 'Texte' },
+  { value: 'monogramme', label: 'Emblème + texte' },
+  { value: 'image', label: 'Image / SVG' },
+] as const;
+const LOGO_STYLE_OPTIONS = [
+  { value: 'italique', label: 'Italique' },
+  { value: 'editorial', label: 'Éditorial' },
+  { value: 'majuscule', label: 'Majuscule' },
+] as const;
 const notify = () => window.dispatchEvent(new Event('sequentia-settings-changed'));
 
 async function fileToLogoDataUrl(file: File): Promise<string> {
@@ -106,25 +128,28 @@ export default function ThemeSettings() {
     <div className="card">
       <Section title="Apparence & ambiance" hint="Passe du style Studio (surfaces nettes et relief discret) au style Classique d’origine.">
         <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Style visuel (réversible en un clic)</h3>
-        <div className="segmented" role="group" aria-label="Style visuel de l’interface">
-          {([
-            ['studio', 'Studio éditorial'],
-            ['classique', 'Classique'],
-          ] as [UiStyle, string][]).map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={s.uiStyle === id} onClick={() => update({ uiStyle: id })}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <SlidingGroup
+          ariaLabel="Style visuel de l’interface"
+          value={s.uiStyle}
+          options={UI_STYLE_OPTIONS}
+          onChange={(v) => update({ uiStyle: v as UiStyle })}
+        />
 
-        <h3 style={{ margin: '20px 0 8px', fontSize: 15 }}>Fond de l’application</h3>
-        <div className="segmented" role="group" aria-label="Fond de l’application" style={{ flexWrap: 'wrap' }}>
-          {UI_BG_LABELS.map((bg) => (
-            <button key={bg.id} type="button" aria-pressed={s.uiBg === bg.id} onClick={() => update({ uiBg: bg.id })}>
-              {bg.label}
-            </button>
-          ))}
-        </div>
+        <h3 style={{ margin: '20px 0 8px', fontSize: 14 }}>Densité</h3>
+        <SlidingGroup
+          ariaLabel="Densité de l’interface"
+          value={s.uiDensity}
+          options={UI_DENSITY_OPTIONS}
+          onChange={(v) => update({ uiDensity: v as UiDensity })}
+        />
+
+        <h3 style={{ margin: '20px 0 8px', fontSize: 14 }}>Largeur de lecture</h3>
+        <SlidingGroup
+          ariaLabel="Largeur de lecture des textes"
+          value={s.uiMeasure}
+          options={UI_MEASURE_OPTIONS}
+          onChange={(v) => update({ uiMeasure: v as UiMeasure })}
+        />
 
         <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Palette de l’application</h3>
         <div className="swatches" role="group" aria-label="Thème">
@@ -137,11 +162,12 @@ export default function ThemeSettings() {
         </div>
 
         <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Mode</h3>
-        <div className="segmented" role="group" aria-label="Mode">
-          {(['auto', 'clair', 'sombre'] as Mode[]).map((m) => (
-            <button key={m} type="button" aria-pressed={s.mode === m} onClick={() => update({ mode: m })}>{m === 'auto' ? 'Auto' : m === 'clair' ? 'Clair' : 'Sombre'}</button>
-          ))}
-        </div>
+        <SlidingGroup
+          ariaLabel="Mode"
+          value={s.mode}
+          options={MODE_OPTIONS}
+          onChange={(v) => update({ mode: v as Mode })}
+        />
 
         <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Couleurs <span className="muted" style={{ fontWeight: 400 }}>({resolved === 'light' ? 'mode clair' : 'mode sombre'})</span></h3>
         <div className="colors">
@@ -157,17 +183,12 @@ export default function ThemeSettings() {
 
         <h3 style={{ margin: '28px 0 8px', fontSize: 15 }}>Logo à l’écran</h3>
         <div className="expert-subcard">
-          <div className="segmented" role="group" aria-label="Format du logo">
-            {([
-              ['texte', 'Texte'],
-              ['monogramme', 'Emblème + texte'],
-              ['image', 'Image / SVG'],
-            ] as [AppLogoConfig['mode'], string][]).map(([m, label]) => (
-              <button key={m} type="button" aria-pressed={s.appLogo.mode === m} onClick={() => updateLogo({ mode: m })}>
-                {label}
-              </button>
-            ))}
-          </div>
+          <SlidingGroup
+            ariaLabel="Format du logo"
+            value={s.appLogo.mode}
+            options={LOGO_MODE_OPTIONS}
+            onChange={(v) => updateLogo({ mode: v as AppLogoConfig['mode'] })}
+          />
 
           <div className="grid2" style={{ marginTop: 12 }}>
             <TextField
@@ -177,30 +198,24 @@ export default function ThemeSettings() {
             />
             <div>
               <span className="muted" style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>Style typographique</span>
-              <div className="segmented" role="group" aria-label="Style typographique du logo">
-                {([
-                  ['italique', 'Italique'],
-                  ['editorial', 'Éditorial'],
-                  ['majuscule', 'Majuscule'],
-                ] as [AppLogoConfig['style'], string][]).map(([st, label]) => (
-                  <button key={st} type="button" aria-pressed={s.appLogo.style === st} onClick={() => updateLogo({ style: st })}>
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <SlidingGroup
+                ariaLabel="Style typographique du logo"
+                value={s.appLogo.style}
+                options={LOGO_STYLE_OPTIONS}
+                onChange={(v) => updateLogo({ style: v as AppLogoConfig['style'] })}
+              />
             </div>
           </div>
 
           {s.appLogo.mode === 'monogramme' && (
             <div style={{ marginTop: 12 }}>
               <span className="muted" style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>Emblème</span>
-              <div className="segmented" role="group" aria-label="Emblème du logo">
-                {LOGO_MONOGRAMS.map((m) => (
-                  <button key={m.id} type="button" aria-pressed={s.appLogo.monogramme === m.id} onClick={() => updateLogo({ monogramme: m.id })}>
-                    {m.label}
-                  </button>
-                ))}
-              </div>
+              <SlidingGroup
+                ariaLabel="Emblème du logo"
+                value={s.appLogo.monogramme}
+                options={LOGO_MONOGRAMS}
+                onChange={(v) => updateLogo({ monogramme: v as AppLogoConfig['monogramme'] })}
+              />
             </div>
           )}
 
@@ -225,13 +240,12 @@ export default function ThemeSettings() {
 
           <div className="toolbar" style={{ marginTop: 14, marginBottom: 0 }}>
             <span className="muted" style={{ fontSize: 13 }}>Taille :</span>
-            <div className="segmented" role="group" aria-label="Taille du logo">
-              {LOGO_SIZES.map((sz) => (
-                <button key={sz.px} type="button" aria-pressed={s.appLogo.taille === sz.px} onClick={() => updateLogo({ taille: sz.px })}>
-                  {sz.label}
-                </button>
-              ))}
-            </div>
+            <SlidingGroup
+              ariaLabel="Taille du logo"
+              value={String(s.appLogo.taille)}
+              options={LOGO_SIZES}
+              onChange={(v) => updateLogo({ taille: Number(v) })}
+            />
             <span className="sp" />
             <button type="button" className="btn ghost" onClick={() => update({ appLogo: DEFAULT_APP_LOGO })}>
               Réinitialiser le logo

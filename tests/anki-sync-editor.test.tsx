@@ -49,7 +49,8 @@ describe('Anki SM-2, paquets à la demande & génération Gemini', () => {
       focus: 'methodes_pieges',
     });
     expect(capped).toHaveLength(2);
-    expect(capped.every((c) => c.kind === 'Méthode' || c.kind === 'Piège')).toBe(true);
+    expect(capped.some((c) => c.kind === 'Méthode')).toBe(true);
+    expect(capped.every((c) => c.kind !== 'Piège' && c.kind !== 'QCM')).toBe(true);
 
     const fromCours = extractLocalCards({
       deckId: 'd2',
@@ -177,9 +178,9 @@ describe('Édition directe des blocs & pages (Relire)', () => {
     expect(dup[0].blocks).toHaveLength(3);
     expect(dup[0].blocks[1]).toEqual(dup[0].blocks[0]);
 
-    const ins = insertBlockAt(dup, 0, createBlockTemplate('piege'));
+    const ins = insertBlockAt(dup, 0, createBlockTemplate('formulaire'));
     expect(ins[0].blocks).toHaveLength(4);
-    expect(ins[0].blocks[3].type).toBe('piege');
+    expect(ins[0].blocks[3].type).toBe('formulaire');
 
     const rem = removeBlockAt(ins, 0, 3);
     expect(rem[0].blocks).toHaveLength(3);

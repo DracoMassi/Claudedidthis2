@@ -130,13 +130,7 @@
           "$ref": "#/$defs/b_formule"
         },
         {
-          "$ref": "#/$defs/b_piege"
-        },
-        {
           "$ref": "#/$defs/b_exemple"
-        },
-        {
-          "$ref": "#/$defs/b_qcm"
         },
         {
           "$ref": "#/$defs/b_proprietes"
@@ -265,26 +259,6 @@
         }
       }
     },
-    "b_piege": {
-      "type": "object",
-      "required": [
-        "type",
-        "texte",
-        "correction"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "type": {
-          "const": "piege"
-        },
-        "texte": {
-          "$ref": "#/$defs/str"
-        },
-        "correction": {
-          "$ref": "#/$defs/str"
-        }
-      }
-    },
     "b_exemple": {
       "type": "object",
       "required": [
@@ -301,40 +275,6 @@
           "$ref": "#/$defs/str"
         },
         "solution": {
-          "$ref": "#/$defs/str"
-        }
-      }
-    },
-    "b_qcm": {
-      "type": "object",
-      "required": [
-        "type",
-        "question",
-        "choix",
-        "reponse",
-        "explication"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "type": {
-          "const": "qcm"
-        },
-        "question": {
-          "$ref": "#/$defs/str"
-        },
-        "choix": {
-          "type": "array",
-          "minItems": 2,
-          "maxItems": 5,
-          "items": {
-            "type": "string"
-          }
-        },
-        "reponse": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "explication": {
           "$ref": "#/$defs/str"
         }
       }

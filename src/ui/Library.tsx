@@ -30,7 +30,7 @@ import { reclassifyFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import { validateFiche } from '../lib/schema/validate';
 import { slugify } from '../lib/slug';
-import { readLocalCorpus, seedStarterExample } from '../lib/storage/corpus';
+import { seedStarterExample } from '../lib/storage/corpus';
 import type { Db } from '../lib/storage/db';
 import { getSettings, saveSettings, type CoursPdfStyle } from '../lib/storage/settings';
 import {
@@ -47,10 +47,25 @@ import type { CoursEditSeed } from './Cours';
 import AnnotationPdfBar from './AnnotationPdfBar';
 import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
 import DriveConfirmModal, { type DriveUploadPending } from './DriveConfirmModal';
+import CustomSelect from './CustomSelect';
 import { SelectField, TextField } from './Field';
 import FitPreview from './FitPreview';
 import PaletteQuick from './PaletteQuick';
+import SlidingGroup from './SlidingGroup';
 import { useCorpus } from './hooks';
+import {
+  BookOpenText,
+  Check,
+  CheckCircle,
+  DownloadSimple,
+  FileText,
+  getMatiereMeta,
+  MagnifyingGlass,
+  MatiereIcon,
+  Trash,
+  UploadSimple,
+  Warning,
+} from './icons';
 import { Empty, Notice } from './kit';
 import { StatusBadge } from './status';
 import { useDriveAuth } from './useDriveAuth';
@@ -64,10 +79,11 @@ type Props = {
   onStudy?: (path: string) => void;
   onRedo?: (brief: Brief) => void;
   onSendRefs?: (ref: Ref) => void;
+  onItemDeleted?: (deletedPath: string) => void;
   refreshSignal?: number;
 };
 
-export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, refreshSignal }: Props) {
+export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, onItemDeleted, refreshSignal }: Props) {
   const corpus = useCorpus(db, repo);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [msg, setMsg] = useState('');
@@ -75,6 +91,11 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   const [matiere, setMatiere] = useState('');
   const [kindFilter, setKindFilter] = useState<'' | 'fiche' | 'cours'>('');
   const [statutFilter, setStatutFilter] = useState<'' | Statut>('');
+  const [sortBy, setSortBy] = useState<'titre' | 'matiere' | 'type' | 'statut'>('titre');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [text, setText] = useState('');
   const [sel, setSel] = useState<LibraryItem | null>(null);
   const [fiche, setFiche] = useState<Fiche | null>(null);
@@ -103,7 +124,8 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     format: Format;
   }>({ matiere: 'maths', niveau: 'mpsi', chapitre: '', titre: '', format: 'fiche' });
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [canDeleteLocal, setCanDeleteLocal] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [itemSha, setItemSha] = useState<string | undefined>(undefined);
   const [drivePending, setDrivePending] = useState<DriveUploadPending | null>(null);
   const [driveBusy, setDriveBusy] = useState(false);
   const [pdfStyle, setPdfStyle] = useState<CoursPdfStyle>(() => getSettings().coursPdfStyle ?? 'auto');
@@ -125,18 +147,56 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     reloadIndex();
   }, [reloadIndex, refreshSignal]);
 
-  const shown = useMemo(
-    () =>
-      filterItems(items, {
-        matiere: matiere || undefined,
-        kind: kindFilter || undefined,
-        statut: statutFilter || undefined,
-        text,
-      }),
-    [items, matiere, kindFilter, statutFilter, text],
-  );
+  const shown = useMemo(() => {
+    const filtered = filterItems(items, {
+      matiere: matiere || undefined,
+      kind: kindFilter || undefined,
+      statut: statutFilter || undefined,
+      text,
+    });
+    const sorted = [...filtered];
+    sorted.sort((a, b) => {
+      if (sortBy === 'matiere') {
+        const cmp = a.matiere.localeCompare(b.matiere, 'fr');
+        if (cmp !== 0) return cmp;
+      } else if (sortBy === 'type') {
+        const cmp = a.kind.localeCompare(b.kind, 'fr');
+        if (cmp !== 0) return cmp;
+      } else if (sortBy === 'statut') {
+        const rank = (s?: Statut) => (s === 'a_verifier' ? 0 : s === 'verifie' ? 1 : 2);
+        const cmp = rank(a.statut) - rank(b.statut);
+        if (cmp !== 0) return cmp;
+      }
+      return itemDisplayTitle(a).localeCompare(itemDisplayTitle(b), 'fr');
+    });
+    return sorted;
+  }, [items, matiere, kindFilter, statutFilter, text, sortBy]);
   const matieres = useMemo(() => [...new Set(items.map((i) => i.matiere))], [items]);
   const hasFilters = !!(text.trim() || matiere || kindFilter || statutFilter);
+  const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
+  const selectedItems = useMemo(() => items.filter((i) => selectedSet.has(i.path)), [items, selectedSet]);
+  const allShownSelected = shown.length > 0 && shown.every((i) => selectedSet.has(i.path));
+
+  useEffect(() => {
+    setSelectedPaths((prev) => {
+      const valid = new Set(items.map((i) => i.path));
+      const next = prev.filter((p) => valid.has(p));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [items]);
+
+  useEffect(() => {
+    if (!selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setConfirmBulkDelete(false);
+        setSelectMode(false);
+        setSelectedPaths([]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectMode]);
 
   const coursToc = useMemo(() => (cours ? extractCoursToc(cours) : []), [cours]);
   const coursMeta = useMemo(
@@ -170,10 +230,10 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     setDriveOk('');
     setReport(null);
     setConfirmDelete(false);
+    setItemSha(undefined);
     try {
-      const localMap = await readLocalCorpus(db);
-      setCanDeleteLocal(item.path in localMap && !repo);
       const { content, sha } = await corpus.readFile(item.path);
+      setItemSha(sha);
       if (item.kind === 'cours') {
         const parsed = parseCoursMd(content, { matiere: item.matiere, chapitre: item.slug });
         const title = extractCoursTitle(content, parsed.meta.chapitre || itemDisplayTitle(item));
@@ -438,12 +498,134 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     }
   };
 
-  const supprimerLocal = async () => {
+  const supprimerItem = async () => {
     if (!corpus || !sel) return;
-    await corpus.deleteLocalFile(sel.path);
-    if (sel.json) await corpus.deleteLocalFile(sel.json);
-    closeSelection();
-    reloadIndex();
+    setDeleteBusy(true);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const deletedPath = sel.path;
+      const deletedKind = sel.kind;
+      const deletedLabel = selectedTitle;
+      const sha = itemSha ?? coursSha;
+      await corpus.deleteFile(deletedPath, {
+        message: `Suppression ${deletedKind === 'cours' ? 'cours' : 'fiche'} : ${deletedLabel}`,
+        ...(sha ? { sha } : {}),
+      });
+      if (sel.json) {
+        try {
+          const j = await corpus.readFile(sel.json);
+          await corpus.deleteFile(sel.json, { message: `Suppression sidecar : ${deletedLabel}`, sha: j.sha });
+        } catch {
+          await corpus.deleteLocalFile(sel.json);
+        }
+      }
+      closeSelection();
+      setDriveOk(`${deletedKind === 'cours' ? 'Cours supprimé' : 'Fiche supprimée'} : ${deletedLabel}.`);
+      onItemDeleted?.(deletedPath);
+      reloadIndex();
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const toggleSelectPath = (path: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedPaths((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]));
+  };
+
+  const toggleSelectAllShown = () => {
+    setConfirmBulkDelete(false);
+    if (allShownSelected) {
+      const shownSet = new Set(shown.map((i) => i.path));
+      setSelectedPaths((prev) => prev.filter((p) => !shownSet.has(p)));
+    } else {
+      const next = new Set(selectedPaths);
+      for (const i of shown) next.add(i.path);
+      setSelectedPaths([...next]);
+    }
+  };
+
+  const exitSelectMode = () => {
+    setConfirmBulkDelete(false);
+    setSelectMode(false);
+    setSelectedPaths([]);
+  };
+
+  const bulkDownloadSelected = async () => {
+    if (!corpus || selectedItems.length === 0) return;
+    setBulkBusy(true);
+    setMsg('');
+    setDriveOk('');
+    try {
+      let count = 0;
+      for (const item of selectedItems) {
+        const { content } = await corpus.readFile(item.path);
+        const isCours = item.kind === 'cours';
+        const mime = isCours ? 'text/markdown;charset=utf-8' : 'application/json';
+        const name = isCours ? `${item.slug}.md` : `${item.slug}.fiche.json`;
+        const url = URL.createObjectURL(new Blob([content], { type: mime }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+        count += 1;
+        if (selectedItems.length > 1) {
+          await new Promise((r) => setTimeout(r, 90));
+        }
+      }
+      setDriveOk(`${count} fichier${count > 1 ? 's' : ''} téléchargé${count > 1 ? 's' : ''}.`);
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const bulkDeleteSelected = async () => {
+    if (!corpus || selectedItems.length === 0) return;
+    setBulkBusy(true);
+    setMsg('');
+    setDriveOk('');
+    try {
+      let deleted = 0;
+      const toDelete = [...selectedItems];
+      for (const item of toDelete) {
+        const label = itemDisplayTitle(item);
+        let sha: string | undefined;
+        try {
+          const r = await corpus.readFile(item.path);
+          sha = r.sha;
+        } catch {
+          sha = undefined;
+        }
+        await corpus.deleteFile(item.path, {
+          message: `Suppression ${item.kind === 'cours' ? 'cours' : 'fiche'} : ${label}`,
+          ...(sha ? { sha } : {}),
+        });
+        if (item.json) {
+          try {
+            const j = await corpus.readFile(item.json);
+            await corpus.deleteFile(item.json, { message: `Suppression sidecar : ${label}`, sha: j.sha });
+          } catch {
+            await corpus.deleteLocalFile(item.json);
+          }
+        }
+        if (sel?.path === item.path) closeSelection();
+        onItemDeleted?.(item.path);
+        deleted += 1;
+      }
+      exitSelectMode();
+      setDriveOk(`${deleted} document${deleted > 1 ? 's' : ''} supprimé${deleted > 1 ? 's' : ''}.`);
+      reloadIndex();
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
   const chargerExemple = async (): Promise<boolean> => {
@@ -685,12 +867,22 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
 
   return (
     <div>
-      <div className="card search">
-        <TextField label="Rechercher une fiche ou un cours" value={text} onChange={(e) => setText(e.target.value)} fieldStyle={{ margin: 0 }} />
-        <SelectField label="Matière" value={matiere} onChange={(e) => setMatiere(e.target.value)} fieldStyle={{ margin: 0, maxWidth: 220 }}>
-          <option value="">Toutes les matières</option>
-          {matieres.map((m) => <option key={m}>{m}</option>)}
-        </SelectField>
+      <div className="lib-bar search" data-ui="lib-toolbar">
+        <div className="lib-search-wrap" data-ui="lib-search">
+          <MagnifyingGlass weight="bold" size={16} aria-hidden="true" className="lib-search-ico" />
+          <TextField label="Rechercher une fiche ou un cours" value={text} onChange={(e) => setText(e.target.value)} fieldStyle={{ margin: 0 }} />
+        </div>
+        <CustomSelect
+          label="Matière"
+          value={matiere}
+          showMatiereIcon
+          style={{ width: 220, flex: '0 1 220px' }}
+          options={[
+            { value: '', label: 'Toutes les matières' },
+            ...matieres.map((m) => ({ value: m, label: m })),
+          ]}
+          onChange={setMatiere}
+        />
         <input
           ref={importInputRef}
           type="file"
@@ -709,33 +901,52 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           disabled={importing}
           onClick={() => importInputRef.current?.click()}
         >
-          {importing ? 'Import…' : 'Importer (.md, .json)'}
+          <UploadSimple weight="fill" size={15} aria-hidden="true" />
+          <span>{importing ? 'Import…' : 'Importer (.md, .json)'}</span>
         </button>
 
         {items.length > 0 && (
           <div className="lib-filters-row">
-            <div className="segmented" role="group" aria-label="Filtrer par type">
-              {([
-                ['', 'Tout'],
-                ['fiche', 'Fiches'],
-                ['cours', 'Cours'],
-              ] as const).map(([val, label]) => (
-                <button key={val || 'all'} type="button" aria-pressed={kindFilter === val} onClick={() => setKindFilter(val)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="segmented" role="group" aria-label="Filtrer par statut">
-              {([
-                ['', 'Tous statuts'],
-                ['verifie', 'Validés'],
-                ['a_verifier', 'À vérifier'],
-              ] as const).map(([val, label]) => (
-                <button key={val || 'all'} type="button" aria-pressed={statutFilter === val} onClick={() => setStatutFilter(val)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SlidingGroup
+              ariaLabel="Filtrer par type"
+              value={kindFilter}
+              onChange={(val) => setKindFilter(val as '' | 'fiche' | 'cours')}
+              options={[
+                { value: '', label: 'Tout' },
+                { value: 'fiche', label: 'Fiches' },
+                { value: 'cours', label: 'Cours' },
+              ]}
+            />
+            <SlidingGroup
+              ariaLabel="Filtrer par statut"
+              value={statutFilter}
+              onChange={(val) => setStatutFilter(val as '' | Statut)}
+              options={[
+                { value: '', label: 'Tous statuts' },
+                { value: 'verifie', label: 'Validés' },
+                { value: 'a_verifier', label: 'À vérifier' },
+              ]}
+            />
+            <CustomSelect
+              label="Trier"
+              value={sortBy}
+              style={{ width: 156, flex: '0 0 156px' }}
+              options={[
+                { value: 'titre', label: 'Titre A–Z' },
+                { value: 'matiere', label: 'Matière' },
+                { value: 'type', label: 'Type' },
+                { value: 'statut', label: 'Statut' },
+              ]}
+              onChange={(val) => setSortBy(val as 'titre' | 'matiere' | 'type' | 'statut')}
+            />
+            <button
+              type="button"
+              className={selectMode ? 'btn' : 'btn ghost'}
+              aria-pressed={selectMode}
+              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+            >
+              {selectMode ? 'Terminer' : 'Sélectionner'}
+            </button>
             <span className="muted tabular" style={{ fontSize: 13 }}>
               {shown.length} sur {items.length}
             </span>
@@ -756,6 +967,53 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           </div>
         )}
       </div>
+
+      {selectMode && items.length > 0 && (
+        <div className="lib-bulk-bar" role="region" aria-label="Actions groupées">
+          <div className="lib-bulk-left">
+            <button type="button" className="btn ghost" onClick={toggleSelectAllShown}>
+              {allShownSelected ? 'Tout désélectionner' : 'Tout sélectionner'}
+            </button>
+            <span className="muted tabular" style={{ fontSize: 13 }}>
+              {selectedItems.length} sélectionné{selectedItems.length > 1 ? 's' : ''}
+            </span>
+          </div>
+          <div className="lib-bulk-acts">
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={bulkBusy || selectedItems.length === 0}
+              onClick={() => void bulkDownloadSelected()}
+            >
+              <DownloadSimple weight="regular" size={15} aria-hidden="true" />
+              <span>Télécharger</span>
+            </button>
+            <button
+              type="button"
+              className="btn ghost lib-bulk-del"
+              disabled={bulkBusy || selectedItems.length === 0}
+              onClick={() => setConfirmBulkDelete(true)}
+            >
+              <Trash weight="regular" size={15} aria-hidden="true" />
+              <span>Supprimer</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {confirmBulkDelete && selectedItems.length > 0 && (
+        <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression multiple" style={{ marginBottom: 14 }}>
+          <p style={{ margin: '0 0 10px' }}>
+            Supprimer définitivement <b>{selectedItems.length}</b> document{selectedItems.length > 1 ? 's' : ''}{repo ? ' de cet appareil et de GitHub' : ' de cet appareil'} ?
+          </p>
+          <div className="toolbar" style={{ marginBottom: 0 }}>
+            <button type="button" className="btn" disabled={bulkBusy} onClick={() => void bulkDeleteSelected()}>
+              {bulkBusy ? 'Suppression…' : 'Confirmer la suppression'}
+            </button>
+            <button type="button" className="btn ghost" disabled={bulkBusy} onClick={() => setConfirmBulkDelete(false)}>Annuler</button>
+          </div>
+        </div>
+      )}
 
       {msg && <Notice kind="error">{msg}</Notice>}
       {driveOk && <Notice kind="ok">{driveOk}</Notice>}
@@ -801,30 +1059,67 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                 : 'Essaie un autre mot ou élargis les filtres.'}
             </Empty>
           ) : (
-            <ul className="libgrid">
-              {shown.map((i) => (
-                <li key={i.path}>
-                  <button className="libcard" data-slug={i.slug} aria-pressed={sel?.path === i.path} onClick={() => void open(i)}>
-                    <span className="lib-kicker">{i.matiere}</span>
-                    <b>{itemDisplayTitle(i)}</b>
-                    <span className="lib-meta-line">
-                      <span>{i.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
-                      {i.statut === 'verifie' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="lib-meta-ok">{i.kind === 'cours' ? 'Validé' : 'Validée'}</span>
-                        </>
-                      )}
-                      {i.statut === 'a_verifier' && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="lib-meta-warn">À vérifier</span>
-                        </>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              ))}
+            <ul
+              key={`${matiere}|${kindFilter}|${statutFilter}|${sortBy}`}
+              className="libgrid"
+              data-ui="lib-grid"
+            >
+              {shown.map((i) => {
+                const meta = getMatiereMeta(i.matiere);
+                const checked = selectedSet.has(i.path);
+                return (
+                  <li key={i.path}>
+                    <button
+                      className={selectMode ? (checked ? 'libcard is-selecting is-selected' : 'libcard is-selecting') : 'libcard'}
+                      data-ui="lib-card"
+                      data-slug={i.slug}
+                      data-matiere={i.matiere}
+                      style={{ ['--card-hue' as string]: meta.hue }}
+                      aria-pressed={selectMode ? checked : sel?.path === i.path}
+                      onClick={() => (selectMode ? toggleSelectPath(i.path) : void open(i))}
+                    >
+                      <span className="lib-card-head">
+                        <span className="lib-card-ico" style={{ color: meta.hue }} aria-hidden="true">
+                          <MatiereIcon value={i.matiere} size={16} />
+                        </span>
+                        <span className="lib-kicker">{i.matiere}</span>
+                        {selectMode && (
+                          <span className={checked ? 'lib-check is-checked' : 'lib-check'} aria-hidden="true">
+                            {checked && <Check weight="bold" size={12} />}
+                          </span>
+                        )}
+                      </span>
+                      <b>{itemDisplayTitle(i)}</b>
+                      <span className="lib-meta-line">
+                        {i.kind === 'cours' ? (
+                          <BookOpenText weight="fill" size={13} aria-hidden="true" className="lib-meta-ico" />
+                        ) : (
+                          <FileText weight="fill" size={13} aria-hidden="true" className="lib-meta-ico" />
+                        )}
+                        <span>{i.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
+                        {i.statut === 'verifie' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="lib-meta-ok">
+                              <CheckCircle weight="fill" size={13} aria-hidden="true" />
+                              <span>{i.kind === 'cours' ? 'Validé' : 'Validée'}</span>
+                            </span>
+                          </>
+                        )}
+                        {i.statut === 'a_verifier' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="lib-meta-warn">
+                              <Warning weight="fill" size={13} aria-hidden="true" />
+                              <span>À vérifier</span>
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -1019,25 +1314,32 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                               {fiche.meta.exemple ? 'Retirer des exemples de style' : 'Utiliser comme exemple de style'}
                             </button>
                           )}
-                          {canDeleteLocal && (
-                            <button type="button" role="menuitem" className="is-danger" onClick={() => { close(); setConfirmDelete(true); }}>
-                              Supprimer
-                            </button>
-                          )}
                         </div>
                       </>
                     )}
                   </ActionsMenu>
                 )}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={deleteBusy}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Supprimer
+                </button>
               </div>
             </div>
 
-            {confirmDelete && canDeleteLocal && (
+            {confirmDelete && (
               <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression">
-                <p style={{ margin: '0 0 10px' }}>Supprimer définitivement <b>{selectedTitle}</b> de cet appareil ?</p>
+                <p style={{ margin: '0 0 10px' }}>
+                  Supprimer définitivement {sel.kind === 'cours' ? 'ce cours' : 'cette fiche'} (<b>{selectedTitle}</b>){repo ? ' de cet appareil et de GitHub' : ' de cet appareil'} ?
+                </p>
                 <div className="toolbar" style={{ marginBottom: 0 }}>
-                  <button type="button" className="btn" onClick={() => void supprimerLocal()}>Confirmer la suppression</button>
-                  <button type="button" className="btn ghost" onClick={() => setConfirmDelete(false)}>Annuler</button>
+                  <button type="button" className="btn" disabled={deleteBusy} onClick={() => void supprimerItem()}>
+                    {deleteBusy ? 'Suppression…' : 'Confirmer la suppression'}
+                  </button>
+                  <button type="button" className="btn ghost" disabled={deleteBusy} onClick={() => setConfirmDelete(false)}>Annuler</button>
                 </div>
               </div>
             )}
@@ -1138,49 +1440,63 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                 {report.problems.map((p, i) => <span key={i}>{p}</span>)}
               </div>
             )}
-            {fiche && <PaletteQuick />}
-            {fiche && onSendRefs && <BlockPicker fiche={fiche} path={sel.path} onSend={onSendRefs} />}
-            {!fiche && !cours && !msg && <p className="muted">Ouverture…</p>}
-            {fiche && <FitPreview innerRef={preview} title={fiche.meta.titre} />}
-            {cours && (coursMode === 'rendu' ? (
-              <div className="cours-rendered-wrap">
-                <CoursReaderControls
-                  fontStep={coursFontStep}
-                  onFontStep={setCoursFontStep}
-                  wikiActive={coursWikiActive}
-                  wikiCount={coursWikiCount}
-                  onToggleWiki={() => setCoursWikiOverride(!coursWikiActive)}
-                  maskMode={coursMaskMode}
-                  maskCount={coursMaskCount}
-                  onToggleMask={() => setCoursMaskMode((v) => !v)}
-                  onRevealAll={() => setAllSpoilersOpen(coursPreview.current, true)}
-                  onHideAll={() => setAllSpoilersOpen(coursPreview.current, false)}
-                />
-                <AnnotationPdfBar />
-                <CoursToc entries={coursToc} containerRef={coursPreview} />
-                <div ref={coursPreview} className="md-preview cours-reader-surface" data-font-step={coursFontStep} />
-                <CoursReaderModal
-                  open={coursReaderOpen}
-                  title={coursMeta?.chapitre || selectedTitle}
-                  subtitle={sel.matiere}
-                  toc={coursToc}
-                  fontStep={coursFontStep}
-                  onFontStep={setCoursFontStep}
-                  wikiActive={coursWikiActive}
-                  wikiCount={coursWikiCount}
-                  onToggleWiki={() => setCoursWikiOverride(!coursWikiActive)}
-                  maskMode={coursMaskMode}
-                  maskCount={coursMaskCount}
-                  onToggleMask={() => setCoursMaskMode((v) => !v)}
-                  onRevealAll={() => setAllSpoilersOpen(coursModalPreview.current, true)}
-                  onHideAll={() => setAllSpoilersOpen(coursModalPreview.current, false)}
-                  previewRef={coursModalPreview}
-                  onClose={() => setCoursReaderOpen(false)}
-                />
+            {!fiche && !cours && !msg && (
+              <div className="lib-reader-skeleton" role="status" aria-label="Chargement du document">
+                <div className="ui-skeleton" style={{ height: 18, width: '36%' }} />
+                <div className="ui-skeleton" style={{ height: 220, width: '100%' }} />
+                <div className="ui-skeleton" style={{ height: 14, width: '78%' }} />
+                <div className="ui-skeleton" style={{ height: 14, width: '58%' }} />
               </div>
-            ) : (
-              <pre className="cours-text">{cours}</pre>
-            ))}
+            )}
+            {(fiche || cours) && (
+              <div
+                className="lib-reader-content"
+                key={fiche ? `${sel.path}:f` : `${sel.path}:c:${coursMode}`}
+              >
+                {fiche && <PaletteQuick />}
+                {fiche && onSendRefs && <BlockPicker fiche={fiche} path={sel.path} onSend={onSendRefs} />}
+                {fiche && <FitPreview innerRef={preview} title={fiche.meta.titre} />}
+                {cours && (coursMode === 'rendu' ? (
+                  <div className="cours-rendered-wrap">
+                    <CoursReaderControls
+                      fontStep={coursFontStep}
+                      onFontStep={setCoursFontStep}
+                      wikiActive={coursWikiActive}
+                      wikiCount={coursWikiCount}
+                      onToggleWiki={() => setCoursWikiOverride(!coursWikiActive)}
+                      maskMode={coursMaskMode}
+                      maskCount={coursMaskCount}
+                      onToggleMask={() => setCoursMaskMode((v) => !v)}
+                      onRevealAll={() => setAllSpoilersOpen(coursPreview.current, true)}
+                      onHideAll={() => setAllSpoilersOpen(coursPreview.current, false)}
+                    />
+                    <AnnotationPdfBar />
+                    <CoursToc entries={coursToc} containerRef={coursPreview} />
+                    <div ref={coursPreview} className="md-preview cours-reader-surface" data-font-step={coursFontStep} />
+                    <CoursReaderModal
+                      open={coursReaderOpen}
+                      title={coursMeta?.chapitre || selectedTitle}
+                      subtitle={sel.matiere}
+                      toc={coursToc}
+                      fontStep={coursFontStep}
+                      onFontStep={setCoursFontStep}
+                      wikiActive={coursWikiActive}
+                      wikiCount={coursWikiCount}
+                      onToggleWiki={() => setCoursWikiOverride(!coursWikiActive)}
+                      maskMode={coursMaskMode}
+                      maskCount={coursMaskCount}
+                      onToggleMask={() => setCoursMaskMode((v) => !v)}
+                      onRevealAll={() => setAllSpoilersOpen(coursModalPreview.current, true)}
+                      onHideAll={() => setAllSpoilersOpen(coursModalPreview.current, false)}
+                      previewRef={coursModalPreview}
+                      onClose={() => setCoursReaderOpen(false)}
+                    />
+                  </div>
+                ) : (
+                  <pre className="cours-text">{cours}</pre>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

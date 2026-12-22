@@ -1,6 +1,6 @@
 import { contrastRatio } from '../../theme/contrast';
 
-/** Couleurs de la charte des fiches : titres, sous-titres/pièges, logo + options dégradé, fond et texte. */
+/** Couleurs de la charte des fiches : titres, sous-titres/accents, logo + options dégradé, fond et texte. */
 export type FichePalette = {
   titre: string;
   sousTitre: string;
@@ -147,7 +147,7 @@ export function paletteWarnings(p: FichePalette): string[] {
   const texte = normalizeHex(p.texte) ?? '#000000';
   const checks: [string, string][] = [
     ['Les titres', p.titre],
-    ['Les sous-titres et les pièges', p.sousTitre],
+    ['Les sous-titres et accents', p.sousTitre],
   ];
   if (p.gradient && p.titreFin) checks.push(['La fin du dégradé des titres', p.titreFin]);
   for (const [nom, hex] of checks) {

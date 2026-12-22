@@ -26,6 +26,10 @@ export type Job = {
   dismissed?: boolean;
   /** Onglet où cette tâche est suivie (sinon celui de son type). */
   tab?: 'Générer' | 'Cours';
+  /** Dernières lignes lisibles reçues en streaming temps réel (ruban 3 lignes). */
+  streamLines?: string[];
+  /** Libellés optionnels des stations de la ligne de métro. */
+  stations?: string[];
 };
 
 type Snapshot = Partial<Record<JobKind, Job>>;
@@ -46,19 +50,27 @@ export const isRunning = (kind: JobKind): boolean => snapshot[kind]?.state === '
 export const isActive = (kind: JobKind): boolean => { const s = snapshot[kind]?.state; return s === 'running' || s === 'waiting'; };
 export const resetJobs = (): void => { put('generate', undefined); put('cours', undefined); put('remote', undefined); };
 
-export function startJob(kind: JobKind, o: { title: string; steps: number; message: string; ref?: string; tab?: 'Générer' | 'Cours' }): Job {
+export function startJob(kind: JobKind, o: { title: string; steps: number; message: string; ref?: string; tab?: 'Générer' | 'Cours'; stations?: string[] }): Job {
   const t = Date.now();
-  const job: Job = { kind, title: o.title, state: 'running', step: 0, steps: o.steps, message: o.message, startedAt: t, since: t, updatedAt: t, ref: o.ref, tab: o.tab };
+  const job: Job = { kind, title: o.title, state: 'running', step: 0, steps: o.steps, message: o.message, startedAt: t, since: t, updatedAt: t, ref: o.ref, tab: o.tab, stations: o.stations, streamLines: [] };
   put(kind, job);
   return job;
 }
 
-export function updateJob(kind: JobKind, patch: Partial<Pick<Job, 'step' | 'steps' | 'message' | 'state' | 'resumeAt' | 'ref'>>): void {
+export function updateJob(kind: JobKind, patch: Partial<Pick<Job, 'step' | 'steps' | 'message' | 'state' | 'resumeAt' | 'ref' | 'streamLines' | 'stations'>>): void {
   const cur = snapshot[kind];
   if (!cur) return;
   const t = Date.now();
   const moved = (patch.message !== undefined && patch.message !== cur.message) || (patch.step !== undefined && patch.step !== cur.step);
   put(kind, { ...cur, ...patch, updatedAt: t, since: moved ? t : cur.since, ...('resumeAt' in patch ? {} : { resumeAt: undefined }) });
+}
+
+export function updateJobStream(kind: JobKind, lines: string[]): void {
+  const cur = snapshot[kind];
+  if (!cur) return;
+  const prev = cur.streamLines ?? [];
+  if (prev.length === lines.length && prev.every((l, i) => l === lines[i])) return;
+  put(kind, { ...cur, streamLines: lines, updatedAt: Date.now() });
 }
 
 export function finishJob(kind: JobKind, o: { state: 'done' | 'error'; outcome: 'ok' | 'warn' | 'error'; message: string; problems?: Problem[]; ref?: string }): void {

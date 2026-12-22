@@ -102,7 +102,7 @@ describe('brouillons & Relire', () => {
     expect(ok.fiche?.meta.statut).toBe('a_verifier');
     expect(ok.id).toMatch(/^import-rolle-/);
     expect(draftFromJson('{"meta": ', 1000).problems[0].message).toContain('pas du JSON valide');
-    expect(draftFromJson('[{"type":"piege"}]').problems[0].message).toContain('pas une fiche');
+    expect(draftFromJson('[{"type":"definition"}]').problems[0].message).toContain('pas une fiche');
 
     const db = await openDb();
     await db.putDraft(ok);
@@ -128,6 +128,16 @@ describe('brouillons & Relire', () => {
     await db.putDraft(ok2);
     await act(async () => { root.render(<Review repo={null} db={db} draft={ok2} path={null} />); });
     expect(host.querySelector<HTMLInputElement>('.checklist input[type="checkbox"]')!.checked).toBe(false);
+
+    // Suppression directe d'un brouillon depuis Relire avec confirmation intégrée
+    const onDeleted = vi.fn();
+    await act(async () => { root.render(<Review repo={null} db={db} draft={ok2} path={null} onDeleted={onDeleted} />); });
+    const delBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Supprimer ce brouillon')!;
+    await act(async () => { delBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const confirmBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Confirmer la suppression')!;
+    await act(async () => { confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(await db.getDraft(ok2.id)).toBeUndefined();
+    expect(onDeleted).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -184,7 +194,7 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     const p = await props();
     act(() => root.render(<Generate {...p} />));
     expect(text()).toContain('Tour 2 sur 4 : envoi à Gemini (m)…');
-    expect(buttonByText('Génération en cours…')?.disabled).toBe(true);
+    expect(buttonByText('Génération…')?.disabled).toBe(true);
     expect(renderToStaticMarkup(<JobBar entree="Réglages" onGo={() => undefined} />)).toContain('Fiche : TVI');
     expect(renderToStaticMarkup(<JobBar entree="Générer" onGo={() => undefined} />)).toBe('');
     act(() => finishJob('generate', { state: 'done', outcome: 'ok', message: 'Brouillon prêt après 2 tours' }));
@@ -195,11 +205,51 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     const onRefsChange = vi.fn();
     const pRefs = await props(refs, onRefsChange);
     act(() => root.render(<Generate {...pRefs} />));
+    expect(text()).not.toContain('Reprendre un brief ou une fiche');
+    expect(text()).not.toContain('Aucun brouillon');
+    expect(host.querySelector('.actionbar')?.getAttribute('data-armed')).toBe('0');
+    const contenuToggle = buttonByText('Contenu & exemples')!;
+    expect(contenuToggle.getAttribute('aria-expanded')).toBe('false');
+    click(contenuToggle);
+    expect(contenuToggle.getAttribute('aria-expanded')).toBe('true');
+    const refsToggle = buttonByText('Références')!;
+    expect(refsToggle.getAttribute('aria-expanded')).toBe('true');
     click(host.querySelector('[aria-label="Retirer Théorème : TVI"]'));
     expect(onRefsChange.mock.calls[0][0].items[0].blocks).toHaveLength(1);
-    const select = host.querySelector<HTMLSelectElement>('select option[value="reprendre"]')!.parentElement as HTMLSelectElement;
-    act(() => { select.value = 'reprendre'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const reprendreBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.includes('Les reprendre'))!;
+    click(reprendreBtn);
     expect(onRefsChange.mock.calls.at(-1)?.[0].mode).toBe('reprendre');
+
+    // Sélecteur compact classique de matière (remplace le cadran radial)
+    const matiereGroup = [...host.querySelectorAll<HTMLElement>('.segbar-control')].find((el) =>
+      el.getAttribute('aria-label') === 'Matière',
+    )!;
+    expect(matiereGroup).toBeTruthy();
+    const physRadio = [...matiereGroup.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) =>
+      b.textContent?.includes('Physique'),
+    )!;
+    click(physRadio);
+    expect(physRadio.getAttribute('aria-checked')).toBe('true');
+
+    // Barre de progression métro parisien + ruban live 3 lignes
+    startJob('generate', { title: 'Circuit RC', steps: 4, message: 'Rédaction en cours…', stations: ['Rédaction', 'Reprise', 'Contrôle', 'Finalisation'] });
+    updateJob('generate', { step: 2, streamLines: ['Loi des mailles', 'u_R + u_C = E', 'tau = R * C'] });
+    act(() => root.render(<Generate {...pRefs} />));
+    expect(host.querySelectorAll('.metro-station')).toHaveLength(4);
+    expect(host.querySelectorAll('.metro-stream-line')).toHaveLength(3);
+    expect(text()).toContain('tau = R * C');
+    act(() => finishJob('generate', { state: 'done', outcome: 'ok', message: 'Terminé' }));
+    act(() => root.render(<Generate {...pRefs} />));
+
+    const sujetInput = [...host.querySelectorAll<HTMLInputElement>('input')].find((el) => el.labels?.[0]?.textContent?.includes('Sujet de la fiche'))!;
+    expect([...host.querySelectorAll<HTMLInputElement>('input')].some((el) => el.labels?.[0]?.textContent?.includes('Chapitre'))).toBe(false);
+    const setVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      setVal.call(sujetInput, 'Circuit RC');
+      sujetInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('.actionbar')?.getAttribute('data-armed')).toBe('1');
+    expect(host.querySelector('.cta-reticle')?.getAttribute('data-armed')).toBe('1');
 
     const onSend = vi.fn();
     act(() => root.render(<BlockPicker fiche={fiche} path="corpus/json/maths/c.json" onSend={onSend} />));
@@ -241,20 +291,18 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     expect(host.querySelector('button.libcard[data-slug="continuite-et-tvi-exemple"]')).not.toBeNull();
   });
 
-  it('Barre de navigation : une seule pastille rouge glisse latéralement sur l’onglet actif sans suivi au survol', async () => {
+  it('Barre de navigation : la pastille rouge suit le survol puis revient sur l’onglet actif et glisse au clic', async () => {
     const themeCss = readFileSync('src/theme/theme.css', 'utf8');
     const appleCss = readFileSync('src/theme/apple.css', 'utf8');
     expect(themeCss).not.toMatch(/\.nav\s+button\[aria-current="page"\]/);
     expect(themeCss).not.toMatch(/\.nav\s+button\s*\{/);
     expect(appleCss).toMatch(/\.nav\s+button\s*\{[^}]*background:\s*var\(--b\);\s*color:\s*var\(--f\);/s);
-    expect(appleCss).not.toContain('data-hovered');
-    expect(appleCss).not.toContain('data-hovering');
 
     const App = (await import('../src/App')).default;
     await act(async () => { root.render(<App />); });
     const nav = host.querySelector<HTMLElement>('nav.nav')!;
     const buttons = [...nav.querySelectorAll<HTMLButtonElement>('button')];
-    expect(buttons.length).toBe(6);
+    expect(buttons.length).toBe(4);
 
     buttons.forEach((btn, idx) => {
       Object.defineProperty(btn, 'offsetParent', { configurable: true, value: nav });
@@ -270,24 +318,85 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     expect(indicator.style.transform).toBe('translate3d(10px, 0, 0)');
     expect(indicator.style.width).toBe('80px');
 
-    // Survol d'un onglet inactif : la pastille reste sur l'onglet actif
+    // Survol d'un onglet inactif : la pastille rouge glisse vers lui, sans changer l'onglet actif
     await act(async () => {
       buttons[2].dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 250 }));
     });
-    expect(indicator.style.transform).toBe('translate3d(10px, 0, 0)');
+    expect(indicator.style.transform).toBe('translate3d(210px, 0, 0)');
+    expect(indicator.style.width).toBe('100px');
     expect(buttons[0].getAttribute('aria-current')).toBe('page');
 
-    // Clic sur le 3e onglet (Bibliothèque) : la pastille glisse latéralement vers lui
+    // Sortie du survol : la pastille revient sur l'onglet actif
+    await act(async () => {
+      nav.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(indicator.style.transform).toBe('translate3d(10px, 0, 0)');
+    expect(indicator.style.width).toBe('80px');
+
+    // Clic sur le 3e onglet (Khôlles & TD) : la pastille glisse latéralement vers lui
     await act(async () => { buttons[2].click(); });
     expect(buttons[2].getAttribute('aria-current')).toBe('page');
     expect(indicator.style.transform).toBe('translate3d(210px, 0, 0)');
     expect(indicator.style.width).toBe('100px');
+    expect(host.querySelector('main.screen')?.getAttribute('data-dir')).toBe('next');
 
-    // Clic sur le 4e onglet (Khôlles & TD) : la pastille glisse vers Khôlles & TD
+    // Clic sur le 4e onglet (Cours) : la pastille glisse vers Cours
     await act(async () => { buttons[3].click(); });
     expect(buttons[3].getAttribute('aria-current')).toBe('page');
     expect(indicator.style.transform).toBe('translate3d(310px, 0, 0)');
     expect(indicator.style.width).toBe('110px');
+    expect(host.querySelector('main.screen')?.getAttribute('data-dir')).toBe('next');
+
+    // Retour vers le 1er onglet (Générer) : transition inversée
+    await act(async () => { buttons[0].click(); });
+    expect(host.querySelector('main.screen')?.getAttribute('data-dir')).toBe('prev');
+
+    // Défilement vers le bas : la capsule flottante droite (.nav-dock) s'active et s'ouvre au survol
+    const dock = host.querySelector<HTMLElement>('nav.nav-dock')!;
+    expect(dock.getAttribute('data-active')).toBe('0');
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 180 });
+    await act(async () => { window.dispatchEvent(new Event('scroll')); });
+    expect(nav.getAttribute('data-compact')).toBe('1');
+    expect(dock.getAttribute('data-active')).toBe('1');
+    expect(dock.getAttribute('data-expanded')).toBe('0');
+    await act(async () => {
+      nav.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 40 }));
+      dock.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 700 }));
+    });
+    expect(nav.getAttribute('data-compact')).toBe('0');
+    expect(dock.getAttribute('data-expanded')).toBe('1');
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
+    await act(async () => { window.dispatchEvent(new Event('scroll')); });
+    expect(dock.getAttribute('data-active')).toBe('0');
+
+    // Barre segmentée (SegmentedField) : la pastille rouge suit le survol et revient à la sélection
+    const SegmentedField = (await import('../src/ui/SegmentedField')).default;
+    let current = 'PCSI';
+    const renderSeg = () => (
+      <SegmentedField
+        label="Niveau"
+        value={current}
+        options={[{ value: 'MPSI', label: 'MPSI' }, { value: 'PCSI', label: 'PCSI' }, { value: 'PTSI', label: 'PTSI' }]}
+        onChange={(v) => { current = v; root.render(renderSeg()); }}
+      />
+    );
+    await act(async () => { root.render(renderSeg()); });
+    const group = host.querySelector<HTMLElement>('.segbar-control')!;
+    const segBtns = [...group.querySelectorAll<HTMLButtonElement>('.segbar-btn')];
+    group.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 42, width: 300, height: 42, x: 0, y: 0, toJSON: () => ({}) });
+    segBtns.forEach((b, i) => {
+      b.getBoundingClientRect = () => ({ left: 4 + i * 80, right: 4 + i * 80 + 72, top: 4, bottom: 38, width: 72, height: 34, x: 4 + i * 80, y: 4, toJSON: () => ({}) });
+    });
+    await act(async () => { window.dispatchEvent(new Event('resize')); });
+    const segInd = group.querySelector<HTMLElement>('.segbar-indicator')!;
+    expect(group.getAttribute('data-measured')).toBe('1');
+    expect(segInd.style.transform).toBe('translate3d(84px, 4px, 0)');
+    await act(async () => { segBtns[2].dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+    expect(segInd.style.transform).toBe('translate3d(164px, 4px, 0)');
+    await act(async () => { group.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })); });
+    expect(segInd.style.transform).toBe('translate3d(84px, 4px, 0)');
+    await act(async () => { segBtns[0].click(); });
+    expect(segInd.style.transform).toBe('translate3d(4px, 4px, 0)');
   });
 });
 

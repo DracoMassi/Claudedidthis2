@@ -14,7 +14,7 @@ import { Notice, Section } from './kit';
 
 const CHAMPS: { key: 'titre' | 'sousTitre' | 'logo'; label: string }[] = [
   { key: 'titre', label: 'Titres' },
-  { key: 'sousTitre', label: 'Sous-titres et pièges' },
+  { key: 'sousTitre', label: 'Sous-titres et accents' },
   { key: 'logo', label: 'Logo' },
 ];
 
@@ -146,9 +146,9 @@ export default function FichePaletteSettings() {
           style={previewStyle}
         >
           <span className="pp-logo">sequentia</span>
-          <span className="pp-titre">Théorème de Rolle</span>
-          <span className="pp-sous">Énoncé et conséquences</span>
-          <span className="pp-piege">Piège : oublier l’hypothèse de dérivabilité.</span>
+          <span className="pp-titre">Thermodynamique</span>
+          <span className="pp-sous">Loi des gaz parfaits &amp; premier principe</span>
+          <span className="pp-accent">PV = nRT — P en Pa, V en m³, T en K</span>
         </div>
         {warnings.map((w) => <Notice key={w} kind="error">{w}</Notice>)}
         <div className="toolbar" style={{ marginTop: 16, marginBottom: 0 }}>

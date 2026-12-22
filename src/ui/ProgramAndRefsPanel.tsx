@@ -224,7 +224,7 @@ export type ProgramAndRefsController = ReturnType<typeof useProgramAndRefs>;
 export default function ProgramAndRefsPanel({
   ctrl,
   niveau,
-  compareLabel = 'Croise tes extraits de cours avec les manuels et le BO : corrige les hypothèses manquantes et ajoute les pièges classiques.',
+  compareLabel = 'Croise tes extraits de cours avec les manuels et le BO : corrige les hypothèses manquantes, les unités et les notations.',
 }: {
   ctrl: ProgramAndRefsController;
   niveau: string;

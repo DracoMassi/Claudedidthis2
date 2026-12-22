@@ -119,6 +119,199 @@ export function isValidRssUrl(raw: string): boolean {
 
 export type InlineBinaryFile = { name: string; mime: string; data: Uint8Array };
 
+export type RssMatch = {
+  item: RssItem;
+  score: number;
+  code: string;
+  isCorrection: boolean;
+};
+
+const RSS_CACHE_KEY = 'sequentia.rss.cache';
+const STOP_WORDS = new Set([
+  'de', 'du', 'des', 'la', 'le', 'les', 'et', 'en', 'au', 'aux', 'un', 'une', 'sur', 'pour', 'par', 'dans', 'pdf', 'a',
+]);
+
+/** Détecte si un titre correspond à un corrigé ou une correction. */
+export function isCorrectionTitle(text: string): boolean {
+  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return /\b(correction|corrige|corr|solution|solutions)\b/.test(norm);
+}
+
+/** Extrait un code court de document CPGE (ex: T01, TD8, DS03, DM4, K12, C05). */
+export function extractDocCode(text: string): string {
+  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  const m = norm.match(/\b(TD|TP|DS|DM|DL|KH|K|T|C|CH|EX)\s*0*(\d{1,3})\b/);
+  if (!m) return '';
+  return `${m[1]}${Number(m[2])}`;
+}
+
+/** Normalise un nom de document (accents, années scolaires, ponctuation, mots de correction). */
+export function normalizeDocKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\.pdf$/i, '')
+    .replace(/\b20\d{2}\s*[-–/]\s*20\d{2}\b/g, ' ')
+    .replace(/\b(correction|corrige|solution|solutions)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function docTokens(text: string): string[] {
+  return normalizeDocKey(text)
+    .split(' ')
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+/** Classe les éléments RSS correspondant à un nom copié (ex. depuis Cahier de Prépa). */
+export function matchRssItems(query: string, items: RssItem[], limit = 6): RssMatch[] {
+  const qNorm = normalizeDocKey(query);
+  if (!qNorm) return [];
+  const qCode = extractDocCode(query);
+  const qCorr = isCorrectionTitle(query);
+  const qTokens = docTokens(query);
+
+  const scored: RssMatch[] = [];
+  for (const item of items) {
+    const iCode = extractDocCode(item.title);
+    const iCorr = isCorrectionTitle(item.title);
+    const iNorm = normalizeDocKey(`${item.title} ${item.description}`);
+    const iTitleNorm = normalizeDocKey(item.title);
+    const iTokens = new Set(docTokens(`${item.title} ${item.description}`));
+
+    let score = 0;
+    if (qCode && iCode && qCode === iCode) score += 60;
+    if (iTitleNorm === qNorm) score += 50;
+    else if (iTitleNorm.includes(qNorm) || (qNorm.length >= 6 && qNorm.includes(iTitleNorm))) score += 32;
+    else if (iNorm.includes(qNorm)) score += 18;
+
+    if (qTokens.length > 0) {
+      let hits = 0;
+      for (const tok of qTokens) {
+        if (iTokens.has(tok)) hits += 1;
+        else if (tok.length >= 4 && iTitleNorm.includes(tok)) hits += 0.7;
+      }
+      score += Math.round((hits / qTokens.length) * 40);
+    }
+
+    if (score <= 0) continue;
+    if (qCorr === iCorr) score += 12;
+    else score -= 6;
+
+    if (score >= 22) {
+      scored.push({ item, score, code: iCode, isCorrection: iCorr });
+    }
+  }
+
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+/** Retrouve le binôme énoncé <-> correction correspondant à un document RSS donné. */
+export function findPairedRssItem(target: RssItem, items: RssItem[]): RssItem | null {
+  const tCode = extractDocCode(target.title);
+  const tCorr = isCorrectionTitle(target.title);
+  const tNorm = normalizeDocKey(target.title);
+  const tTokens = docTokens(target.title);
+
+  let best: { item: RssItem; score: number } | null = null;
+  for (const cand of items) {
+    if (cand === target || cand.title === target.title) continue;
+    if (isCorrectionTitle(cand.title) === tCorr) continue;
+    const cCode = extractDocCode(cand.title);
+    const cNorm = normalizeDocKey(cand.title);
+    let score = 0;
+    if (tCode && cCode && tCode === cCode) score += 70;
+    if (cNorm && tNorm && (cNorm === tNorm || cNorm.includes(tNorm) || tNorm.includes(cNorm))) score += 40;
+    if (tTokens.length > 0) {
+      const cSet = new Set(docTokens(cand.title));
+      let hits = 0;
+      for (const tok of tTokens) if (cSet.has(tok)) hits += 1;
+      score += Math.round((hits / tTokens.length) * 30);
+    }
+    if (score >= 55 && (!best || score > best.score)) {
+      best = { item: cand, score };
+    }
+  }
+  return best?.item ?? null;
+}
+
+const RSS_CACHE_TIME_KEY = 'sequentia.rss.cache.at';
+
+export function loadCachedRssXml(): string {
+  try {
+    return localStorage.getItem(RSS_CACHE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function loadCachedRssTime(): number | null {
+  try {
+    const raw = localStorage.getItem(RSS_CACHE_TIME_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedRssXml(xml: string, at: number = Date.now()): void {
+  try {
+    localStorage.setItem(RSS_CACHE_KEY, xml);
+    if (xml.trim()) localStorage.setItem(RSS_CACHE_TIME_KEY, String(at));
+  } catch {
+    // Stockage plein ou bloqué : on continue en mémoire.
+  }
+}
+
+export function formatRssAge(ts: number | null): string {
+  if (!ts) return 'Flux RSS non actualisé';
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  if (diffMin < 1) return 'RSS actualisé à l’instant';
+  if (diffMin < 60) return `RSS il y a ${diffMin} min`;
+  const diffH = Math.round(diffMin / 60);
+  if (diffH < 24) return `RSS il y a ${diffH} h`;
+  const diffD = Math.round(diffH / 24);
+  return `RSS il y a ${diffD} j`;
+}
+
+export async function refreshRssCache(url: string): Promise<{ ok: boolean; count: number; updatedAt?: number; error?: string }> {
+  const clean = url.trim();
+  if (!isValidRssUrl(clean)) return { ok: false, count: 0, error: 'URL RSS invalide ou absente.' };
+  try {
+    const res = await fetch(clean);
+    if (!res.ok) return { ok: false, count: 0, error: `Serveur RSS indisponible (${res.status}).` };
+    const xml = await res.text();
+    const items = parseRssXml(xml);
+    if (!items.length) return { ok: false, count: 0, error: 'Aucun document détecté dans le flux.' };
+    const now = Date.now();
+    saveCachedRssXml(xml, now);
+    return { ok: true, count: items.length, updatedAt: now };
+  } catch {
+    return { ok: false, count: 0, error: 'Lecture directe bloquée (CORS) : colle le XML dans Khôlles & TD.' };
+  }
+}
+
+/** Tente de télécharger un PDF directement en mémoire si le serveur distant autorise CORS. */
+export async function fetchRssPdfAsFile(url: string, title: string): Promise<InlineBinaryFile | null> {
+  if (!isValidRssUrl(url)) return null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = new Uint8Array(await res.arrayBuffer());
+    const ct = (res.headers.get('content-type') ?? '').toLowerCase();
+    const isPdfMagic = data.byteLength >= 4 && data[0] === 0x25 && data[1] === 0x50 && data[2] === 0x44 && data[3] === 0x46;
+    if (!isPdfMagic && !ct.includes('pdf')) return null;
+    const cleanName = title.replace(/[^\w\sÀ-ÿ-]/g, '').trim().slice(0, 64) || 'document';
+    return { name: `${cleanName}.pdf`, mime: 'application/pdf', data };
+  } catch {
+    return null;
+  }
+}
+
 function cleanMd(raw: string): string {
   return raw.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
 }

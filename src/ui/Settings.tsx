@@ -5,6 +5,7 @@ import FicheExpertSettings from './FicheExpertSettings';
 import FichePaletteSettings from './FichePaletteSettings';
 import FicheTypoSettings from './FicheTypoSettings';
 import GoogleSignInButton from './GoogleSignInButton';
+import LayoutSettings from './LayoutSettings';
 import PWAInstallButton from './PWAInstallButton';
 import ThemeSettings from './ThemeSettings';
 import AbbreviationBanner from './AbbreviationBanner';
@@ -12,6 +13,7 @@ import AnnotationPdfBar from './AnnotationPdfBar';
 import { AVAILABLE_GEMINI_MODELS, GEMINI_TASK_LIST } from '../lib/gemini/router';
 import { Notice, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
+import SlidingGroup from './SlidingGroup';
 import { useDriveAuth } from './useDriveAuth';
 import { inspectDriveBackup, restoreBackupFromDrive, syncBackupToDrive } from '../lib/drive/sync';
 import {
@@ -57,6 +59,21 @@ type PendingDriveConfirm =
   | { kind: 'save_backup'; folderId: string; folderName: string; existingFileId?: string };
 
 type SettingsGroup = 'all' | 'compte' | 'partage' | 'apparence' | 'avance';
+
+const SETTINGS_GROUP_OPTIONS = [
+  { value: 'all', label: 'Tout' },
+  { value: 'compte', label: 'Clés & Google' },
+  { value: 'partage', label: 'Partage & Sauvegarde' },
+  { value: 'apparence', label: 'Apparence & PDF' },
+  { value: 'avance', label: 'Modèle & Avancé' },
+] as const;
+
+const PDF_STYLE_OPTIONS = [
+  { value: 'auto', label: 'Auto selon matière' },
+  { value: 'serif', label: 'Classique serif' },
+  { value: 'sans', label: 'Net sans-serif' },
+  { value: 'hybride', label: 'Hybride sobre' },
+] as const;
 
 export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
   const [group, setGroup] = useState<SettingsGroup>('all');
@@ -348,31 +365,18 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
   const showGroup = (g: Exclude<SettingsGroup, 'all'>) => group === 'all' || group === g;
 
   return (
-    <>
+    <div className="settings-shell">
       <div className="settings-subnav">
-        <div className="segmented" role="tablist" aria-label="Catégories de réglages">
-          {([
-            ['all', 'Tout'],
-            ['compte', 'Clés & Google'],
-            ['partage', 'Partage & Sauvegarde'],
-            ['apparence', 'Apparence & PDF'],
-            ['avance', 'Modèle & Avancé'],
-          ] as const).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={group === id}
-              aria-pressed={group === id}
-              onClick={() => setGroup(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <SlidingGroup
+          ariaLabel="Catégories de réglages"
+          value={group}
+          options={SETTINGS_GROUP_OPTIONS}
+          onChange={(v) => setGroup(v as SettingsGroup)}
+          className="settings-subnav-tabs"
+        />
       </div>
 
-      <div className="card" hidden={!showGroup('compte')}>
+      <div className="card settings-card" hidden={!showGroup('compte')}>
         <Section
           title="Clé Gemini"
           hint="Chaque utilisateur utilise sa propre clé Gemini gratuite (Google AI Studio). Elle reste uniquement dans ce navigateur, sans jamais être partagée."
@@ -466,7 +470,7 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
         </Section>
       </div>
 
-      <div className="card" hidden={!showGroup('partage')}>
+      <div className="card settings-card" hidden={!showGroup('partage')}>
         <Section
           title="Partager l’application à un ami"
           hint="Envoie le lien de Séquentia : ton ami utilisera son propre espace privé sur son appareil avec sa propre clé Gemini, sans accéder à tes cours ni à tes clés."
@@ -550,29 +554,19 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
         </Section>
       </div>
 
-      <div hidden={!showGroup('apparence')}>
-        <div className="card">
+      <div className="settings-group-wrap" hidden={!showGroup('apparence')}>
+        <div className="card settings-card">
           <Section
             title="Mise en page des PDF de cours"
             hint="Choisis la famille typographique appliquée lors de l’export PDF et de l’impression des cours."
           >
-            <div className="segmented" role="group" aria-label="Style typographique des PDF de cours">
-              {([
-                ['auto', 'Auto selon matière'],
-                ['serif', 'Classique serif (Source Serif 4)'],
-                ['sans', 'Net sans-serif (IBM Plex Sans)'],
-                ['hybride', 'Hybride sobre'],
-              ] as [CoursPdfStyle, string][]).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={(s.coursPdfStyle ?? 'auto') === id}
-                  onClick={() => set('coursPdfStyle', id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SlidingGroup
+              ariaLabel="Style typographique des PDF de cours"
+              value={s.coursPdfStyle ?? 'auto'}
+              options={PDF_STYLE_OPTIONS}
+              onChange={(v) => set('coursPdfStyle', v as CoursPdfStyle)}
+              className="settings-pdf-tabs"
+            />
             <div style={{ marginTop: 12 }}>
               <AnnotationPdfBar />
             </div>
@@ -581,6 +575,7 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
         <details className="settings-fold" open={group === 'apparence'}>
           <summary className="card settings-fold-summary">Thème de l’interface, couleurs &amp; typographie des fiches (Studio Expert)</summary>
           <div className="settings-fold-body">
+            <LayoutSettings />
             <ThemeSettings />
             <FichePaletteSettings />
             <FicheTypoSettings />
@@ -589,7 +584,7 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
         </details>
       </div>
 
-      <div className="card" hidden={!showGroup('avance')}>
+      <div className="card settings-card" hidden={!showGroup('avance')}>
         <details className="settings-fold-inner" open={group === 'avance'}>
           <summary className="settings-fold-title">Modèle Gemini, limites de quota &amp; dépôt GitHub</summary>
           <div style={{ marginTop: 12 }}>
@@ -599,26 +594,15 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
                 {text('modelSecours', 'Modèle de secours (optionnel)')}
               </div>
               <ModelSwitch />
-              <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+              <div className="settings-router-list">
                 {GEMINI_TASK_LIST.map((t) => (
-                  <div
-                    key={t.id}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'minmax(160px, 1fr) minmax(200px, 1fr)',
-                      gap: 8,
-                      alignItems: 'center',
-                      padding: '8px 10px',
-                      borderRadius: 10,
-                      background: 'rgba(128,128,128,0.06)',
-                      fontSize: 13,
-                    }}
-                  >
+                  <div key={t.id} className="settings-router-row">
                     <div>
                       <b>{t.label}</b>
-                      <div className="muted" style={{ fontSize: 11.5 }}>{t.reason}</div>
+                      <div className="muted settings-router-reason">{t.reason}</div>
                     </div>
                     <select
+                      className="settings-router-select"
                       aria-label={`Modèle pour ${t.label}`}
                       value={s.geminiTaskModels?.[t.id] ?? ''}
                       onChange={(e) => {
@@ -627,7 +611,6 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
                         else delete next[t.id];
                         set('geminiTaskModels', next);
                       }}
-                      style={{ padding: '6px 9px', borderRadius: 8, border: '1px solid rgba(128,128,128,0.28)' }}
                     >
                       <option value="">Recommandé ({t.recommendedModel})</option>
                       {AVAILABLE_GEMINI_MODELS.map((m) => (
@@ -735,6 +718,6 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

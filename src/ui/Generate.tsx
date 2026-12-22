@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   loadLastClassification,
   MATIERE_OPTIONS,
@@ -20,45 +20,60 @@ import { exportDraft, type Db, type Draft } from '../lib/storage/db';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import type { Brief, FicheDensite } from '../lib/types';
 import { AttemptLog } from './status';
-import { TextArea, SelectField, TextField } from './Field';
+import { TextArea, TextField } from './Field';
 import { FxButton } from './fx';
 import { useCorpus } from './hooks';
+import {
+  Books,
+  CaretRight,
+  CloudArrowUp,
+  Desktop,
+  FileText,
+  Graph,
+  SlidersHorizontal,
+  Stack,
+  UploadSimple,
+} from './icons';
 import LiveProgress from './LiveProgress';
+import { loadCachedRssXml, matchRssItems, parseRssXml } from '../lib/cours/kholle';
+import { getMatiereMeta } from './icons';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
 import { cancelRemote, generateSpec, sendRemote } from './remoteJob';
 import { runGenerate } from './runGenerate';
+import SegmentedField from './SegmentedField';
 import { useJob } from './useJobs';
-import { Empty, Notice, Quota, Section } from './kit';
+import { capitalizeFirst, Notice, Quota, Section } from './kit';
 
 type Props = {
   repo: GithubRepo | null; db: Db | null; initialBrief?: Brief | null; onOpenDraft: (d: Draft) => void;
   /** Blocs de la bibliothèque mis de côté pour cette génération (gérés par l'App : la Bibliothèque peut en ajouter). */
   refs: RefSet; onRefsChange: (r: RefSet) => void; onGoLibrary: () => void;
+  onDraftsChange?: () => void;
   refreshSignal?: number;
 };
 
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
-const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', densite: 'standard' as FicheDensite, sourceCours: [] as string[], contenu: '', pieges: '', exemples: '', nbQcm: 2, exclure: '', consignes: '', schemas: 'auto' };
+const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', densite: 'standard' as FicheDensite, sourceCours: [] as string[], contenu: '', exemples: '', exclure: '', consignes: '', schemas: 'auto' };
 type Form = typeof EMPTY;
 
 const makeInitialForm = (): Form => ({ ...EMPTY, ...loadLastClassification() });
 
 const toBrief = (f: Form): Brief => ({
-  id: slugify(f.sujet) || 'brouillon', matiere: f.matiere, niveau: f.niveau, chapitre: f.chapitre, sujet: f.sujet,
+  id: slugify(f.sujet) || 'brouillon', matiere: f.matiere, niveau: f.niveau, chapitre: f.chapitre.trim() || f.sujet.trim(), sujet: f.sujet,
   format: f.format === 'post' ? 'post' : 'fiche',
   densite: f.densite === 'exhaustif' || f.densite === 'synthese' ? f.densite : 'standard',
   ...(f.sourceCours.length ? { source_cours: f.sourceCours } : {}),
-  contenu_obligatoire: lines(f.contenu), pieges: lines(f.pieges),
-  exemples: lines(f.exemples), nb_qcm: f.nbQcm, exclure: lines(f.exclure), ...(f.consignes ? { consignes: f.consignes } : {}),
+  contenu_obligatoire: lines(f.contenu),
+  exemples: lines(f.exemples), exclure: lines(f.exclure), ...(f.consignes ? { consignes: f.consignes } : {}),
   schemas: f.schemas === 'oui' || f.schemas === 'non' ? f.schemas : 'auto',
 });
 const fromBrief = (b: Brief): Form => ({
   matiere: b.matiere, niveau: b.niveau, chapitre: b.chapitre, sujet: b.sujet, format: b.format ?? 'fiche',
   densite: b.densite ?? 'standard', sourceCours: b.source_cours ?? [],
-  contenu: (b.contenu_obligatoire ?? []).join('\n'), pieges: (b.pieges ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
-  nbQcm: b.nb_qcm ?? 2, exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
+  contenu: (b.contenu_obligatoire ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
+  exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
 });
 
 export function downloadText(name: string, text: string): void {
@@ -69,18 +84,89 @@ export function downloadText(name: string, text: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary, refreshSignal }: Props) {
+function HudDrawer({
+  title,
+  meta,
+  hasData,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  meta?: string;
+  hasData?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const panelId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      const t = window.setTimeout(() => {
+        const el = rootRef.current;
+        if (el && typeof el.scrollIntoView === 'function') {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }, 190);
+      wasOpenRef.current = open;
+      return () => window.clearTimeout(t);
+    }
+    wasOpenRef.current = open;
+    return undefined;
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="hud-drawer">
+      <button
+        type="button"
+        className="hud-toggle"
+        aria-expanded={open}
+        aria-controls={panelId}
+        data-has-data={hasData ? '1' : '0'}
+        onClick={onToggle}
+      >
+        <span className="hud-toggle-left">
+          <span className="hud-toggle-title">{title}</span>
+          {meta && <span className="hud-toggle-meta">{meta}</span>}
+        </span>
+        <CaretRight weight="fill" size={14} aria-hidden="true" className="hud-chevron icon-neon-hover" />
+      </button>
+      <div id={panelId} className="hud-collapse" data-open={open ? '1' : '0'} aria-hidden={!open}>
+        <div className="hud-collapse-inner">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary, onDraftsChange, refreshSignal }: Props) {
   const corpus = useCorpus(db, repo);
   const [f, setF] = useState<Form>(makeInitialForm);
   const [msg, setMsg] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [confirmClearDrafts, setConfirmClearDrafts] = useState(false);
   const [used, setUsed] = useState('');
   const [pasteJson, setPasteJson] = useState('');
   const [subjectCourses, setSubjectCourses] = useState<LibraryItem[]>([]);
   const [courseSizes, setCourseSizes] = useState<Record<string, number>>({});
+  const [rssQuery, setRssQuery] = useState('');
+  const [openPanels, setOpenPanels] = useState({
+    cours: false,
+    contenu: false,
+    programme: false,
+    refs: countBlocks(refs) > 0,
+    options: false,
+  });
   const refsEl = useRef<HTMLDivElement>(null);
   const draftsEl = useRef<HTMLHeadingElement>(null);
   const prevCount = useRef(countBlocks(refs));
+
+  const togglePanel = (key: keyof typeof openPanels) => {
+    setOpenPanels((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const programCtrl = useProgramAndRefs({
     db,
@@ -114,7 +200,17 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     setUsed(`${u.day}/${u.limit}`);
   }, [db]);
   useEffect(() => { void refresh(); }, [refresh, job?.state, rMine?.state, refreshSignal]);
-  useEffect(() => { if (initialBrief) setF(fromBrief(initialBrief)); }, [initialBrief]);
+  useEffect(() => {
+    if (!initialBrief) return;
+    const next = fromBrief(initialBrief);
+    setF(next);
+    setOpenPanels((prev) => ({
+      ...prev,
+      cours: prev.cours || next.sourceCours.length > 0 || next.densite === 'exhaustif',
+      contenu: prev.contenu || !!(next.contenu.trim() || next.exemples.trim()),
+      options: prev.options || !!(next.exclure.trim() || next.consignes.trim() || next.schemas !== 'auto'),
+    }));
+  }, [initialBrief]);
   useEffect(() => {
     let alive = true;
     if (!corpus || !db) { setSubjectCourses([]); setCourseSizes({}); return; }
@@ -137,9 +233,17 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   }, [corpus, db, f.matiere, refreshSignal]);
   useEffect(() => {
     const n = countBlocks(refs);
-    if (n > prevCount.current) refsEl.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    if (n > prevCount.current) {
+      setOpenPanels((prev) => ({ ...prev, refs: true }));
+      refsEl.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
     prevCount.current = n;
   }, [refs]);
+  useEffect(() => {
+    if (f.densite === 'exhaustif' && subjectCourses.length > 0) {
+      setOpenPanels((prev) => ({ ...prev, cours: true }));
+    }
+  }, [f.densite, subjectCourses.length]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
   const toggleSourceCourse = (path: string) => {
@@ -161,11 +265,19 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
       try {
         const ref = refFromJson(text, file.name.replace(/\.json$/i, ''));
         onRefsChange(mergeRef(refs, ref));
+        setOpenPanels((prev) => ({ ...prev, refs: true }));
         setMsg(`${ref.blocks.length} bloc${ref.blocks.length > 1 ? 's' : ''} ajouté${ref.blocks.length > 1 ? 's' : ''} aux références`);
       } catch (e) { setMsg((e as Error).message); }
       return;
     }
-    setF(fromBrief(data as Brief)); setMsg('');
+    const next = fromBrief(data as Brief);
+    setF(next);
+    setOpenPanels((prev) => ({
+      ...prev,
+      contenu: !!(next.contenu.trim() || next.exemples.trim()),
+      options: !!(next.exclure.trim() || next.consignes.trim() || next.schemas !== 'auto'),
+    }));
+    setMsg('');
   };
 
   const addPasted = () => {
@@ -173,6 +285,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
       const ref = refFromJson(pasteJson);
       onRefsChange(mergeRef(refs, ref));
       setPasteJson('');
+      setOpenPanels((prev) => ({ ...prev, refs: true }));
       setMsg(`${ref.blocks.length} bloc${ref.blocks.length > 1 ? 's' : ''} ajouté${ref.blocks.length > 1 ? 's' : ''} aux références`);
     } catch (e) { setMsg((e as Error).message); }
   };
@@ -183,6 +296,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     const d = draftFromJson(text);
     await db.putDraft(d);
     await refresh();
+    onDraftsChange?.();
     setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'Contenu enregistré comme brouillon incomplet : corrige-le dans Relire');
   };
 
@@ -191,11 +305,15 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     const useRemote = canRemote && remote;
     if (!useRemote && !s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
     if (!db || !corpus) { setMsg('La base locale est en cours de chargement, réessaie dans un instant.'); return; }
-    if (!f.sujet.trim() || !f.chapitre.trim()) { setMsg('Renseigne au moins le chapitre et le sujet'); return; }
+    const cleanSujet = capitalizeFirst(f.sujet);
+    if (!cleanSujet) { setMsg('Renseigne le sujet de la fiche'); return; }
+    const cleanChap = f.chapitre.trim() ? capitalizeFirst(f.chapitre) : cleanSujet;
+    const normalizedForm = { ...f, chapitre: cleanChap, sujet: cleanSujet };
+    if (cleanSujet !== f.sujet) setF((x) => ({ ...x, sujet: cleanSujet }));
     if (useRemote && repo) {
       if (isActive('remote')) { setMsg('Une tâche GitHub est déjà en cours'); return; }
       setMsg('');
-      void sendRemote({ repo, db, spec: generateSpec(toBrief(f), refs) });
+      void sendRemote({ repo, db, spec: generateSpec(toBrief(normalizedForm), refs) });
       return;
     }
     if (isRunning('generate')) { setMsg('Une génération est déjà en cours'); return; }
@@ -203,7 +321,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     void runGenerate({
       repo: corpus,
       db,
-      brief: toBrief(f),
+      brief: toBrief(normalizedForm),
       refs,
       programEntries: programCtrl.selectedProgramEntries,
       referenceSelections: programCtrl.activeReferenceSelections,
@@ -211,164 +329,346 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     });
   };
 
-  const pret = f.sujet.trim() && f.chapitre.trim();
+  const pret = Boolean(f.sujet.trim());
   const nRefs = countBlocks(refs);
+  const nContenu = lines(f.contenu).length;
+  const nExemples = lines(f.exemples).length;
+  const nProg = programCtrl.selectedProgramEntries.length;
+  const nDocs = programCtrl.activeReferenceSelections.length;
+  const nOptionsChanged = (lines(f.exclure).length > 0 ? 1 : 0) + (f.consignes.trim() ? 1 : 0) + (f.schemas !== 'auto' ? 1 : 0);
+
+  const contenuMeta = [
+    nContenu > 0 ? `${nContenu} point${nContenu > 1 ? 's' : ''}` : '',
+    nExemples > 0 ? `${nExemples} exemple${nExemples > 1 ? 's' : ''}` : '',
+  ].filter(Boolean).join(' · ') || 'Optionnel';
+
+  const progMeta = [
+    nProg > 0 ? `${nProg} chap. BO` : '',
+    nDocs > 0 ? `${nDocs} manuel${nDocs > 1 ? 's' : ''}` : '',
+  ].filter(Boolean).join(' · ') || (f.niveau === 'mpsi' ? 'BO disponible' : 'Manuels PDF');
+
+  const refsMeta = nRefs > 0 ? `${nRefs} bloc${nRefs > 1 ? 's' : ''}` : 'Aucun bloc';
+  const optionsMeta = nOptionsChanged > 0 ? `${nOptionsChanged} réglage${nOptionsChanged > 1 ? 's' : ''} actif${nOptionsChanged > 1 ? 's' : ''}` : 'Par défaut';
+
   const notice = msg || finished?.message || '';
   const noticeKind = msg ? (/aux références|Brouillon ajouté|ajouté|ciblées/i.test(msg) ? 'ok' as const : 'info' as const) : finished?.outcome === 'ok' ? 'ok' as const : 'error' as const;
 
-  const selectedCoursesChars = (f.sourceCours.length ? f.sourceCours : subjectCourses.map((c) => c.path))
-    .reduce((acc, p) => acc + (courseSizes[p] ?? 0), 0);
+  const rssMatches = (() => {
+    const q = rssQuery.trim();
+    if (q.length < 2) return [];
+    const xml = loadCachedRssXml();
+    if (!xml) return [];
+    return matchRssItems(q, parseRssXml(xml), 4);
+  })();
 
   return (
-    <div>
-      {drafts.length > 0 && (
-        <Notice
-          kind="info"
-          action={(
-            <div className="toolbar" style={{ marginBottom: 0 }}>
-              <button type="button" className="btn" onClick={() => onOpenDraft(drafts[0])}>
-                Relire le dernier
-              </button>
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => draftsEl.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
-              >
-                Voir ({drafts.length})
-              </button>
+    <div
+      className="gen-shell"
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && pret && !busy) {
+          e.preventDefault();
+          void run();
+        }
+      }}
+    >
+      <div className="card gen-core">
+        <Section>
+          <div className="gen-prompt-single">
+            <TextField
+              label="Sujet de la fiche"
+              required
+              value={f.sujet}
+              autoTypeSamples={[
+                'Continuité et dérivabilité',
+                'Théorème des valeurs intermédiaires',
+                'Oscillateur harmonique amorti',
+                'Algèbre linéaire',
+                'Premier principe de la thermodynamique',
+              ]}
+              onChange={(e) => set('sujet', e.target.value)}
+              onBlur={() => { if (f.sujet.trim()) set('sujet', capitalizeFirst(f.sujet)); }}
+            />
+          </div>
+          <SegmentedField
+            label="Matière"
+            value={f.matiere}
+            primaryCount={6}
+            options={withCurrentOption(MATIERE_OPTIONS, f.matiere).map((o) => {
+              const meta = getMatiereMeta(o.value);
+              const Icon = meta.icon;
+              return {
+                value: o.value,
+                label: o.label,
+                shortLabel: meta.shortLabel,
+                icon: <Icon weight="regular" size={13} aria-hidden="true" />,
+              };
+            })}
+            onChange={(val) => {
+              setF((x) => ({ ...x, matiere: val, sourceCours: [] }));
+              saveLastClassification({ matiere: val });
+              programCtrl.setManualProgIds(null);
+            }}
+          />
+          <SegmentedField
+            label="Niveau"
+            value={f.niveau}
+            primaryCount={6}
+            options={withCurrentOption(NIVEAU_OPTIONS, f.niveau)}
+            onChange={(val) => {
+              set('niveau', val);
+              saveLastClassification({ niveau: val });
+              programCtrl.setManualProgIds(null);
+            }}
+          />
+          <div className="seg-row-grid">
+            <SegmentedField
+              label="Format"
+              value={f.format}
+              options={[
+                { value: 'fiche', label: 'Fiche A4', icon: <FileText weight="regular" size={14} aria-hidden="true" /> },
+                { value: 'post', label: 'Post 4:5', icon: <Stack weight="regular" size={14} aria-hidden="true" /> },
+              ]}
+              onChange={(val) => set('format', val)}
+            />
+            <div
+              className="motion-slot"
+              data-ui="motion-slot"
+              data-open={f.format !== 'post' ? '1' : '0'}
+              aria-hidden={f.format === 'post'}
+            >
+              <div className="motion-slot-inner">
+                <SegmentedField
+                  label="Densité de la fiche"
+                  value={f.densite}
+                  options={[
+                    { value: 'synthese', label: 'Synthèse rapide (1–2 pages)', shortLabel: 'Synthèse' },
+                    { value: 'standard', label: 'Standard (équilibrée)', shortLabel: 'Standard' },
+                    { value: 'exhaustif', label: 'Fiche exhaustive (tout le cours)', shortLabel: 'Exhaustive' },
+                  ]}
+                  onChange={(val) => set('densite', val as FicheDensite)}
+                />
+              </div>
             </div>
-          )}
-        >
-          <strong>{drafts.length} brouillon{drafts.length > 1 ? 's' : ''} prêt{drafts.length > 1 ? 's' : ''} à relire</strong>
-          {' '}({drafts[0].fiche?.meta.titre ?? drafts[0].id})
-        </Notice>
-      )}
-      <div className="card">
-        <label className="drop">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
-          <div><b>Reprendre un brief ou une fiche</b><span>Un brief .json remplit le formulaire ; une fiche ou des blocs deviennent des références</span></div>
-          <input type="file" accept="application/json,.json" onChange={(e) => { void importJson(e.target.files?.[0]); e.target.value = ''; }} />
-        </label>
+          </div>
+        </Section>
 
-        <Section title="Le sujet" hint="Ces deux champs sont obligatoires.">
-          <div className="grid3">
-            <SelectField label="Matière" value={f.matiere} onChange={(e) => { setF((x) => ({ ...x, matiere: e.target.value, sourceCours: [] })); saveLastClassification({ matiere: e.target.value }); programCtrl.setManualProgIds(null); }}>{withCurrentOption(MATIERE_OPTIONS, f.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
-            <SelectField label="Niveau" value={f.niveau} onChange={(e) => { set('niveau', e.target.value); saveLastClassification({ niveau: e.target.value }); programCtrl.setManualProgIds(null); }}>{withCurrentOption(NIVEAU_OPTIONS, f.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
-            <SelectField label="Format" value={f.format} onChange={(e) => set('format', e.target.value)}><option value="fiche">Fiche A4</option><option value="post">Post 4:5</option></SelectField>
-          </div>
-          {f.format !== 'post' && (
-            <SelectField label="Densité de la fiche" value={f.densite} onChange={(e) => set('densite', e.target.value as FicheDensite)}>
-              <option value="standard">Standard (équilibrée)</option>
-              <option value="exhaustif">Fiche exhaustive (tout le cours, sans limite de pages A4)</option>
-              <option value="synthese">Synthèse rapide (1–2 pages)</option>
-            </SelectField>
-          )}
-          <div className="grid2">
-            <TextField label="Chapitre" required value={f.chapitre} onChange={(e) => set('chapitre', e.target.value)} />
-            <TextField label="Sujet de la fiche" required value={f.sujet} onChange={(e) => set('sujet', e.target.value)} />
-          </div>
-          {subjectCourses.length > 0 && (
-            <details className="adv" open={f.sourceCours.length > 0 || f.densite === 'exhaustif'}>
-              <summary>
-                Cours scannés à inclure ({f.sourceCours.length ? `${f.sourceCours.length} ciblé${f.sourceCours.length > 1 ? 's' : ''}` : `${subjectCourses.length} disponibles`})
-              </summary>
-              <p className="muted" style={{ margin: '0 0 8px' }}>
-                {f.densite === 'exhaustif' && selectedCoursesChars > 0
-                  ? `Mode exhaustif sans plafond : ~${Math.max(1, Math.round(selectedCoursesChars / 1000))}k caractères seront couverts intégralement (${f.sourceCours.length ? `${f.sourceCours.length} cours ciblé(s)` : 'cours de la matière'}), en plusieurs passes automatiques si le cours est long.`
-                  : 'Par défaut les sections proches du sujet sont extraites automatiquement. Coche un cours complet pour couvrir son intégralité sans limitation.'}
-              </p>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="hud-stack">
+          <HudDrawer
+            title="Cours & RSS"
+            meta={f.sourceCours.length ? `${f.sourceCours.length} ciblé${f.sourceCours.length > 1 ? 's' : ''}` : subjectCourses.length ? `${subjectCourses.length} dispo` : 'Recherche RSS'}
+            hasData={f.sourceCours.length > 0}
+            open={openPanels.cours}
+            onToggle={() => togglePanel('cours')}
+          >
+            {subjectCourses.length > 0 && (
+              <div className="hud-course-chips">
                 {subjectCourses.map((c) => {
                   const checked = f.sourceCours.includes(c.path);
                   const chars = courseSizes[c.path];
                   return (
-                    <label key={c.path} className="btn ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 36, padding: '4px 12px', cursor: 'pointer' }}>
-                      <input type="checkbox" checked={checked} onChange={() => toggleSourceCourse(c.path)} />
-                      <span>{itemDisplayTitle(c)}{chars ? ` (${Math.max(1, Math.round(chars / 1000))}k)` : ''}</span>
-                    </label>
+                    <button
+                      key={c.path}
+                      type="button"
+                      className="hud-course-chip"
+                      aria-pressed={checked}
+                      onClick={() => toggleSourceCourse(c.path)}
+                    >
+                      {itemDisplayTitle(c)}{chars ? ` · ${Math.max(1, Math.round(chars / 1000))}k` : ''}
+                    </button>
                   );
                 })}
               </div>
-            </details>
-          )}
-        </Section>
-
-        <Section title="Ce que la fiche doit contenir" hint="Une idée par ligne. Plus c’est précis, moins il y a de tours de correction.">
-          <TextArea label="Points obligatoires" rows={4} value={f.contenu} onChange={(e) => set('contenu', e.target.value)} />
-          <div className="grid2">
-            <TextArea label="Pièges à signaler" rows={3} value={f.pieges} onChange={(e) => set('pieges', e.target.value)} />
-            <TextArea label="Exemples à inclure" rows={3} value={f.exemples} onChange={(e) => set('exemples', e.target.value)} />
-          </div>
-          <TextField label="Nombre de QCM" type="number" min={0} inputMode="numeric" fieldStyle={{ maxWidth: 260 }} value={f.nbQcm} onChange={(e) => set('nbQcm', Math.max(0, Number(e.target.value) || 0))} />
-        </Section>
-
-        <Section
-          title="Programme officiel MPSI & manuels de référence"
-          hint="Fais comparer tes notes avec le BO officiel et des manuels PDF (Tout-en-un, vrai cours, annales) pour obtenir des fiches ultra-rigoureuses sans hors-programme."
-        >
-          <ProgramAndRefsPanel ctrl={programCtrl} niveau={f.niveau} />
-        </Section>
-
-        <div ref={refsEl}>
-          <Section title="Références de la bibliothèque" hint="Des blocs de fiches existantes que Gemini doit reprendre ou imiter. Choisis-les dans la Bibliothèque, dépose un .json ou colle du JSON.">
-            {refs.items.length === 0 && <p className="muted" style={{ margin: '0 0 12px' }}>Aucune référence pour l’instant.</p>}
-            {refs.items.length > 0 && (
-              <ul className="rows" style={{ marginBottom: 12 }}>
-                {refs.items.map((r) => (
-                  <li key={r.id} className="rowcard">
-                    <div className="what"><b>{r.titre}</b><small>{r.blocks.length} bloc{r.blocks.length > 1 ? 's' : ''}{r.matiere ? ` · ${r.matiere}` : ''}</small></div>
-                    <div className="acts"><button onClick={() => onRefsChange(removeRef(refs, r.id))}>Retirer</button></div>
-                    <details className="adv" style={{ flexBasis: '100%', marginTop: 0, paddingTop: 8 }}>
-                      <summary>Voir les blocs</summary>
-                      <ul className="lots">
-                        {r.blocks.map((b) => (
-                          <li key={`${b.page}.${b.index}`}>
-                            <span>{blockLabel(b.block)}</span>
-                            <span className="note">page {b.page + 1}</span>
-                            <button className="btn ghost" style={{ minHeight: 32, padding: '0 14px', fontSize: 14 }} aria-label={`Retirer ${blockLabel(b.block)}`} onClick={() => onRefsChange(removeBlock(refs, r.id, b.page, b.index))}>Retirer</button>
-                          </li>
-                        ))}
-                      </ul>
-                    </details>
-                  </li>
-                ))}
-              </ul>
             )}
-            {nRefs > 0 && (
-              <SelectField label="Comment les utiliser ?" value={refs.mode} onChange={(e) => onRefsChange({ ...refs, mode: e.target.value as RefMode })}>
-                <option value="inspire">S’en inspirer (structure et style)</option>
-                <option value="reprendre">Les reprendre dans la fiche</option>
-              </SelectField>
-            )}
-            <div className="toolbar" style={{ marginBottom: 0 }}>
-              <button className="btn ghost" onClick={onGoLibrary}>Choisir dans la bibliothèque</button>
-              {nRefs > 0 && <button onClick={() => onRefsChange({ ...refs, items: [] })}>Tout retirer</button>}
-            </div>
-            <details className="adv">
-              <summary>Coller du JSON (fiche, bloc ou liste de blocs)</summary>
-              <TextArea label="JSON" rows={4} value={pasteJson} onChange={(e) => setPasteJson(e.target.value)} />
-              <div className="toolbar" style={{ marginBottom: 0 }}>
-                <button className="btn" disabled={!pasteJson.trim()} onClick={addPasted}>Ajouter aux références</button>
-                <button disabled={!pasteJson.trim()} onClick={() => { void addDraft(pasteJson); setPasteJson(''); }}>Ouvrir comme brouillon</button>
+            <div className="rss-finder">
+              <div className="rss-finder-bar">
+                <input
+                  type="text"
+                  className="rss-finder-input"
+                  value={rssQuery}
+                  onChange={(e) => setRssQuery(e.target.value)}
+                  placeholder="Coller un nom de doc RSS (ex. TD 04)…"
+                  aria-label="Rechercher un document dans le flux RSS"
+                />
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={async () => {
+                    try {
+                      const clip = await navigator.clipboard.readText();
+                      if (clip.trim()) setRssQuery(clip.trim());
+                    } catch {
+                      // presse-papiers indisponible
+                    }
+                  }}
+                >
+                  Coller
+                </button>
               </div>
-            </details>
-          </Section>
-        </div>
+              {rssMatches.length > 0 && (
+                <div className="rss-match-list">
+                  {rssMatches.map((m) => (
+                    <div key={m.item.link || m.item.title} className="rss-match-row">
+                      <span className="rss-match-title">{m.item.title}</span>
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        onClick={() => {
+                          setF((x) => ({
+                            ...x,
+                            sujet: x.sujet.trim() ? x.sujet : capitalizeFirst(m.item.title),
+                            consignes: x.consignes.trim() ? `${x.consignes}\nRéférence RSS : ${m.item.title}` : `Référence RSS : ${m.item.title}`,
+                          }));
+                        }}
+                      >
+                        Utiliser
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </HudDrawer>
 
-        <details className="adv" open={!!(f.exclure || f.consignes)}>
-          <summary>Options avancées</summary>
-          <TextArea label="À exclure" rows={2} hint="Notions à ne pas aborder, une par ligne." value={f.exclure} onChange={(e) => set('exclure', e.target.value)} />
-          <SelectField label="Schémas et graphes" value={f.schemas} onChange={(e) => set('schemas', e.target.value)}>
-            <option value="auto">Automatique (quand c’est utile)</option>
-            <option value="oui">Au moins un graphe si le sujet s’y prête</option>
-            <option value="non">Aucun</option>
-          </SelectField>
-          <TextArea label="Consignes de style" rows={2} value={f.consignes} onChange={(e) => set('consignes', e.target.value)} />
-        </details>
+          <HudDrawer
+            title="Contenu & exemples"
+            meta={contenuMeta}
+            hasData={nContenu > 0 || nExemples > 0}
+            open={openPanels.contenu}
+            onToggle={() => togglePanel('contenu')}
+          >
+            <TextArea
+              label="Points obligatoires"
+              rows={4}
+              value={f.contenu}
+              autoTypeSamples={[
+                'Hypothèses exactes et démonstration complète',
+                'Cas limites et interprétation géométrique',
+              ]}
+              onChange={(e) => set('contenu', e.target.value)}
+            />
+            <TextArea
+              label="Exemples à inclure"
+              rows={3}
+              value={f.exemples}
+              autoTypeSamples={[
+                'Fonction x ↦ x² sin(1/x)',
+                'Circuit RLC en régime transitoire',
+              ]}
+              onChange={(e) => set('exemples', e.target.value)}
+            />
+          </HudDrawer>
+
+          <HudDrawer
+            title="Programme & manuels"
+            meta={progMeta}
+            hasData={nProg > 0 || nDocs > 0}
+            open={openPanels.programme}
+            onToggle={() => togglePanel('programme')}
+          >
+            <ProgramAndRefsPanel ctrl={programCtrl} niveau={f.niveau} />
+          </HudDrawer>
+
+          <div ref={refsEl}>
+            <HudDrawer
+              title="Références"
+              meta={refsMeta}
+              hasData={nRefs > 0}
+              open={openPanels.refs}
+              onToggle={() => togglePanel('refs')}
+            >
+              {refs.items.length > 0 && (
+                <ul className="rows" style={{ marginBottom: 12 }}>
+                  {refs.items.map((r) => (
+                    <li key={r.id} className="rowcard">
+                      <div className="what"><b>{r.titre}</b><small>{r.blocks.length} bloc{r.blocks.length > 1 ? 's' : ''}{r.matiere ? ` · ${r.matiere}` : ''}</small></div>
+                      <div className="acts"><button type="button" onClick={() => onRefsChange(removeRef(refs, r.id))}>Retirer</button></div>
+                      <details className="adv" style={{ flexBasis: '100%', marginTop: 0, paddingTop: 8 }}>
+                        <summary>Voir les blocs</summary>
+                        <ul className="lots">
+                          {r.blocks.map((b) => (
+                            <li key={`${b.page}.${b.index}`}>
+                              <span>{blockLabel(b.block)}</span>
+                              <span className="note">page {b.page + 1}</span>
+                              <button type="button" className="btn ghost" style={{ minHeight: 32, padding: '0 14px', fontSize: 14 }} aria-label={`Retirer ${blockLabel(b.block)}`} onClick={() => onRefsChange(removeBlock(refs, r.id, b.page, b.index))}>Retirer</button>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {nRefs > 0 && (
+                <SegmentedField
+                  label="Comment les utiliser ?"
+                  value={refs.mode}
+                  options={[
+                    { value: 'inspire', label: 'S’en inspirer (structure et style)', shortLabel: 'S’en inspirer' },
+                    { value: 'reprendre', label: 'Les reprendre dans la fiche', shortLabel: 'Les reprendre' },
+                  ]}
+                  onChange={(val) => onRefsChange({ ...refs, mode: val as RefMode })}
+                />
+              )}
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <FxButton fx="spotlight" type="button" className="btn ghost" onClick={onGoLibrary}>
+                  <Books weight="fill" size={16} aria-hidden="true" className="icon-neon-hover" />
+                  <span>Choisir dans la bibliothèque</span>
+                </FxButton>
+                <label className="hud-file-btn">
+                  <UploadSimple weight="fill" size={15} aria-hidden="true" />
+                  <span>Importer un .json</span>
+                  <input type="file" accept="application/json,.json" hidden onChange={(e) => { void importJson(e.target.files?.[0]); e.target.value = ''; }} />
+                </label>
+                {nRefs > 0 && <button type="button" onClick={() => onRefsChange({ ...refs, items: [] })}>Tout retirer</button>}
+              </div>
+              <details className="adv">
+                <summary>Coller du JSON (fiche, bloc ou liste de blocs)</summary>
+                <TextArea label="JSON" rows={4} value={pasteJson} onChange={(e) => setPasteJson(e.target.value)} />
+                <div className="toolbar" style={{ marginBottom: 0 }}>
+                  <button type="button" className="btn" disabled={!pasteJson.trim()} onClick={addPasted}>Ajouter aux références</button>
+                  <button type="button" disabled={!pasteJson.trim()} onClick={() => { void addDraft(pasteJson); setPasteJson(''); }}>Ouvrir comme brouillon</button>
+                </div>
+              </details>
+            </HudDrawer>
+          </div>
+
+          <HudDrawer
+            title="Options"
+            meta={optionsMeta}
+            hasData={nOptionsChanged > 0}
+            open={openPanels.options}
+            onToggle={() => togglePanel('options')}
+          >
+            <TextArea
+              label="À exclure"
+              rows={2}
+              value={f.exclure}
+              autoTypeSamples={['Hors-programme MP', 'Démonstrations trop longues']}
+              onChange={(e) => set('exclure', e.target.value)}
+            />
+            <SegmentedField
+              label="Schémas et graphes"
+              value={f.schemas}
+              options={[
+                { value: 'auto', label: 'Automatique (quand c’est utile)', shortLabel: 'Auto', icon: <SlidersHorizontal weight="regular" size={14} aria-hidden="true" /> },
+                { value: 'oui', label: 'Au moins un graphe si le sujet s’y prête', shortLabel: 'Inclure', icon: <Graph weight="regular" size={14} aria-hidden="true" /> },
+                { value: 'non', label: 'Aucun', shortLabel: 'Aucun' },
+              ]}
+              onChange={(val) => set('schemas', val)}
+            />
+            <TextArea
+              label="Consignes de style"
+              rows={2}
+              value={f.consignes}
+              autoTypeSamples={['Ton concis et rigoureux', 'Formules clés mises en avant']}
+              onChange={(e) => set('consignes', e.target.value)}
+            />
+          </HudDrawer>
+        </div>
       </div>
 
       {notice && !busy && (
-        <Notice kind={noticeKind} action={!msg && finished ? <button onClick={() => dismissJob(finished.kind)}>Fermer</button> : undefined}>{notice}</Notice>
+        <Notice kind={noticeKind} action={!msg && finished ? <button type="button" onClick={() => dismissJob(finished.kind)}>Fermer</button> : undefined}>{notice}</Notice>
       )}
       {problems.length > 0 && !busy && (
         <details className="adv" style={{ marginTop: -8, marginBottom: 20 }}>
@@ -377,53 +677,100 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
         </details>
       )}
 
-      <div className={canRemote ? 'modelrow grid2' : 'modelrow'}>
+      <div className={canRemote ? 'modelrow modelrow-split' : 'modelrow'}>
         <ModelSwitch compact />
         {canRemote && (
-          <SelectField label="Où générer" value={remote ? 'github' : 'local'} onChange={(e) => { const v = e.target.value === 'github'; setRemote(v); saveSettings({ generationDistante: v }); }}>
-            <option value="local">Sur cet appareil</option>
-            <option value="github">Sur GitHub (arrière-plan : tu peux quitter l’appli)</option>
-          </SelectField>
+          <div className="modelrow-right">
+            <SegmentedField
+              label="Où générer"
+              value={remote ? 'github' : 'local'}
+              options={[
+                { value: 'local', label: 'Sur cet appareil', shortLabel: 'Appareil', icon: <Desktop weight="regular" size={14} aria-hidden="true" /> },
+                { value: 'github', label: 'Sur GitHub (arrière-plan)', shortLabel: 'GitHub', icon: <CloudArrowUp weight="regular" size={14} aria-hidden="true" /> },
+              ]}
+              onChange={(val) => {
+                const v = val === 'github';
+                setRemote(v);
+                saveSettings({ generationDistante: v });
+              }}
+            />
+          </div>
         )}
       </div>
-      <div className="actionbar">
+
+      <div className="actionbar" data-ui="action-bar" data-armed={pret && !busy ? '1' : '0'} data-busy={busy ? '1' : '0'}>
         <div className="grow">
           {localBusy && job ? <LiveProgress job={job} /> : rActive && rMine ? (
             <>
               <LiveProgress job={rMine} />
-              {rMine.step >= 2 && repo && <button style={{ marginTop: 8 }} onClick={() => void cancelRemote(repo)}>Annuler sur GitHub</button>}
+              {rMine.step >= 2 && repo && <button type="button" style={{ marginTop: 8 }} onClick={() => void cancelRemote(repo)}>Annuler sur GitHub</button>}
             </>
-          ) : pret ? <Quota used={used} /> : <span>Renseigne le chapitre et le sujet pour lancer la génération.</span>}
+          ) : pret ? <Quota used={used} /> : null}
         </div>
         <div className="btns">
-          <FxButton fx="magnetic" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>{busy ? 'Génération en cours…' : canRemote && remote ? 'Envoyer à GitHub' : 'Générer la fiche'}</FxButton>
+          <span className="cta-reticle" data-armed={pret && !busy ? '1' : '0'} data-busy={busy ? '1' : '0'}>
+            <FxButton fx="magnetic" type="button" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>
+              <span>{busy ? 'Génération…' : canRemote && remote ? 'Envoyer' : 'Générer'}</span>
+            </FxButton>
+          </span>
         </div>
       </div>
+
       <AttemptLog refreshKey={`${notice}|${job?.state}|${job?.step}`} />
 
-      <h2 ref={draftsEl} className="h2">Brouillons <small>{drafts.length > 0 ? `${drafts.length} à relire` : ''}</small></h2>
-      <div className="toolbar">
-        <label className="btn ghost" style={{ cursor: 'pointer' }}>
-          Importer une fiche sauvegardée
-          <input type="file" accept=".json,application/json" hidden onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await addDraft(await f.text()); }} />
-        </label>
-      </div>
-      {drafts.length === 0 && <Empty title="Aucun brouillon">Les fiches générées arrivent ici, prêtes à être relues avant d’être ajoutées à ton espace.</Empty>}
-      <ul className="rows">
-        {drafts.map((d) => (
-          <li key={d.id} className="rowcard">
-            <div className="what">
-              <b>{d.fiche?.meta.titre ?? d.id}</b>
-              <small>{d.fiche ? <span className="chip" data-k="accent">À relire</span> : <span className="chip">Dernier essai incomplet</span>}</small>
+      {drafts.length > 0 && (
+        <section className="hud-drafts-wrap">
+          <h2 ref={draftsEl} className="h2">Brouillons <small>{drafts.length} à relire</small></h2>
+          <div className="toolbar">
+            <label className="hud-file-btn">
+              <span>Importer une fiche sauvegardée</span>
+              <input type="file" accept=".json,application/json" hidden onChange={async (e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) await addDraft(await file.text()); }} />
+            </label>
+            {drafts.length > 1 && !confirmClearDrafts && (
+              <button type="button" className="btn ghost" onClick={() => setConfirmClearDrafts(true)}>
+                Tout effacer
+              </button>
+            )}
+          </div>
+          {confirmClearDrafts && (
+            <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression des brouillons" style={{ marginBottom: 12 }}>
+              <p style={{ margin: '0 0 10px' }}>Supprimer définitivement les <b>{drafts.length}</b> brouillons ?</p>
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={async () => {
+                    if (db) {
+                      for (const d of drafts) await db.deleteDraft(d.id);
+                    }
+                    setConfirmClearDrafts(false);
+                    await refresh();
+                    onDraftsChange?.();
+                  }}
+                >
+                  Confirmer
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setConfirmClearDrafts(false)}>Annuler</button>
+              </div>
             </div>
-            <div className="acts">
-              <button className="btn" onClick={() => onOpenDraft(d)}>Relire</button>
-              <button onClick={() => downloadText(`${d.id}.json`, exportDraft(d))}>Exporter</button>
-              <button onClick={async () => { await db?.deleteDraft(d.id); await refresh(); }}>Supprimer</button>
-            </div>
-          </li>
-        ))}
-      </ul>
+          )}
+          <ul className="rows">
+            {drafts.map((d) => (
+              <li key={d.id} className="rowcard">
+                <div className="what">
+                  <b>{d.fiche?.meta.titre ?? d.id}</b>
+                  <small>{d.fiche ? <span className="chip" data-k="accent">À relire</span> : <span className="chip">Dernier essai incomplet</span>}</small>
+                </div>
+                <div className="acts">
+                  <FxButton fx="shine" type="button" className="btn" onClick={() => onOpenDraft(d)}>Relire</FxButton>
+                  <button type="button" onClick={() => downloadText(`${d.id}.json`, exportDraft(d))}>Exporter</button>
+                  <button type="button" onClick={async () => { await db?.deleteDraft(d.id); await refresh(); onDraftsChange?.(); }}>Supprimer</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

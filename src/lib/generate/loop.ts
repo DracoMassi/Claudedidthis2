@@ -120,8 +120,7 @@ export async function generateMultiPartFiche(
 
   for (let i = 0; i < batches.length; i++) {
     opts?.onPart?.(i + 1, batches.length);
-    const isLast = i === batches.length - 1;
-    const partBrief: Brief = isLast ? brief : { ...brief, nb_qcm: 0 };
+    const partBrief: Brief = brief;
     const partPrompt = buildPartPrompt(
       batches[i],
       { index: i + 1, total: batches.length, coveredTopics: [...coveredTopics] },

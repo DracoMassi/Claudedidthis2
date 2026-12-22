@@ -27,7 +27,14 @@ const SAMPLE_FICHE: Fiche = {
       titre_page: 'Lois de vitesse et ordre',
       blocks: [
         { type: 'definition', terme: 'Vitesse de réaction', enonce: 'Pour $0 = \\sum \\nu_i X_i$, la vitesse volumique vaut $v = \\frac{1}{\\nu_i}\\frac{\\dd[X_i]}{\\dd t}$.' },
-        { type: 'piege', texte: 'Oublier le signe moins pour les réactifs ($\\nu_i < 0$).', correction: 'Toujours garder $v \\ge 0$ avec $\\nu_{\\text{réactif}} < 0$.' },
+        {
+          type: 'formulaire',
+          titre: 'Ordre 1 — Relations clés',
+          lignes: [
+            { label: 'Loi cinétique', latex: '[A](t) = [A]_0 e^{-kt}' },
+            { label: 'Temps de demi-réaction', latex: 't_{1/2} = \\frac{\\ln 2}{k}' },
+          ],
+        },
         { type: 'formule', latex: 'v = k \\prod_{i\\text{ réactifs}} [X_i]^{\\alpha_i}', legende: 'Légende masquée par défaut en mode Expert.' },
         {
           type: 'graphe',

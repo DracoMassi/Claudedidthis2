@@ -35,12 +35,116 @@ import AsyncButton from './AsyncButton';
 import { SelectField, TextArea, TextField } from './Field';
 import { makeGenerateDeps, renderOffscreen } from './geminiDeps';
 import { useCorpus } from './hooks';
+import {
+  BookOpenText,
+  CheckCircle,
+  FileText,
+  Graph,
+  MathOperations,
+  Scroll,
+  Sparkle,
+  SquaresFour,
+  Stack,
+  TerminalWindow,
+  Warning,
+} from './icons';
 import { messageFor } from './messages';
 import PaletteQuick from './PaletteQuick';
 import FitPreview from './FitPreview';
+import SlidingGroup from './SlidingGroup';
 import { useFicheStyle } from './useFicheStyle';
-import { Empty, Notice } from './kit';
+import { Empty, Notice, capitalizeFirst } from './kit';
 import { StatusBadge } from './status';
+
+const DESKTOP_LAYOUT_OPTIONS = [
+  { value: 'split', label: 'Édition + Aperçu' },
+  { value: 'edit', label: 'Édition seule' },
+  { value: 'preview', label: 'Lecture seule' },
+] as const;
+
+const MOBILE_TAB_OPTIONS = [
+  { value: 'edit', label: 'Édition' },
+  { value: 'preview', label: 'Aperçu' },
+] as const;
+
+const BLOCK_ICONS: Record<EditableBlockType, typeof BookOpenText> = {
+  definition: BookOpenText,
+  theoreme: Scroll,
+  methode: Stack,
+  formule: MathOperations,
+  exemple: FileText,
+  proprietes: SquaresFour,
+  demonstration: Graph,
+  question_cours: Sparkle,
+  contre_exemple: Warning,
+  formulaire: CheckCircle,
+  algorithme: TerminalWindow,
+};
+
+function NotionBlockMenu({ onPick }: { onPick: (type: EditableBlockType) => void }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={wrapRef} className={`notion-block-menu-wrap${open ? ' is-open' : ''}`}>
+      <button
+        type="button"
+        className="notion-block-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="notion-block-plus" aria-hidden="true">+</span>
+        <span>Ajouter un bloc</span>
+      </button>
+      {open && (
+        <div className="notion-block-popover" role="menu" aria-label="Choisir un type de bloc">
+          <div className="notion-block-popover-head">Blocs disponibles</div>
+          <div className="notion-block-grid">
+            {BLOCK_CATALOG.map((item) => {
+              const Icon = BLOCK_ICONS[item.type];
+              return (
+                <button
+                  key={item.type}
+                  type="button"
+                  role="menuitem"
+                  className="notion-block-item"
+                  onClick={() => {
+                    onPick(item.type);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="notion-block-ico" aria-hidden="true">
+                    <Icon size={15} weight="duotone" />
+                  </span>
+                  <span className="notion-block-label">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 type Props = {
   repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void;
@@ -50,6 +154,8 @@ type Props = {
   onPathChange?: (nextPath: string) => void;
   /** Envoie la fiche affichée vers Générer (références + brief) pour en produire une nouvelle version. */
   onGenerateFrom?: (f: Fiche) => void;
+  /** Appelé après suppression du brouillon ou de la fiche ouverte. */
+  onDeleted?: (deleted: { kind: 'draft' | 'fiche'; title: string; path?: string }) => void;
 };
 type Checks = { schema: Problem[]; lint: Problem[]; katex: string[]; overflow: number[] };
 
@@ -109,7 +215,7 @@ function FieldEditor({ fieldKey, label, value, onChange }: { fieldKey?: string; 
   return <JsonFieldEditor label={label} value={value} onChange={onChange} />;
 }
 
-export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onPathChange, onGenerateFrom }: Props) {
+export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onPathChange, onGenerateFrom, onDeleted }: Props) {
   const corpus = useCorpus(db, repo);
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [baseSha, setBaseSha] = useState<string | undefined>();
@@ -125,6 +231,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
   // Enregistrement du brouillon sur l'appareil, sans valider : les modifications survivent au changement d'onglet.
   const [loaded, setLoaded] = useState<string | null>(null);
@@ -143,7 +250,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       setActivePath(path);
       return;
     }
-    setMsg(''); setConflict(null); setBaseSha(undefined);
+    setMsg(''); setConflict(null); setBaseSha(undefined); setConfirmDelete(false);
     setActivePath(path);
     if (draft) {
       setFiche(draft.fiche); setRaw(draft.fiche ? '' : draft.raw ?? '');
@@ -184,7 +291,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   useEffect(() => { if (fiche && preview.current) renderFiche(preview.current, fiche, style); }, [fiche, style]);
 
   const [dragFrom, setDragFrom] = useState<{ page: number; index: number } | null>(null);
-  const [newBlockType, setNewBlockType] = useState<Record<number, EditableBlockType>>({});
+  const [dragOver, setDragOver] = useState<{ page: number; index: number } | null>(null);
 
   const updateMeta = (patch: Partial<Pick<Fiche['meta'], 'titre' | 'matiere' | 'niveau' | 'chapitre' | 'format'>>) => {
     if (patch.matiere || patch.niveau) saveLastClassification({ matiere: patch.matiere, niveau: patch.niveau });
@@ -270,6 +377,38 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
     } catch { setRawMsg('JSON invalide : impossible de l’appliquer'); }
   };
 
+  const deleteCurrent = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      const title = fiche?.meta.titre ?? draft?.id ?? activePath ?? 'fiche';
+      if (draft && db) {
+        await db.deleteDraft(draft.id);
+        setConfirmDelete(false);
+        setFiche(null);
+        setRaw('');
+        setLoaded(null);
+        onDeleted?.({ kind: 'draft', title });
+        return;
+      }
+      if (activePath && corpus) {
+        await corpus.deleteFile(activePath, {
+          message: `Suppression ${title}`,
+          ...(baseSha ? { sha: baseSha } : {}),
+        });
+        const deletedPath = activePath;
+        setConfirmDelete(false);
+        setFiche(null);
+        setActivePath(null);
+        onDeleted?.({ kind: 'fiche', title, path: deletedPath });
+      }
+    } catch (e) {
+      setMsg(messageFor(e, { source: repo ? 'github' : 'gemini' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!draft && !path) return (
     <Empty title="Rien à relire pour l’instant" action={onGoto && <div className="toolbar"><button className="btn" onClick={() => onGoto('Générer')}>Ouvrir un brouillon</button><button className="btn ghost" onClick={() => onGoto('Bibliothèque')}>Choisir une fiche</button></div>}>
       Choisis un brouillon dans Générer, ou une fiche de la Bibliothèque avec « Modifier ».
@@ -281,13 +420,23 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
         {msg && <Notice kind="error">{msg}</Notice>}
         {draft && (
           <>
-            <p>Le dernier essai n'a pas produit de fiche valide. Corrige le JSON ci-dessous puis applique-le.</p>
+            <p>Le dernier essai n'a pas produit de fiche valide. Corrige le JSON ci-dessous ou supprime ce brouillon.</p>
             {draft.problems.length > 0 && <ul>{draft.problems.map((p, i) => <li key={i}>{p.code} : {p.message}</li>)}</ul>}
             <TextArea label="JSON de la fiche" rows={14} value={raw} onChange={(e) => setRaw(e.target.value)} />
             <div className="toolbar" style={{ marginBottom: 0 }}>
               <button className="btn" onClick={() => appliquerRaw(raw)}>Appliquer le JSON</button>
               <button onClick={() => void persist()}>Enregistrer le texte</button>
+              <button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDelete(true)}>Supprimer ce brouillon</button>
             </div>
+            {confirmDelete && (
+              <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression" style={{ marginTop: 12 }}>
+                <p style={{ margin: '0 0 10px' }}>Supprimer définitivement ce brouillon ?</p>
+                <div className="toolbar" style={{ marginBottom: 0 }}>
+                  <button type="button" className="btn" disabled={busy} onClick={() => void deleteCurrent()}>Confirmer la suppression</button>
+                  <button type="button" className="btn ghost" onClick={() => setConfirmDelete(false)}>Annuler</button>
+                </div>
+              </div>
+            )}
             {saved && <p className="muted" style={{ margin: '8px 0 0' }}>{saved === 'saving' ? 'Enregistrement…' : 'Texte enregistré sur cet appareil (pas encore dans la bibliothèque)'}</p>}
             {rawMsg && <Notice kind="error">{rawMsg}</Notice>}
           </>
@@ -314,41 +463,55 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
 
   return (
     <div>
-      <div className="tabs-review" style={{ display: 'flex', marginBottom: 12 }}>
-        <button className="btn ghost" aria-pressed={tab === 'edit'} onClick={() => setTab('edit')}>Édition</button>
-        <button className="btn ghost" aria-pressed={tab === 'preview'} onClick={() => setTab('preview')}>Aperçu</button>
+      <div className="tabs-review-wrap">
+        <SlidingGroup
+          ariaLabel="Vue mobile de relecture"
+          value={tab}
+          options={MOBILE_TAB_OPTIONS}
+          onChange={(v) => setTab(v as 'edit' | 'preview')}
+          className="tabs-review"
+        />
       </div>
-      <div className="review-desktop-bar" role="group" aria-label="Disposition de relecture">
-        <div className="segmented">
-          <button type="button" aria-pressed={desktopLayout === 'split'} onClick={() => setDesktopLayout('split')}>Édition + Aperçu</button>
-          <button type="button" aria-pressed={desktopLayout === 'edit'} onClick={() => setDesktopLayout('edit')}>Édition seule</button>
-          <button type="button" aria-pressed={desktopLayout === 'preview'} onClick={() => setDesktopLayout('preview')}>Lecture seule</button>
+      <div className="review-workspace-bar">
+        <div className="card checks" role="status" aria-label="Résultat des contrôles">
+          <div className="checks-badges">
+            {chk('Schéma', checks.schema.length)}
+            {chk('LaTeX', checks.lint.length)}
+            {chk('Formules', checks.katex.length)}
+            {chk(checks.overflow.length ? `Débordement, page ${checks.overflow.join(', ')}` : 'Mise en page', checks.overflow.length)}
+          </div>
+          <div className="review-desktop-bar" role="group" aria-label="Disposition de relecture">
+            <SlidingGroup
+              ariaLabel="Disposition de relecture"
+              value={desktopLayout}
+              options={DESKTOP_LAYOUT_OPTIONS}
+              onChange={(v) => setDesktopLayout(v as 'split' | 'edit' | 'preview')}
+            />
+          </div>
+          {([...checks.schema, ...checks.lint].length > 0 || checks.katex.length > 0) && (
+            <div className="checks-details">
+              {[...checks.schema, ...checks.lint].map((p, i) => {
+                const parsedTarget = parseFicheProblemPath(p.path);
+                return parsedTarget?.pageIndex !== undefined ? (
+                  <button
+                    key={i}
+                    type="button"
+                    className="detail check-jump-btn"
+                    onClick={() => jumpToTarget(parsedTarget.pageIndex, parsedTarget.blockIndex)}
+                  >
+                    {formatProblemLabel(p)} →
+                  </button>
+                ) : (
+                  <div key={i} className="detail">{formatProblemLabel(p)}</div>
+                );
+              })}
+              {checks.katex.map((m, i) => <div key={i} className="detail">Formule : {m}</div>)}
+            </div>
+          )}
         </div>
       </div>
-      <div className="card checks" role="status" aria-label="Résultat des contrôles">
-        {chk('Schéma', checks.schema.length)}
-        {chk('LaTeX', checks.lint.length)}
-        {chk('Formules', checks.katex.length)}
-        {chk(checks.overflow.length ? `Débordement, page ${checks.overflow.join(', ')}` : 'Mise en page', checks.overflow.length)}
-        {[...checks.schema, ...checks.lint].map((p, i) => {
-          const parsedTarget = parseFicheProblemPath(p.path);
-          return parsedTarget?.pageIndex !== undefined ? (
-            <button
-              key={i}
-              type="button"
-              className="detail check-jump-btn"
-              onClick={() => jumpToTarget(parsedTarget.pageIndex, parsedTarget.blockIndex)}
-            >
-              {formatProblemLabel(p)} →
-            </button>
-          ) : (
-            <div key={i} className="detail">{formatProblemLabel(p)}</div>
-          );
-        })}
-        {checks.katex.map((m, i) => <div key={i} className="detail">Formule : {m}</div>)}
-      </div>
       <div className="review" data-layout={desktopLayout}>
-        <div className={`pane card${tab === 'edit' ? '' : ' hidden'}`}>
+        <div className={`pane card review-editor-pane${tab === 'edit' ? '' : ' hidden'}`}>
           <fieldset className="block-fieldset classification-fieldset">
             <legend>Classification &amp; métadonnées</legend>
             <div className="grid2">
@@ -357,11 +520,19 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
                 maxLength={80}
                 value={fiche.meta.titre}
                 onChange={(e) => updateMeta({ titre: e.target.value })}
+                onBlur={() => {
+                  const next = capitalizeFirst(fiche.meta.titre);
+                  if (next !== fiche.meta.titre) updateMeta({ titre: next });
+                }}
               />
               <TextField
                 label="Chapitre"
                 value={fiche.meta.chapitre}
                 onChange={(e) => updateMeta({ chapitre: e.target.value })}
+                onBlur={() => {
+                  const next = capitalizeFirst(fiche.meta.chapitre);
+                  if (next !== fiche.meta.chapitre) updateMeta({ chapitre: next });
+                }}
               />
             </div>
             <div className="grid3">
@@ -398,9 +569,8 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
             </p>
           </fieldset>
           {fiche.pages.map((p, i) => {
-            const chosenType = newBlockType[i] ?? 'definition';
             return (
-              <div key={i} id={`rev-page-${i}`}>
+              <div key={i} id={`rev-page-${i}`} className="review-page-section">
                 <div className="review-page-head">
                   <h3 className="page-title">Page {i + 1}</h3>
                   {fiche.pages.length > 1 && (
@@ -414,86 +584,94 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
                   )}
                 </div>
                 <FieldEditor label="Titre de la page" value={p.titre_page ?? ''} onChange={(v) => setFiche((f) => f && { ...f, pages: f.pages.map((q, qi) => (qi === i ? { ...q, titre_page: String(v) } : q)) })} />
-                {p.blocks.map((b: Block, j) => (
-                  <fieldset
-                    key={`${i}-${j}-${b.type}`}
-                    id={`rev-block-${i}-${j}`}
-                    className={dragFrom?.page === i && dragFrom?.index === j ? 'block-fieldset is-dragging' : 'block-fieldset'}
-                    draggable
-                    onDragStart={() => setDragFrom({ page: i, index: j })}
-                    onDragOver={(e) => {
-                      if (dragFrom && dragFrom.page === i) e.preventDefault();
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (dragFrom && dragFrom.page === i && dragFrom.index !== j) {
-                        mutatePages((pages) => moveBlock(pages, i, dragFrom.index, j));
-                      }
-                      setDragFrom(null);
-                    }}
-                    onDragEnd={() => setDragFrom(null)}
-                  >
-                    <legend>{labelForBlockType(b.type)}</legend>
-                    <div className="block-edit-bar">
-                      <span className="block-drag-handle" title="Glisser-déposer pour réordonner" aria-hidden="true">⋮⋮</span>
-                      <div className="block-edit-acts">
-                        <button
-                          type="button"
-                          className="btn ghost expert-mini-btn"
-                          aria-label={`Monter le bloc ${labelForBlockType(b.type)}`}
-                          disabled={j === 0}
-                          onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j - 1))}
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost expert-mini-btn"
-                          aria-label={`Descendre le bloc ${labelForBlockType(b.type)}`}
-                          disabled={j === p.blocks.length - 1}
-                          onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j + 1))}
-                        >
-                          ↓
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost expert-mini-btn"
-                          onClick={() => mutatePages((pages) => duplicateBlock(pages, i, j))}
-                        >
-                          Dupliquer
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost expert-mini-btn"
-                          onClick={() => mutatePages((pages) => removeBlockAt(pages, i, j))}
-                        >
-                          Supprimer
-                        </button>
+                {p.blocks.map((b: Block, j) => {
+                  const isDragging = dragFrom?.page === i && dragFrom?.index === j;
+                  const isDragOver = dragOver?.page === i && dragOver?.index === j && !isDragging;
+                  return (
+                    <fieldset
+                      key={`${i}-${j}-${b.type}`}
+                      id={`rev-block-${i}-${j}`}
+                      className={`block-fieldset${isDragging ? ' is-dragging' : ''}${isDragOver ? ' is-drag-over' : ''}`}
+                      draggable
+                      onDragStart={() => setDragFrom({ page: i, index: j })}
+                      onDragOver={(e) => {
+                        if (dragFrom && dragFrom.page === i) {
+                          e.preventDefault();
+                          if (dragOver?.page !== i || dragOver?.index !== j) {
+                            setDragOver({ page: i, index: j });
+                          }
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOver?.page === i && dragOver?.index === j) setDragOver(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (dragFrom && dragFrom.page === i && dragFrom.index !== j) {
+                          mutatePages((pages) => moveBlock(pages, i, dragFrom.index, j));
+                        }
+                        setDragFrom(null);
+                        setDragOver(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragFrom(null);
+                        setDragOver(null);
+                      }}
+                    >
+                      <legend>{labelForBlockType(b.type)}</legend>
+                      <div className="block-edit-bar">
+                        <span className="block-drag-handle" title="Glisser-déposer pour réordonner" aria-hidden="true">⋮⋮</span>
+                        <div className="block-edit-acts">
+                          <button
+                            type="button"
+                            className="btn ghost expert-mini-btn"
+                            aria-label={`Monter le bloc ${labelForBlockType(b.type)}`}
+                            disabled={j === 0}
+                            onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j - 1))}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost expert-mini-btn"
+                            aria-label={`Descendre le bloc ${labelForBlockType(b.type)}`}
+                            disabled={j === p.blocks.length - 1}
+                            onClick={() => mutatePages((pages) => moveBlock(pages, i, j, j + 1))}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost expert-mini-btn"
+                            onClick={() => mutatePages((pages) => duplicateBlock(pages, i, j))}
+                          >
+                            Dupliquer
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost expert-mini-btn"
+                            onClick={() => mutatePages((pages) => removeBlockAt(pages, i, j))}
+                          >
+                            Supprimer
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                    {Object.entries(b).filter(([k]) => k !== 'type').map(([k, v]) => (
-                      <FieldEditor key={k} fieldKey={k} label={labelForField(k)} value={v} onChange={(nv) => updateBlock(i, j, k, nv)} />
-                    ))}
-                  </fieldset>
-                ))}
+                      {Object.entries(b).filter(([k]) => k !== 'type').map(([k, v]) => (
+                        <FieldEditor key={k} fieldKey={k} label={labelForField(k)} value={v} onChange={(nv) => updateBlock(i, j, k, nv)} />
+                      ))}
+                    </fieldset>
+                  );
+                })}
                 <div className="add-block-bar">
-                  <SelectField
-                    label="Ajouter un bloc sur cette page"
-                    value={chosenType}
-                    onChange={(e) => setNewBlockType((m) => ({ ...m, [i]: e.target.value as EditableBlockType }))}
-                    fieldStyle={{ margin: 0, flex: '1 1 200px' }}
-                  >
-                    {BLOCK_CATALOG.map((item) => (
-                      <option key={item.type} value={item.type}>{item.label}</option>
-                    ))}
-                  </SelectField>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => mutatePages((pages) => insertBlockAt(pages, i, createBlockTemplate(chosenType)))}
-                  >
-                    + Ajouter ce bloc
-                  </button>
+                  <NotionBlockMenu
+                    onPick={(type) => {
+                      const nextIndex = p.blocks.length;
+                      mutatePages((pages) => insertBlockAt(pages, i, createBlockTemplate(type)));
+                      requestAnimationFrame(() => {
+                        document.getElementById(`rev-block-${i}-${nextIndex}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+                      });
+                    }}
+                  />
                 </div>
               </div>
             );
@@ -509,7 +687,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
             {rawMsg && <Notice kind="error">{rawMsg}</Notice>}
           </details>
         </div>
-        <div className={`pane${tab === 'preview' ? '' : ' hidden'}`}>
+        <div className={`pane review-preview-pane${tab === 'preview' ? '' : ' hidden'}`}>
           <PaletteQuick />
           <FitPreview innerRef={preview} title={fiche.meta.titre} />
         </div>
@@ -517,11 +695,11 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
 
       {msg && <Notice kind={msg.startsWith('Fiche validée') || msg.startsWith('Correction') ? 'ok' : 'error'}>{msg}</Notice>}
 
-      <div className="card" style={{ marginTop: 20 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+      <div className="card review-checklist-card">
+        <div className="review-checklist-head">
           <div>
             <h2 className="h2" style={{ margin: '0 0 4px' }}>Avant de valider</h2>
-            <p className="progress-text">{nbCoches} sur {items.length} contrôle{items.length > 1 ? 's' : ''} fait{nbCoches > 1 ? 's' : ''}</p>
+            <p className="progress-text review-progress-count">{nbCoches} sur {items.length} contrôle{items.length > 1 ? 's' : ''} fait{nbCoches > 1 ? 's' : ''}</p>
           </div>
           {nbCoches < items.length && (
             <button
@@ -551,11 +729,28 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
           {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : `Brouillon enregistré sur cet appareil. « Valider » l’ajoute à ta bibliothèque${repo ? ' (et à GitHub)' : ''}`}</small>}
         </div>
         <div className="btns">
+          {(draft || activePath) && (
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => setConfirmDelete(true)}>
+              {draft ? 'Supprimer ce brouillon' : 'Supprimer la fiche'}
+            </button>
+          )}
           {onGenerateFrom && <button className="btn ghost" disabled={busy} onClick={() => onGenerateFrom(fiche)}>Utiliser dans Générer</button>}
           {draft && <button className="btn ghost" disabled={busy} onClick={() => void persist()}>Enregistrer le brouillon</button>}
           <AsyncButton className="btn btn-lg" fx="shine" successLabel="Validée" disabled={!peutValider || busy} run={() => valider()}>Valider la fiche</AsyncButton>
         </div>
       </div>
+
+      {confirmDelete && (
+        <div className="card reclass-panel" role="alertdialog" aria-label="Confirmer la suppression" style={{ marginTop: 12 }}>
+          <p style={{ margin: '0 0 10px' }}>
+            Supprimer définitivement {draft ? 'ce brouillon' : 'cette fiche'} (<b>{fiche.meta.titre}</b>) ?
+          </p>
+          <div className="toolbar" style={{ marginBottom: 0 }}>
+            <button type="button" className="btn" disabled={busy} onClick={() => void deleteCurrent()}>Confirmer la suppression</button>
+            <button type="button" className="btn ghost" onClick={() => setConfirmDelete(false)}>Annuler</button>
+          </div>
+        </div>
+      )}
 
       {conflict !== null && (
         <div className="card">

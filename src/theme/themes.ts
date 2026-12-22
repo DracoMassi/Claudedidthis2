@@ -22,20 +22,20 @@ const acDark: Tokens = {
   '--badge-bg': '#4A2230', '--ok-bg': '#1F3A1A', '--ok-text': '#A8D890', '--text': '#F3E6E9',
 };
 
-// D : minimal. Blanc, gris doux, rouge réservé aux actions principales.
+// D : obsidienne architectural (sombre) & papier doux (clair).
 const dLight: Tokens = {
-  '--page-bg': '#FFFFFF', '--grid-line': 'transparent', '--card': '#F5F5F7', '--card-border': 'transparent',
-  '--accent': '#DD0033', '--accent-text': '#DD0033', '--accent-dark': '#3A3A3C', '--logo': '#1D1D1F',
-  '--badge-bg': '#E8E8ED', '--ok-bg': '#E3F0DC', '--ok-text': '#27500A', '--text': '#1D1D1F',
+  '--page-bg': '#F6F6F3', '--grid-line': 'transparent', '--card': '#FFFFFF', '--card-border': '#E4E4DF',
+  '--accent': '#DD0033', '--accent-text': '#DD0033', '--accent-dark': '#3A3A3C', '--logo': '#171719',
+  '--badge-bg': '#EAEAE5', '--ok-bg': '#E3F0DC', '--ok-text': '#27500A', '--text': '#171719',
 };
 const dDark: Tokens = {
-  '--page-bg': '#000000', '--grid-line': 'transparent', '--card': '#1C1C1E', '--card-border': 'transparent',
-  '--accent': '#DD0033', '--accent-text': '#FF6B85', '--accent-dark': '#E5E5EA', '--logo': '#F5F5F7',
-  '--badge-bg': '#2C2C2E', '--ok-bg': '#1F3A1A', '--ok-text': '#A8D890', '--text': '#F5F5F7',
+  '--page-bg': '#07080A', '--grid-line': 'transparent', '--card': '#0D0F12', '--card-border': '#1D2027',
+  '--accent': '#DD0033', '--accent-text': '#FF6B85', '--accent-dark': '#E5E7EB', '--logo': '#F5F6F8',
+  '--badge-bg': '#1B1E24', '--ok-bg': '#172E1C', '--ok-text': '#8ED89E', '--text': '#F5F6F8',
 };
 
 export const THEMES: Record<ThemeId, { label: string; light: Tokens; dark: Tokens }> = {
-  d: { label: 'D : minimal (blanc doux)', light: dLight, dark: dDark },
+  d: { label: 'D : obsidienne / papier doux', light: dLight, dark: dDark },
   ac: { label: 'A+C (quadrillé rose)', light: acLight, dark: acDark },
   a: { label: 'A : quadrillé blanc', light: { ...acLight, '--page-bg': '#FFFFFF', '--grid-line': '#EBD2D8', '--logo': '#CB8593' }, dark: acDark },
   b: {

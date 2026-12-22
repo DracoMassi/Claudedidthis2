@@ -1,5 +1,7 @@
-import { ANKI_DECKS_KV_KEY, type AnkiDeckRecord } from '../anki/decks';
-import { ANKI_KV_KEY, type AnkiStoreMap } from '../anki/sm2';
+const ANKI_DECKS_KV_KEY = 'sequentia.anki.decks';
+const ANKI_KV_KEY = 'sequentia.anki.sm2';
+type AnkiDeckRecord = { id?: string } & Record<string, unknown>;
+type AnkiStoreMap = Record<string, unknown>;
 import { REF_DOCS_KV_KEY, type ReferenceDocRecord } from '../generate/referenceDocs';
 import {
   parseProfileJson,

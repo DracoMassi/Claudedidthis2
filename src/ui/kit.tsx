@@ -1,23 +1,38 @@
 import type { ReactNode } from 'react';
+import { getSettings } from '../lib/storage/settings';
 
-/** En-tête d'écran : un titre, une phrase qui dit à quoi sert l'écran. */
-export function PageHead({ title, lead }: { title: string; lead?: string }) {
+/** Met en majuscule la première lettre d'un titre tout en préservant le reste (sigles, noms propres). */
+export function capitalizeFirst(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return trimmed.charAt(0).toLocaleUpperCase('fr-FR') + trimmed.slice(1);
+}
+
+/** En-tête d'écran sobre : titre discret et transition globale fluide (zéro vague lettre par lettre). */
+export function PageHead({ title, lead, dir = 'none' }: { title: string; lead?: string; dir?: 'next' | 'prev' | 'none' }) {
+  const showLead = getSettings().uiLayout.showPageLeads;
   return (
-    <header className="pagehead">
-      <h1 className="titre">{title}</h1>
-      {lead && <p className="lead">{lead}</p>}
+    <header className="pagehead" data-ui="page-head">
+      <h1 className="titre sober-title" key={title} data-dir={dir}>
+        {title}
+      </h1>
+      {lead && showLead && <p className="lead">{lead}</p>}
     </header>
   );
 }
 
 /** Groupe de champs : un titre court, une aide optionnelle, puis le contenu. */
-export function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+export function Section({ title, hint, children }: { title?: string; hint?: string; children: ReactNode }) {
+  const showHint = getSettings().uiLayout.showSectionHints;
+  const showHead = Boolean(title || (hint && showHint));
   return (
-    <section className="group">
-      <div className="group-head">
-        <h2>{title}</h2>
-        {hint && <p>{hint}</p>}
-      </div>
+    <section className="group" data-ui="section">
+      {showHead && (
+        <div className="group-head">
+          {title && <h2>{title}</h2>}
+          {hint && showHint && <p>{hint}</p>}
+        </div>
+      )}
       {children}
     </section>
   );
@@ -33,7 +48,7 @@ const PATHS: Record<Kind, ReactNode> = {
 /** Message d'état : l'icône et le texte portent le sens, la couleur le renforce. */
 export function Notice({ kind = 'info', children, action }: { kind?: Kind; children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="notice" data-k={kind} role={kind === 'error' ? 'alert' : 'status'}>
+    <div className="notice" data-ui="notice" data-k={kind} role={kind === 'error' ? 'alert' : 'status'}>
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{PATHS[kind]}</svg>
       <div>{children}</div>
       {action}
@@ -44,7 +59,7 @@ export function Notice({ kind = 'info', children, action }: { kind?: Kind; child
 /** Écran vide : dit ce qui manque, puis propose l'action suivante. */
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="empty">
+    <div className="empty" data-ui="empty">
       <b>{title}</b>
       {children && <p>{children}</p>}
       {action}

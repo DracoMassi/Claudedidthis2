@@ -14,6 +14,34 @@ import type { GeminiRoutingMode, GeminiTaskId, GlossaryEntry } from '../gemini/r
 
 export type UiStyle = 'studio' | 'classique';
 export type UiBg = 'aurore' | 'quadrille' | 'points' | 'papier';
+export type UiDensity = 'compact' | 'confort';
+export type UiMeasure = 'full' | 'prose';
+export type UiAlign = 'left' | 'center' | 'right';
+export type UiDockSide = 'right' | 'left';
+export type NavItemId = 'Générer' | 'Relire' | 'Bibliothèque' | 'Khôlles & TD' | 'Cours' | 'Réglages';
+export const DEFAULT_NAV_ORDER: readonly NavItemId[] = ['Générer', 'Relire', 'Bibliothèque', 'Khôlles & TD', 'Cours', 'Réglages'];
+export type UiLayoutConfig = {
+  v?: number;
+  navAlign: UiAlign;
+  titleAlign: UiAlign;
+  dockSide: UiDockSide;
+  navInTopbar: boolean;
+  dedupeNavQuick: boolean;
+  showSectionHints: boolean;
+  showPageLeads: boolean;
+  navOrder: NavItemId[];
+};
+export const DEFAULT_UI_LAYOUT: UiLayoutConfig = {
+  v: 3,
+  navAlign: 'center',
+  titleAlign: 'left',
+  dockSide: 'right',
+  navInTopbar: true,
+  dedupeNavQuick: true,
+  showSectionHints: false,
+  showPageLeads: false,
+  navOrder: [...DEFAULT_NAV_ORDER],
+};
 export type CoursPdfStyle = 'auto' | 'serif' | 'sans' | 'hybride';
 export type CoursPdfAnnotationMode = 'standard' | 'cornell' | 'espaces' | 'double';
 export type CoursPdfPaper = 'blanc' | 'pointille' | 'quadrille';
@@ -41,8 +69,14 @@ export type Settings = {
   themeOverrides: { light?: Partial<Tokens>; dark?: Partial<Tokens> };
   /** Style visuel de l'interface (studio vivant ou classique statique pour revenir en arrière en un clic). */
   uiStyle: UiStyle;
-  /** Texture / fond d'écran de l'application. */
+  /** Texture / fond d'écran de l'application (arcs architecturaux obsidienne par défaut). */
   uiBg: UiBg;
+  /** Densité de l'interface (compacte par défaut, personnalisable). */
+  uiDensity: UiDensity;
+  /** Largeur de lecture du texte (pleine largeur ou 68 caractères). */
+  uiMeasure: UiMeasure;
+  /** Disposition personnalisable de l'interface (navigation, titres, sous-titres, capsule flottante). */
+  uiLayout: UiLayoutConfig;
   /** Personnalisation du logo affiché dans l'en-tête de l'application. */
   appLogo: AppLogoConfig;
   /** Couleurs des fiches (titres, sous-titres, logo, dégradés), valables pour toutes les fiches sur cet appareil. */
@@ -92,6 +126,9 @@ const defaults = (): Settings => ({
   theme: 'd', mode: 'auto', themeOverrides: {},
   uiStyle: 'studio',
   uiBg: 'aurore',
+  uiDensity: 'compact',
+  uiMeasure: 'full',
+  uiLayout: { ...DEFAULT_UI_LAYOUT, navOrder: [...DEFAULT_NAV_ORDER] },
   appLogo: DEFAULT_APP_LOGO,
   ficheCouleurs: DEFAULT_COULEURS,
   fichePolices: DEFAULT_POLICES,
@@ -112,6 +149,43 @@ const defaults = (): Settings => ({
   onboardingDismissed: false,
 });
 
+function sanitizeNavOrder(raw: unknown): NavItemId[] {
+  const valid = new Set<NavItemId>(DEFAULT_NAV_ORDER);
+  const out: NavItemId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && valid.has(item as NavItemId) && !out.includes(item as NavItemId)) {
+        out.push(item as NavItemId);
+      }
+    }
+  }
+  for (const item of DEFAULT_NAV_ORDER) {
+    if (!out.includes(item)) out.push(item);
+  }
+  return out;
+}
+
+function sanitizeAlign(raw: unknown, fallback: UiAlign): UiAlign {
+  return raw === 'left' || raw === 'center' || raw === 'right' ? raw : fallback;
+}
+
+function sanitizeUiLayout(raw: unknown): UiLayoutConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<UiLayoutConfig>) : {};
+  const isV2 = obj.v === 2 || obj.v === 3 || obj.v === 4;
+  const isV3 = obj.v === 3 || obj.v === 4;
+  return {
+    v: 4,
+    navAlign: isV3 ? sanitizeAlign(obj.navAlign, DEFAULT_UI_LAYOUT.navAlign) : DEFAULT_UI_LAYOUT.navAlign,
+    titleAlign: sanitizeAlign(obj.titleAlign, DEFAULT_UI_LAYOUT.titleAlign),
+    dockSide: obj.dockSide === 'left' || obj.dockSide === 'right' ? obj.dockSide : DEFAULT_UI_LAYOUT.dockSide,
+    navInTopbar: isV3 && typeof obj.navInTopbar === 'boolean' ? obj.navInTopbar : DEFAULT_UI_LAYOUT.navInTopbar,
+    dedupeNavQuick: isV2 && typeof obj.dedupeNavQuick === 'boolean' ? obj.dedupeNavQuick : DEFAULT_UI_LAYOUT.dedupeNavQuick,
+    showSectionHints: isV2 && typeof obj.showSectionHints === 'boolean' ? obj.showSectionHints : DEFAULT_UI_LAYOUT.showSectionHints,
+    showPageLeads: isV2 && typeof obj.showPageLeads === 'boolean' ? obj.showPageLeads : DEFAULT_UI_LAYOUT.showPageLeads,
+    navOrder: sanitizeNavOrder(obj.navOrder),
+  };
+}
+
 let memory: string | null = null; // repli si localStorage est indisponible
 const readRaw = (): string | null => { try { return localStorage.getItem(KEY); } catch { return memory; } };
 const writeRaw = (v: string): void => { try { localStorage.setItem(KEY, v); } catch { memory = v; } };
@@ -122,9 +196,17 @@ export function getSettings(): Settings {
     const parsed: unknown = raw ? JSON.parse(raw) : {};
     const obj = parsed && typeof parsed === 'object' ? (parsed as Partial<Settings>) : {};
     const hasLegacyGithub = Boolean(obj.githubToken && obj.owner && obj.repo);
+    const prevLayoutV = obj.uiLayout && typeof obj.uiLayout === 'object' ? (obj.uiLayout as { v?: number }).v : 0;
+    const hasCustomColors = Boolean(
+      (obj.themeOverrides?.dark && Object.keys(obj.themeOverrides.dark).length > 0) ||
+      (obj.themeOverrides?.light && Object.keys(obj.themeOverrides.light).length > 0),
+    );
+    const migratedTheme = (prevLayoutV ?? 0) < 4 && obj.theme === 'ac' && !hasCustomColors ? 'd' : obj.theme;
     return {
       ...defaults(),
       ...obj,
+      ...(migratedTheme ? { theme: migratedTheme } : {}),
+      uiLayout: sanitizeUiLayout(obj.uiLayout),
       modeAvance: obj.modeAvance ?? hasLegacyGithub,
     };
   } catch {

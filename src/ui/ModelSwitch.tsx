@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { clearJournal, recentAttempts, type AttemptEvent } from '../lib/gemini/journal';
 import { GEMINI_TASK_LIST, resolveModelsForTask } from '../lib/gemini/router';
 import { getSettings, saveSettings } from '../lib/storage/settings';
+import { useSlidingIndicator } from './useSlidingIndicator';
 
 const OUTCOME_LABEL: Record<AttemptEvent['outcome'], string> = {
   ok: 'OK',
@@ -12,6 +13,8 @@ const OUTCOME_LABEL: Record<AttemptEvent['outcome'], string> = {
   other: 'Erreur',
 };
 
+type ModelChoice = 'auto' | 'principal' | 'secours';
+
 /**
  * Bascule Auto (routage par tâche Gemini) / Manuel (Principal / Secours) +
  * journal compact des derniers appels Gemini pour une transparence totale.
@@ -19,7 +22,10 @@ const OUTCOME_LABEL: Record<AttemptEvent['outcome'], string> = {
 export default function ModelSwitch({ compact = false }: { compact?: boolean }) {
   const [s, setS] = useState(getSettings());
   const [showJournal, setShowJournal] = useState(false);
+  const [hoverChoice, setHoverChoice] = useState<ModelChoice | null>(null);
   const [journal, setJournal] = useState<AttemptEvent[]>(() => recentAttempts().slice(-15).reverse());
+  const groupRef = useRef<HTMLDivElement>(null);
+  const btnRefs = useRef<Partial<Record<ModelChoice, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     const f = () => setS(getSettings());
@@ -37,6 +43,9 @@ export default function ModelSwitch({ compact = false }: { compact?: boolean }) 
   const routingMode = s.geminiRoutingMode ?? 'auto';
   const hasAlt = s.modelSecours.trim() !== '';
   const active = hasAlt && s.modeleActif === 'secours' ? 'secours' : 'principal';
+  const selectedChoice: ModelChoice = routingMode === 'auto' ? 'auto' : active;
+  const pillTarget: ModelChoice = hoverChoice && (hoverChoice !== 'secours' || hasAlt) ? hoverChoice : selectedChoice;
+  const { pill } = useSlidingIndicator(groupRef, btnRefs, pillTarget, [selectedChoice, s.model, s.modelSecours, hasAlt, compact]);
 
   const pickManual = (v: 'principal' | 'secours') => {
     saveSettings({ geminiRoutingMode: 'manuel', modeleActif: v });
@@ -50,33 +59,65 @@ export default function ModelSwitch({ compact = false }: { compact?: boolean }) 
 
   return (
     <div className="modelswitch" data-compact={compact || undefined}>
-      <span className="ms-label">Modèle utilisé</span>
-      <div className="ms-group" role="radiogroup" aria-label="Modèle utilisé">
+      <div
+        ref={groupRef}
+        className="ms-group"
+        role="radiogroup"
+        aria-label="Modèle utilisé"
+        data-measured={pill.ready ? '1' : '0'}
+        onMouseLeave={() => setHoverChoice(null)}
+        onPointerLeave={() => setHoverChoice(null)}
+      >
+        <span
+          className="ms-indicator"
+          data-animate={pill.animate ? '1' : '0'}
+          aria-hidden="true"
+          style={pill.ready ? {
+            transform: `translate3d(${pill.x}px, ${pill.y}px, 0)`,
+            width: `${pill.w}px`,
+            height: `${pill.h}px`,
+          } : undefined}
+        />
         <button
+          ref={(el) => { btnRefs.current.auto = el; }}
           type="button"
           role="radio"
           aria-checked={routingMode === 'auto'}
+          data-pill={pillTarget === 'auto' ? '1' : '0'}
+          onMouseEnter={() => setHoverChoice('auto')}
+          onFocus={() => setHoverChoice('auto')}
+          onBlur={() => setHoverChoice((prev) => (prev === 'auto' ? null : prev))}
           onClick={pickAuto}
-          title="Choisit automatiquement le meilleur modèle Gemini selon la tâche"
+          title="Auto par tâche"
         >
           <b>Auto</b>
           <small>par tâche</small>
         </button>
         <button
+          ref={(el) => { btnRefs.current.principal = el; }}
           type="button"
           role="radio"
           aria-checked={routingMode === 'manuel' && active === 'principal'}
+          data-pill={pillTarget === 'principal' ? '1' : '0'}
+          onMouseEnter={() => setHoverChoice('principal')}
+          onFocus={() => setHoverChoice('principal')}
+          onBlur={() => setHoverChoice((prev) => (prev === 'principal' ? null : prev))}
           onClick={() => pickManual('principal')}
         >
           <b>Principal</b>
           <small>{s.model}</small>
         </button>
         <button
+          ref={(el) => { btnRefs.current.secours = el; }}
           type="button"
           role="radio"
           aria-checked={routingMode === 'manuel' && active === 'secours'}
+          data-pill={pillTarget === 'secours' ? '1' : '0'}
           disabled={!hasAlt}
           title={hasAlt ? undefined : 'Renseigne un modèle de secours dans Réglages'}
+          onMouseEnter={() => { if (hasAlt) setHoverChoice('secours'); }}
+          onFocus={() => { if (hasAlt) setHoverChoice('secours'); }}
+          onBlur={() => setHoverChoice((prev) => (prev === 'secours' ? null : prev))}
           onClick={() => pickManual('secours')}
         >
           <b>Secours</b>

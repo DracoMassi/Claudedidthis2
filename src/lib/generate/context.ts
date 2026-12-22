@@ -53,7 +53,6 @@ export function pickCourseSections(
     brief.sujet,
     brief.chapitre,
     ...(brief.contenu_obligatoire ?? []),
-    ...(brief.themes_qcm ?? []),
   ].join(' '));
 
   const ranked = cours
@@ -196,35 +195,37 @@ export function buildPrompt(i: {
   const hasManuals = Boolean(i.referenceLabels?.length || i.referenceSnippets?.length);
   const compareRules = hasProgramme || hasManuals
     ? `
-- PROGRAMME & MANUELS DE RÉFÉRENCE :${hasProgramme ? '\n  • Respecte scrupuleusement le programme officiel fourni (hypothèses exactes, quantificateurs, démonstrations/théorèmes exigibles). N’introduis PAS les notions marquées « HORS PROGRAMME » (ou signale brièvement en piège/remarque qu’une extension est hors programme si le cours de l’étudiant l’évoque).' : ''}${hasManuals ? '\n  • Des extraits ou PDF de manuels de référence (Tout-en-un, cours officiel, annales) sont joints : croise-les avec les extraits de cours de l’étudiant pour vérifier les définitions, corriger les notations imprécises et enrichir les exemples ou contre-exemples classiques.' : ''}${i.compareMode ? '\n  • MODE COMPARAISON CRITIQUE ACTIVÉ : si un extrait du cours de l’étudiant omet une hypothèse, inverse une implication ou laisse une imprécision par rapport au manuel ou au programme officiel, corrige-la rigoureusement et ajoute un bloc "piege" dédié aux erreurs classiques / points de vigilance du jury.' : ''}`
+- PROGRAMME & MANUELS DE RÉFÉRENCE :${hasProgramme ? '\n  • Respecte scrupuleusement le programme officiel fourni (hypothèses exactes, grandeurs, unités SI, démonstrations/théorèmes exigibles). N’introduis PAS les notions marquées « HORS PROGRAMME ».' : ''}${hasManuals ? '\n  • Des extraits ou PDF de manuels de référence (Tout-en-un, cours officiel, annales) sont joints : croise-les avec les extraits de cours de l’étudiant pour vérifier les définitions, les unités, corriger les notations imprécises et enrichir les exemples ou démonstrations.' : ''}${i.compareMode ? '\n  • MODE COMPARAISON CRITIQUE ACTIVÉ : si un extrait du cours de l’étudiant omet une hypothèse, une unité ou laisse une imprécision par rapport au manuel ou au programme officiel, corrige-la directement dans la définition, le théorème, la méthode ou la démonstration concernée.' : ''}`
     : '';
 
   const densityRule =
     format === 'post'
       ? '- Format « post » : pages courtes de 1080×1350.'
       : densite === 'exhaustif'
-        ? '- Format « fiche exhaustive A4 » (SANS LIMITE DE PAGES) : couvre l’INTÉGRALITÉ absolue du chapitre et des extraits fournis sans résumer, éluder ni sacrifier aucune notion. Transforme CHAQUE définition, hypothèse exacte, théorème/proposition, étape de démonstration, formule, méthode pas à pas, cas particulier, piège classique et exemple concret en blocs structurés complets. Produis autant de pages A4 bien structurées que le cours l’exige (6, 10, 15, 20+ pages si nécessaire). Lors d’une retouche de débordement A4, DÉPLACE les derniers blocs sur une page supplémentaire au lieu de supprimer ou abréger du cours.'
+        ? '- Format « fiche exhaustive A4 » (SANS LIMITE DE PAGES) : couvre l’INTÉGRALITÉ absolue du chapitre et des extraits fournis sans résumer, éluder ni sacrifier aucune notion. Transforme CHAQUE définition, loi/théorème (avec hypothèses exactes), étape de démonstration, formule avec unités et signification des grandeurs, méthode/protocole pas à pas, cas particulier et exemple concret en blocs structurés complets. Produis autant de pages A4 bien structurées que le cours l’exige (6, 10, 15, 20+ pages si nécessaire). Lors d’une retouche de débordement A4, DÉPLACE les derniers blocs sur une page supplémentaire au lieu de supprimer ou abréger du cours.'
         : densite === 'synthese'
-          ? '- Format « fiche synthèse A4 » : 1 à 2 pages denses allant droit à l’essentiel (définitions, formules clés, méthode réflexe, pièges majeurs).'
+          ? '- Format « fiche synthèse A4 » : 1 à 2 pages denses allant droit à l’essentiel (définitions, lois clés, formulaire avec unités, méthode/protocole réflexe).'
           : i.brief.source_cours?.length
             ? '- Format « fiche » (A4) : couvre en profondeur toutes les notions des extraits fournis sans survol superficiel, sur autant de pages A4 que nécessaire.'
             : '- Format « fiche » (A4) : une page dense par idée directrice.';
 
   const partRule = i.part
-    ? `\n- PARTIE ${i.part.index}/${i.part.total} D'UNE FICHE MULTI-PARTIES : traite UNIQUEMENT et EN PROFONDEUR les extraits fournis ci-dessous pour cette partie, sans résumer et sans répéter les thèmes déjà traités dans les parties précédentes${i.part.coveredTopics?.length ? ` (${i.part.coveredTopics.join(', ')})` : ''}. ${i.part.index < i.part.total ? 'Ne mets aucun bloc "qcm" dans cette partie intermédiaire (ils seront placés dans la dernière partie).' : 'Inclus ici les QCM finaux de synthèse si demandés dans le brief.'}`
+    ? `\n- PARTIE ${i.part.index}/${i.part.total} D'UNE FICHE MULTI-PARTIES : traite UNIQUEMENT et EN PROFONDEUR les extraits fournis ci-dessous pour cette partie, sans résumer et sans répéter les thèmes déjà traités dans les parties précédentes${i.part.coveredTopics?.length ? ` (${i.part.coveredTopics.join(', ')})` : ''}.`
     : '';
 
-  const system = `Tu es l'auteur des fiches Séquentia, niveau ${i.brief.niveau} (classes préparatoires et lycée).
+  const system = `Tu es l'auteur des fiches Séquentia, niveau ${i.brief.niveau} (Physique-Chimie en priorité, ainsi que Mathématiques et Sciences de l'ingénieur en lycée et CPGE).
 Tu réponds UNIQUEMENT par un objet JSON conforme au schéma ci-dessous. Aucun texte autour.
 
 RÈGLES
-- Rigueur : hypothèses explicites, quantificateurs corrects, aucune affirmation non justifiée.
+- Identité éditoriale Séquentia : fiches de cours propres et directes façon manuel scientifique (définitions nettes, rappel des lois, formulaire avec grandeurs et unités SI, démonstrations pas-à-pas structurées, étapes à suivre / protocoles / méthodes, exemples d'application, schémas et graphes clairs).
+- Interdictions strictes : N'AJOUTE JAMAIS de bloc « piege » ni de bloc « qcm ». Ces deux types de blocs sont exclus des fiches Séquentia.
+- Rigueur : hypothèses explicites, unités SI précisées pour chaque grandeur physique, quantificateurs corrects, aucune affirmation non justifiée.
 - Ne contredis jamais les extraits de cours fournis (sauf erreur manifeste contredite par le manuel de référence et le programme officiel, auquel cas tu rectifies selon le BO) ; si une information manque, omets-la.
 - LaTeX entre $...$ ou $$...$$ dans les textes. Dans le JSON, échappe chaque backslash : "\\\\frac{a}{b}".
 - formule.latex : LaTeX BRUT, jamais de $ autour. N'ajoute PAS de champ "legende" sur les blocs "formule" (réserve "legende" uniquement aux blocs "graphe" et "figure").
 - Utilise les macros de la charte (\\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card…). Pas de \\usepackage, pas de TikZ, pas de \\textbf dans les formules ; équations multilignes en aligned uniquement.
 - schema_version = "1.1" (ou "1.2" si la fiche contient un bloc graphe) ; meta.statut = "a_verifier" ; meta.format = "${format}".
-- Blocs CPGE disponibles en plus des blocs classiques : "question_cours" (question, reponse), "contre_exemple" (propriete, exemple), "formulaire" (titre, lignes:[{label, latex}]), "algorithme" (titre, code, complexite?).${graphRules(i.brief.schemas)}${compareRules}
+- Blocs disponibles : "definition", "theoreme" (lois, principes, théorèmes), "demonstration", "methode" (étapes à suivre, protocole), "formule", "formulaire" (titre, lignes:[{label, latex}]), "proprietes", "exemple", "question_cours" (question, reponse), "contre_exemple" (propriete, exemple), "algorithme" (titre, code, complexite?), "graphe", "figure".${graphRules(i.brief.schemas)}${compareRules}
 ${densityRule}${partRule}
 
 CHARTE ÉDITORIALE

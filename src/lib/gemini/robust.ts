@@ -1,5 +1,5 @@
 import { RateLimitError, ServerBusyError } from '../errors';
-import { postGeminiDetailed, type GeminiResult } from './client';
+import { postGeminiDetailed, postGeminiStreamDetailed, type GeminiResult } from './client';
 import type { RequestBudget } from './budget';
 import { withRetry, type RetryEvent, type RetryOpts } from './retry';
 
@@ -10,6 +10,8 @@ export type RobustCfg = {
   /** Plafonds locaux : chaque tentative est comptée, et remboursée si le serveur était surchargé. */
   budget?: RequestBudget;
   onEvent?: (e: RetryEvent) => void;
+  /** Reçoit le texte accumulé en direct lorsque le flux SSE est actif. */
+  onStreamText?: (accumulatedText: string) => void;
   fetchImpl?: typeof fetch;
   retry?: Partial<RetryOpts>;
   /** Métadonnées de tâche pour le journal de transparence des appels Gemini. */
@@ -37,6 +39,15 @@ export function robustPost(cfg: RobustCfg, body: unknown): Promise<GeminiResult>
       ticket = cfg.budget.record();
     }
     try {
+      if (cfg.onStreamText) {
+        return await postGeminiStreamDetailed({
+          key: cfg.key,
+          model,
+          body,
+          fetchImpl: cfg.fetchImpl,
+          onChunk: cfg.onStreamText,
+        });
+      }
       return await postGeminiDetailed({ key: cfg.key, model, body, fetchImpl: cfg.fetchImpl });
     } catch (e) {
       if (e instanceof ServerBusyError) cfg.budget?.refund(ticket);

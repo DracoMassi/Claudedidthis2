@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import type { Fx } from './fx';
+import { fxClass, precisionPointerHandlers, type Fx } from './fx';
 
 type State = 'idle' | 'loading' | 'success' | 'error';
 type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'children'> & {
@@ -29,7 +29,7 @@ function Check() {
 }
 
 /** Bouton à états idle → loading → success | error. La largeur reste stable entre les états. */
-export default function AsyncButton({ run, children, successLabel = 'Terminé', errorLabel = 'Réessayer', className = '', fx, ...rest }: Props) {
+export default function AsyncButton({ run, children, successLabel = 'Terminé', errorLabel = 'Réessayer', className = '', fx, onPointerEnter, onPointerMove, onPointerLeave, onPointerCancel, ...rest }: Props) {
   const [state, setState] = useState<State>('idle');
   const [width, setWidth] = useState<number | undefined>();
   const ref = useRef<HTMLButtonElement>(null);
@@ -50,8 +50,15 @@ export default function AsyncButton({ run, children, successLabel = 'Terminé', 
     timer.current = window.setTimeout(() => { setState('idle'); setWidth(undefined); }, ok ? 1600 : 2200);
   };
 
+  const ptr = precisionPointerHandlers<HTMLButtonElement>(fx, rest.disabled || state === 'loading', {
+    onPointerEnter,
+    onPointerMove,
+    onPointerLeave,
+    onPointerCancel,
+  });
+
   return (
-    <button ref={ref} {...rest} className={`${className} async`.trim()} data-state={state} aria-busy={state === 'loading'}
+    <button ref={ref} {...rest} {...ptr} data-fx={fx} className={`${fx ? fxClass(fx) : ''} ${className} async`.trim()} data-state={state} aria-busy={state === 'loading'}
       style={{ ...rest.style, minWidth: width }} onClick={() => void click()}>
       <span className="async-label" key={state}>
         {state === 'loading' && <Spinner />}

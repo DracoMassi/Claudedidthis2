@@ -2,6 +2,7 @@ import { buildBody } from '../lib/gemini/client';
 import { RequestBudget } from '../lib/gemini/budget';
 import { robustPost } from '../lib/gemini/robust';
 import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
+import { extractStreamLines } from '../lib/gemini/streamPreview';
 import type { RetryEvent } from '../lib/gemini/retry';
 import type { GenerateDeps, OverflowDetail } from '../lib/generate/loop';
 import { checkOverflow, measureOverflowDetails, renderFiche } from '../lib/render/renderFiche';
@@ -34,6 +35,7 @@ export function makeGenerateDeps(
   onEvent?: (e: RetryEvent) => void,
   onPhase?: (message: string) => void,
   task: GeminiTaskId = 'fiche_stem',
+  onStreamLines?: (lines: string[]) => void,
 ): GenerateDeps {
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
   let n = 0;
@@ -42,15 +44,31 @@ export function makeGenerateDeps(
       onTour(++n);
       const r = resolveModelsForTask(task, getSettings());
       onPhase?.(`Tour ${n} sur ${MAX_TOURS} : envoi à Gemini (${r.primary} · ${r.taskLabel})…`);
+      onStreamLines?.([]);
+      let lastPush = 0;
+      const onStreamText = onStreamLines
+        ? (acc: string) => {
+            const now = Date.now();
+            if (now - lastPush < 80) return;
+            lastPush = now;
+            const preview = extractStreamLines(acc, 3);
+            if (preview.length > 0) onStreamLines(preview);
+          }
+        : undefined;
       const res = await robustPost({
         key: s.geminiKey,
         models: r.models,
         budget,
         onEvent,
+        onStreamText,
         task: r.task,
         taskLabel: r.taskLabel,
         reason: r.reason,
       }, buildBody(system, messages));
+      if (onStreamLines) {
+        const finalPreview = extractStreamLines(res.text, 3);
+        if (finalPreview.length > 0) onStreamLines(finalPreview);
+      }
       onPhase?.(`Tour ${n} sur ${MAX_TOURS} : réponse reçue, lecture du JSON…`);
       return res.text;
     },

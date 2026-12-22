@@ -21,11 +21,11 @@ export const DEFAULT_CHARTE_MD = `# Charte Séquentia
 - Fiches claires, rigoureuses et lisibles au format A4 (ou 4:5 pour un post).
 - Chaque théorème précise ses hypothèses exactes avant la conclusion.
 - Formules en LaTeX standard ($...$ en ligne, $$...$$ en bloc) sans commande exotique.
-- Pas de texte superflu : définitions précises, méthodes actionnables, pièges classiques signalés.
+- Pas de texte superflu : définitions précises, lois, formules avec unités SI, démonstrations pas-à-pas et méthodes/protocoles actionnables (sans blocs Piège ni QCM).
 
 ## Checklist de relecture
 
-- Hypothèses explicites (intervalle, bornes, régularité)
+- Hypothèses explicites et unités SI cohérentes sur chaque grandeur
 - Quantificateurs et notations cohérents sur toute la fiche
 - Aucune formule coupée ni bloc qui déborde de la page
 `;
@@ -175,8 +175,6 @@ export const STARTER_FICHE: Fiche = {
       sujet: 'Théorème des valeurs intermédiaires',
       format: 'fiche',
       contenu_obligatoire: ['Énoncé du TVI', 'Cas strictement monotone', 'Méthode de dichotomie'],
-      pieges: ['Oublier la continuité sur tout le segment [a, b]'],
-      nb_qcm: 0,
     },
   },
   pages: [
@@ -199,9 +197,9 @@ export const STARTER_FICHE: Fiche = {
           ],
         },
         {
-          type: 'piege',
-          texte: 'Appliquer le TVI alors que $f$ n’est pas continue en un point de $[a, b]$.',
-          correction: 'Toujours vérifier la continuité sur tout le segment $[a, b]$ avant d’appliquer le TVI.',
+          type: 'exemple',
+          enonce: 'Montrer que $x^3 + x - 1 = 0$ admet une unique solution réelle.',
+          solution: 'Soit $f(x) = x^3 + x - 1$, continue et strictement croissante sur $[0, 1]$ ($f’(x) = 3x^2 + 1 > 0$). Comme $f(0) = -1 < 0 < 1 = f(1)$, le corollaire du TVI donne une unique solution dans $]0, 1[$.',
         },
       ],
     },

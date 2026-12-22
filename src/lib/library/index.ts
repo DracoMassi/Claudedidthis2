@@ -29,7 +29,8 @@ export function formatSlugTitle(slug: string): string {
 }
 
 export function itemDisplayTitle(item: Pick<LibraryItem, 'slug' | 'title'>): string {
-  return item.title?.trim() || formatSlugTitle(item.slug);
+  const raw = item.title?.trim() || formatSlugTitle(item.slug);
+  return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
 }
 
 /** Seules les fiches validées sont enregistrées dans le dépôt : statut `verifie`. Le statut d'un cours se lit dans son en-tête. */

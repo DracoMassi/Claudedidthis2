@@ -39,13 +39,17 @@ import AsyncButton from './AsyncButton';
 import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
 import DocumentScanner from './DocumentScanner';
 import DrivePickerPanel from './DrivePickerPanel';
-import { SelectField, TextArea, TextField } from './Field';
+import { TextArea, TextField } from './Field';
 import { FxButton } from './fx';
+import { Camera, FolderOpen } from './icons';
+import RadialMatiereSelector from './RadialMatiereSelector';
+import SegmentedField from './SegmentedField';
 import { useCorpus } from './hooks';
-import { Empty, Notice, Quota, Section } from './kit';
+import { Empty, Notice, Quota, Section, capitalizeFirst } from './kit';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
+import SlidingGroup from './SlidingGroup';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
 import { cancelRemote, coursSpec, sendRemote } from './remoteJob';
 import { cancelAuto, rerunCoursLot, resumeNow, startCoursRun } from './runCours';
@@ -57,6 +61,17 @@ type Meta = Omit<CoursMeta, 'statut'>;
 export type CoursEditSeed = { path: string; sha?: string; meta: Meta; md: string };
 type View = { id: string | null; originalPath?: string; baseSha?: string; meta: Meta; md: string };
 type Row = { id: string; done: number; total: number; lots: LotInfo[]; meta?: Meta };
+
+const EDITOR_LAYOUT_OPTIONS = [
+  { value: 'split', label: 'Édition + Aperçu' },
+  { value: 'edit', label: 'Édition seule' },
+  { value: 'preview', label: 'Lecture seule' },
+] as const;
+
+const RIGHT_PANE_OPTIONS = [
+  { value: 'rendu', label: 'Rendu' },
+  { value: 'source', label: 'Source' },
+] as const;
 
 const PRIMARY_INSERTS: { label: string; snippet: string }[] = [
   { label: 'Théorème', snippet: '\n> **Théorème (Nom).** Soit $...$ alors $...$.\n' },
@@ -622,13 +637,42 @@ export default function Cours({
 
   if (view) {
     const showSourceTab = lots.length > 0;
+    const mobileTabOptions = showSourceTab
+      ? ([
+          { value: 'editer', label: 'Éditer' },
+          { value: 'rendu', label: 'Rendu' },
+          { value: 'source', label: 'Source' },
+        ] as const)
+      : ([
+          { value: 'editer', label: 'Éditer' },
+          { value: 'rendu', label: 'Rendu' },
+        ] as const);
     return (
-      <div>
-        <div className="card">
-          <div className="grid3">
-            <SelectField label="Matière" value={view.meta.matiere} onChange={(e) => { saveLastClassification({ matiere: e.target.value }); setWikiOverride(null); setView({ ...view, meta: { ...view.meta, matiere: e.target.value } }); }}>{withCurrentOption(MATIERE_OPTIONS, view.meta.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
-            <SelectField label="Niveau" value={view.meta.niveau} onChange={(e) => { saveLastClassification({ niveau: e.target.value }); setView({ ...view, meta: { ...view.meta, niveau: e.target.value } }); }}>{withCurrentOption(NIVEAU_OPTIONS, view.meta.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
-            <TextField label="Chapitre" value={view.meta.chapitre} onChange={(e) => setView({ ...view, meta: { ...view.meta, chapitre: e.target.value } })} />
+      <div className="cours-editor-shell">
+        <div className="card cours-header-card">
+          <RadialMatiereSelector
+            compact
+            value={view.meta.matiere}
+            options={withCurrentOption(MATIERE_OPTIONS, view.meta.matiere)}
+            onChange={(val) => { saveLastClassification({ matiere: val }); setWikiOverride(null); setView({ ...view, meta: { ...view.meta, matiere: val } }); }}
+          />
+          <SegmentedField
+            label="Niveau"
+            value={view.meta.niveau}
+            primaryCount={6}
+            options={withCurrentOption(NIVEAU_OPTIONS, view.meta.niveau)}
+            onChange={(val) => { saveLastClassification({ niveau: val }); setView({ ...view, meta: { ...view.meta, niveau: val } }); }}
+          />
+          <div className="cours-chapter-field">
+            <TextField
+              label="Chapitre"
+              value={view.meta.chapitre}
+              onChange={(e) => setView({ ...view, meta: { ...view.meta, chapitre: e.target.value } })}
+              onBlur={() => {
+                const next = capitalizeFirst(view.meta.chapitre);
+                if (next !== view.meta.chapitre) setView({ ...view, meta: { ...view.meta, chapitre: next } });
+              }}
+            />
           </div>
           {problems.length === 0 ? <Notice kind="ok">Tous les contrôles sont au vert.</Notice> : <Notice kind="error"><ul style={{ margin: 0, paddingLeft: 18 }}>{problems.map((p, i) => <li key={i}>{p.message}</li>)}</ul></Notice>}
 
@@ -714,19 +758,26 @@ export default function Cours({
         </div>
 
         <div className="cours-editor-top-controls">
-          <div className="cours-mobile-tabs segmented" role="tablist" aria-label="Vue de l’éditeur">
-            <button type="button" role="tab" aria-selected={mobilePane === 'editer'} aria-pressed={mobilePane === 'editer'} onClick={() => setMobilePane('editer')}>Éditer</button>
-            <button type="button" role="tab" aria-selected={mobilePane === 'rendu'} aria-pressed={mobilePane === 'rendu'} onClick={() => { setMobilePane('rendu'); setRightPane('rendu'); }}>Rendu</button>
-            {showSourceTab && (
-              <button type="button" role="tab" aria-selected={mobilePane === 'source'} aria-pressed={mobilePane === 'source'} onClick={() => { setMobilePane('source'); setRightPane('source'); }}>Source</button>
-            )}
+          <div className="cours-mobile-tabs-wrap">
+            <SlidingGroup
+              ariaLabel="Vue de l’éditeur"
+              value={mobilePane}
+              options={mobileTabOptions}
+              onChange={(v) => {
+                const next = v as 'editer' | 'rendu' | 'source';
+                setMobilePane(next);
+                if (next === 'rendu' || next === 'source') setRightPane(next);
+              }}
+              className="cours-mobile-tabs"
+            />
           </div>
-          <div className="review-desktop-bar" role="group" aria-label="Disposition de l’éditeur de cours" style={{ marginBottom: 0 }}>
-            <div className="segmented">
-              <button type="button" aria-pressed={desktopLayout === 'split'} onClick={() => setDesktopLayout('split')}>Édition + Aperçu</button>
-              <button type="button" aria-pressed={desktopLayout === 'edit'} onClick={() => setDesktopLayout('edit')}>Édition seule</button>
-              <button type="button" aria-pressed={desktopLayout === 'preview'} onClick={() => setDesktopLayout('preview')}>Lecture seule</button>
-            </div>
+          <div className="review-desktop-bar" role="group" aria-label="Disposition de l’éditeur de cours">
+            <SlidingGroup
+              ariaLabel="Disposition de l’éditeur de cours"
+              value={desktopLayout}
+              options={EDITOR_LAYOUT_OPTIONS}
+              onChange={(v) => setDesktopLayout(v as 'split' | 'edit' | 'preview')}
+            />
           </div>
         </div>
 
@@ -863,10 +914,16 @@ export default function Cours({
                 {rightPane === 'source' && showSourceTab ? 'Page source' : 'Rendu KaTeX en direct'}
               </h3>
               {showSourceTab && (
-                <div className="segmented" role="group" aria-label="Panneau de droite">
-                  <button type="button" aria-pressed={rightPane === 'rendu'} onClick={() => { setRightPane('rendu'); setMobilePane('rendu'); }}>Rendu</button>
-                  <button type="button" aria-pressed={rightPane === 'source'} onClick={() => { setRightPane('source'); setMobilePane('source'); }}>Source</button>
-                </div>
+                <SlidingGroup
+                  ariaLabel="Panneau de droite"
+                  value={rightPane}
+                  options={RIGHT_PANE_OPTIONS}
+                  onChange={(v) => {
+                    const next = v as 'rendu' | 'source';
+                    setRightPane(next);
+                    setMobilePane(next);
+                  }}
+                />
               )}
             </div>
 
@@ -927,25 +984,44 @@ export default function Cours({
   }
 
   return (
-    <div>
+    <div className="cours-shell">
       <AbbreviationBanner />
-      <div className="card">
+      <div className="card cours-import-card">
         <Section title="Quel cours ?">
-          <div className="grid3">
-            <SelectField label="Matière" value={meta.matiere} onChange={(e) => { saveLastClassification({ matiere: e.target.value }); setMeta({ ...meta, matiere: e.target.value }); }}>{withCurrentOption(MATIERE_OPTIONS, meta.matiere).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
-            <SelectField label="Niveau" value={meta.niveau} onChange={(e) => { saveLastClassification({ niveau: e.target.value }); setMeta({ ...meta, niveau: e.target.value }); }}>{withCurrentOption(NIVEAU_OPTIONS, meta.niveau).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</SelectField>
-            <TextField label="Chapitre" value={meta.chapitre} onChange={(e) => setMeta({ ...meta, chapitre: e.target.value })} />
+          <RadialMatiereSelector
+            compact
+            value={meta.matiere}
+            options={withCurrentOption(MATIERE_OPTIONS, meta.matiere)}
+            onChange={(val) => { saveLastClassification({ matiere: val }); setMeta({ ...meta, matiere: val }); }}
+          />
+          <SegmentedField
+            label="Niveau"
+            value={meta.niveau}
+            primaryCount={6}
+            options={withCurrentOption(NIVEAU_OPTIONS, meta.niveau)}
+            onChange={(val) => { saveLastClassification({ niveau: val }); setMeta({ ...meta, niveau: val }); }}
+          />
+          <div className="cours-chapter-field">
+            <TextField
+              label="Chapitre"
+              value={meta.chapitre}
+              onChange={(e) => setMeta({ ...meta, chapitre: e.target.value })}
+              onBlur={() => {
+                const next = capitalizeFirst(meta.chapitre);
+                if (next !== meta.chapitre) setMeta({ ...meta, chapitre: next });
+              }}
+            />
           </div>
         </Section>
         <Section title="D’où vient-il ?" hint="PDF, photos ou fichiers texte sont découpés en lots, transcrits puis contrôlés.">
           <div className="drop-row">
             <label className="drop">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></svg>
+              <FolderOpen weight="fill" size={22} aria-hidden="true" className="icon-neon-hover" />
               <div><b>Choisir dans Fichiers</b><span>PDF, images, .md, .tex, .txt</span></div>
               <input type="file" multiple accept="application/pdf,image/*,.md,.tex,.txt" onChange={(e) => void onFiles(e.target.files)} />
             </label>
             <label className="drop">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+              <Camera weight="fill" size={22} aria-hidden="true" className="icon-neon-hover" />
               <div><b>Prendre une photo</b><span>Appareil photo de l’iPad / iPhone</span></div>
               <input type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} />
             </label>
@@ -1026,7 +1102,7 @@ export default function Cours({
       {!msg && finished && (
         <Notice kind={finished.outcome === 'ok' ? 'ok' : 'error'} action={<button onClick={() => dismissJob(finished.kind)}>Fermer</button>}>{finished.message}</Notice>
       )}
-      <h2 className="h2">Imports en cours <small>{rows.length > 0 ? `${rows.length}` : ''}</small></h2>
+      <h2 className="h2">Imports en cours <small className="tabular">{rows.length > 0 ? `${rows.length}` : ''}</small></h2>
       {rows.length === 0 && <Empty title="Aucun import">Dépose un PDF ou des photos ci-dessus : la progression de chaque lot s’affichera ici.</Empty>}
       {rActive && rMine && (
         <div className="card">
@@ -1037,13 +1113,13 @@ export default function Cours({
       {job && (job.state === 'running' || job.state === 'waiting') && (
         <div className="card"><LiveProgress job={job} onResume={resumeNow} onCancel={cancelAuto} /></div>
       )}
-      <ul className="rows">
+      <ul className="rows cours-import-rows">
       {rows.map((r) => {
         const bad = r.lots.filter((l) => l.state === 'suspect' || l.state === 'failed').length;
         const ok = r.lots.filter((l) => l.state === 'ok').length;
         const stateOf = (l: LotInfo, i: number) => (runningId === r.id && i === r.done && l.state === 'pending' ? 'running' as const : l.state);
         return (
-          <li key={r.id} className="card" style={{ marginBottom: 0 }}>
+          <li key={r.id} className="card cours-import-item" style={{ marginBottom: 0 }}>
             <div className="rowcard" style={{ padding: 0, background: 'transparent', border: 0 }}>
               <div className="what">
                 <b>{r.meta?.chapitre ?? r.id}</b>

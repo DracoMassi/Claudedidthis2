@@ -64,13 +64,12 @@ body { margin: 0; font-family: var(--font-corps); color: var(--text); background
 [data-fiche] .bloc p { margin: 0 0 var(--f-p-gap, 6px); }
 [data-fiche] .bloc p:last-child { margin-bottom: 0; }
 [data-fiche] .bloc ol, [data-fiche] .bloc ul { margin: 4px 0; padding-left: 1.3em; }
-[data-fiche] .qcm-choix { list-style-type: upper-alpha; }
 [data-fiche] .formule { text-align: center; font-size: calc(38px * var(--f-k, 1) * var(--f-k-corps, 1) * var(--f-k-formule, 1)); }
 [data-fiche] .formule .katex-display { margin: 0.25em 0; overflow-x: auto; overflow-y: hidden; }
 [data-fiche] .formule .katex-display::-webkit-scrollbar { display: none; }
 [data-fiche] .formule .katex { text-decoration: none; border-bottom: 0; }
 [data-fiche] .legende { font-size: calc(22px * var(--f-k, 1) * var(--f-k-corps, 1)); color: #555555; font-weight: 400; margin-top: 6px; }
-[data-fiche] .piege-texte { color: var(--f-rouge-fonce); }
+[data-fiche] .ce-exemple { color: var(--f-rouge-fonce); }
 [data-fiche] .fiche-pied { display: flex; justify-content: space-between; font-size: calc(22px * var(--f-k, 1) * var(--f-k-corps, 1)); color: #666666; }
 
 .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--badge-bg); color: var(--accent-dark); }

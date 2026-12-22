@@ -1,7 +1,7 @@
 import type { Db } from '../storage/db';
 import type { Block, Fiche } from '../types';
 
-/** Un bloc de fiche (définition, théorème, QCM…) mis de côté pour la génération. `page` et `index` sont comptés depuis 0. */
+/** Un bloc de fiche (définition, théorème, formule, formulaire…) mis de côté pour la génération. `page` et `index` sont comptés depuis 0. */
 export type RefBlock = { page: number; index: number; block: Block };
 /** Les blocs retenus d'une même fiche (ou d'un JSON collé). */
 export type Ref = { id: string; titre: string; path?: string; matiere?: string; blocks: RefBlock[] };
@@ -12,7 +12,8 @@ export const EMPTY_REFS: RefSet = { items: [], mode: 'inspire' };
 
 const TYPES: Record<string, string> = {
   definition: 'Définition', theoreme: 'Théorème', demonstration: 'Démonstration', methode: 'Méthode', formule: 'Formule',
-  piege: 'Piège', exemple: 'Exemple', qcm: 'QCM', proprietes: 'Propriétés', figure: 'Figure', graphe: 'Graphe',
+  exemple: 'Exemple', proprietes: 'Propriétés', figure: 'Figure', graphe: 'Graphe',
+  question_cours: 'Question de cours', contre_exemple: 'Contre-exemple', formulaire: 'Formulaire', algorithme: 'Algorithme',
 };
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const clip = (t: string, n = 60) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };

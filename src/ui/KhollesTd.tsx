@@ -3,11 +3,17 @@ import { MATIERE_OPTIONS } from '../lib/classification';
 import {
   buildKholleSheetWithGemini,
   buildTdSheetWithGemini,
+  fetchRssPdfAsFile,
+  findPairedRssItem,
   fusePolyAndNotesWithGemini,
+  isCorrectionTitle,
   isValidRssUrl,
+  loadCachedRssXml,
+  matchRssItems,
   parseRssXml,
   S2I_ACHARD_MPSI_BASE_URL,
   S2I_ACHARD_MPSI_RESOURCES,
+  saveCachedRssXml,
   type InlineBinaryFile,
   type RssItem,
 } from '../lib/cours/kholle';
@@ -21,12 +27,94 @@ import { slugify } from '../lib/slug';
 import type { Db } from '../lib/storage/db';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import AnnotationPdfBar from './AnnotationPdfBar';
-import { SelectField, TextArea, TextField } from './Field';
+import { TextArea, TextField } from './Field';
+import RadialMatiereSelector from './RadialMatiereSelector';
 import { useCorpus } from './hooks';
-import { Notice, Section } from './kit';
+import { FileText, UploadSimple } from './icons';
+import { Notice, Section, capitalizeFirst } from './kit';
 import { messageFor } from './messages';
+import SlidingGroup from './SlidingGroup';
 
 type SubMode = 'kholle' | 'td' | 'fusion' | 'veille';
+
+const MODE_OPTIONS = [
+  { value: 'kholle', label: 'Khôlle' },
+  { value: 'td', label: 'TD' },
+  { value: 'fusion', label: 'Fusion Poly' },
+  { value: 'veille', label: 'Veille & S2I' },
+] as const;
+
+const RSS_FILTER_OPTIONS = [
+  { value: 'all', label: 'Tout' },
+  { value: 'kholle', label: 'Khôlles' },
+  { value: 'td', label: 'TD' },
+  { value: 'cours', label: 'Cours' },
+] as const;
+
+function FileAttachZone({
+  label,
+  files,
+  onFiles,
+}: {
+  label: string;
+  files: InlineBinaryFile[];
+  onFiles: (next: InlineBinaryFile[]) => void;
+}) {
+  const [dragging, setDragging] = useState(false);
+
+  const append = (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    void readFiles(list).then((added) => onFiles([...files, ...added]));
+  };
+
+  return (
+    <div className="kholle-attach">
+      <label
+        className={`kholle-dropzone${dragging ? ' is-drag-over' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!dragging) setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          append(e.dataTransfer.files);
+        }}
+      >
+        <UploadSimple size={15} weight="bold" aria-hidden="true" />
+        <span>{label}</span>
+        <input
+          type="file"
+          accept="application/pdf,image/*"
+          multiple
+          onChange={(e) => {
+            append(e.target.files);
+            e.target.value = '';
+          }}
+        />
+      </label>
+      {files.length > 0 && (
+        <ul className="kholle-file-list" aria-label="Fichiers joints">
+          {files.map((f, idx) => (
+            <li key={`${f.name}-${idx}`} className="kholle-file-item">
+              <FileText size={13} aria-hidden="true" />
+              <span className="kholle-file-name" title={f.name}>{f.name}</span>
+              <button
+                type="button"
+                className="kholle-file-remove"
+                aria-label={`Retirer ${f.name}`}
+                onClick={() => onFiles(files.filter((_, i) => i !== idx))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 async function readFiles(list: FileList | null): Promise<InlineBinaryFile[]> {
   if (!list) return [];
@@ -79,8 +167,12 @@ export default function KhollesTd({
 
   // Veille Cahier de Prépa (RSS) & S2I Achard
   const [rssUrl, setRssUrl] = useState(() => getSettings().cahierPrepaRssUrl ?? '');
-  const [rssXml, setRssXml] = useState('');
-  const [rssItems, setRssItems] = useState<RssItem[]>([]);
+  const [rssXml, setRssXml] = useState(() => loadCachedRssXml());
+  const [rssItems, setRssItems] = useState<RssItem[]>(() => {
+    const cached = loadCachedRssXml();
+    return cached ? parseRssXml(cached) : [];
+  });
+  const [rssQuery, setRssQuery] = useState('');
   const [rssFilter, setRssFilter] = useState<'all' | 'kholle' | 'td' | 'cours'>('all');
 
   // Document interactif résultant
@@ -286,6 +378,7 @@ export default function KhollesTd({
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const xml = await r.text();
       setRssXml(xml);
+      saveCachedRssXml(xml);
       const parsed = parseRssXml(xml);
       setRssItems(parsed);
       setMsg(`${parsed.length} élément${parsed.length > 1 ? 's' : ''} chargé${parsed.length > 1 ? 's' : ''} depuis le flux RSS.`);
@@ -295,280 +388,425 @@ export default function KhollesTd({
   };
 
   const parsePastedRss = () => {
+    saveCachedRssXml(rssXml);
     const parsed = parseRssXml(rssXml);
     setRssItems(parsed);
-    setMsg(parsed.length ? `${parsed.length} élément${parsed.length > 1 ? 's' : ''} extrait${parsed.length > 1 ? 's' : ''}.` : 'Aucun élément RSS reconnu dans ce XML.');
+    setMsg(parsed.length ? `${parsed.length} élément${parsed.length > 1 ? 's' : ''} extrait${parsed.length > 1 ? 's' : ''} et mémorisé${parsed.length > 1 ? 's' : ''}.` : 'Aucun élément RSS reconnu dans ce XML.');
   };
 
+  const pasteAndSearchRss = async () => {
+    try {
+      const clip = await navigator.clipboard?.readText?.();
+      if (clip && clip.trim()) {
+        setRssQuery(clip.trim());
+        return;
+      }
+      setMsg('Presse-papiers vide : colle le nom du document dans la barre.');
+    } catch {
+      setMsg('Colle le nom avec Ctrl+V / Cmd+V dans la barre de recherche.');
+    }
+  };
+
+  const useRssItem = async (item: RssItem, paired?: RssItem | null) => {
+    setBusy(true);
+    try {
+      if (paired) {
+        const enonceItem = isCorrectionTitle(item.title) ? paired : item;
+        const corrigeItem = isCorrectionTitle(item.title) ? item : paired;
+        setTitre(enonceItem.title);
+        setMode('td');
+        const [fEnonce, fCorrige] = await Promise.all([
+          fetchRssPdfAsFile(enonceItem.link, enonceItem.title),
+          fetchRssPdfAsFile(corrigeItem.link, corrigeItem.title),
+        ]);
+        if (fEnonce) setEnonceFiles([fEnonce]);
+        else setEnonceText(enonceItem.description || enonceItem.title);
+        if (fCorrige) setCorrigeFiles([fCorrige]);
+        else setCorrigeText(corrigeItem.description || corrigeItem.title);
+        setMsg(
+          fEnonce && fCorrige
+            ? 'Énoncé et corrigé importés directement depuis le flux RSS.'
+            : 'Paire retrouvée. Si le navigateur bloque le PDF direct (CORS), ouvre les liens depuis l’onglet Veille.',
+        );
+        return;
+      }
+
+      setTitre(item.title);
+      const pdf = await fetchRssPdfAsFile(item.link, item.title);
+      if (mode === 'td' || item.category === 'td') {
+        setMode('td');
+        if (isCorrectionTitle(item.title)) {
+          if (pdf) setCorrigeFiles([pdf]);
+          else setCorrigeText(item.description || item.title);
+        } else {
+          if (pdf) setEnonceFiles([pdf]);
+          else setEnonceText(item.description || item.title);
+        }
+      } else if (mode === 'fusion') {
+        if (pdf) setPolyFiles([pdf]);
+        else setPolyText(item.description || item.title);
+      } else {
+        setMode('kholle');
+        if (pdf) setKholleFiles([pdf]);
+        else setKholleText(item.description || item.title);
+      }
+      setMsg(
+        pdf
+          ? `PDF « ${pdf.name} » importé directement sans téléchargement.`
+          : 'Document retrouvé dans le flux RSS (PDF bloqué par CORS : texte pré-rempli et lien conservé).',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rssMatches = rssQuery.trim() ? matchRssItems(rssQuery, rssItems, 5) : [];
   const filteredRss = rssItems.filter((it) => rssFilter === 'all' || it.category === rssFilter);
 
   return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div className="card">
-        <div className="segmented" role="tablist" aria-label="Outils Khôlles et TD">
-          {([
-            ['kholle', 'Programme de khôlle'],
-            ['td', 'TD (Énoncé + Corrigé)'],
-            ['fusion', 'Fusion Poly + Notes'],
-            ['veille', 'Cahier de Prépa & S2I'],
-          ] as [SubMode, string][]).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={mode === id}
-              aria-pressed={mode === id}
-              onClick={() => setMode(id)}
-            >
-              {label}
-            </button>
-          ))}
+    <div className="kholle-shell">
+      <div className="card kholle-main-card">
+        <div className="kholle-tabs-row">
+          <SlidingGroup
+            ariaLabel="Outils Khôlles et TD"
+            value={mode}
+            options={MODE_OPTIONS}
+            onChange={(v) => setMode(v as SubMode)}
+            className="kholle-mode-tabs"
+          />
         </div>
 
         {mode !== 'veille' && (
-          <div className="grid2" style={{ marginTop: 14 }}>
-            <SelectField label="Matière" value={matiere} onChange={(e) => setMatiere(e.target.value)}>
-              {MATIERE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </SelectField>
-            <TextField
-              label="Titre du document"
-              placeholder={mode === 'kholle' ? 'Ex. Semaine 12 — Intégration' : mode === 'td' ? 'Ex. TD 8 — Polynômes' : 'Ex. Chapitre 6 — Espaces euclidiens'}
-              value={titre}
-              onChange={(e) => setTitre(e.target.value)}
+          <div className="kholle-meta-block">
+            <RadialMatiereSelector
+              compact
+              value={matiere}
+              options={MATIERE_OPTIONS}
+              onChange={setMatiere}
             />
-          </div>
-        )}
-
-        {mode === 'kholle' && (
-          <Section
-            title="Programme de khôlle interactif"
-            hint="Colle le programme ou importe son PDF : Gemini structure le plan exact avec chaque démonstration et piège masquables au tapotement."
-          >
-            <TextArea
-              label="Texte du programme de khôlle (optionnel si PDF joint)"
-              rows={5}
-              value={kholleText}
-              onChange={(e) => setKholleText(e.target.value)}
-              placeholder="Ex. I. Espaces vectoriels — Question de cours : caractérisation des sous-espaces vectoriels..."
-            />
-            <div className="toolbar" style={{ marginTop: 10 }}>
-              <label className="expert-file-btn">
-                Joindre PDF / photo
-                <input
-                  type="file"
-                  accept="application/pdf,image/*"
-                  multiple
-                  onChange={(e) => { void readFiles(e.target.files).then(setKholleFiles); }}
-                />
-              </label>
-              {kholleFiles.length > 0 && <span className="muted">{kholleFiles.length} fichier(s)</span>}
-              <span className="sp" />
-              <button type="button" className="btn" disabled={busy} onClick={() => void runKholle()}>
-                {busy ? 'Génération…' : 'Générer le programme interactif'}
-              </button>
+            <div className="kholle-title-field">
+              <TextField
+                label="Titre du document"
+                placeholder={mode === 'kholle' ? 'Ex. Semaine 12 — Intégration' : mode === 'td' ? 'Ex. TD 8 — Polynômes' : 'Ex. Chapitre 6 — Espaces euclidiens'}
+                value={titre}
+                onChange={(e) => setTitre(e.target.value)}
+                onBlur={() => {
+                  const next = capitalizeFirst(titre);
+                  if (next !== titre) setTitre(next);
+                }}
+              />
             </div>
-          </Section>
-        )}
-
-        {mode === 'td' && (
-          <Section
-            title="TD double import : Énoncé + Corrigé"
-            hint="Importe ta feuille d’exercices et son corrigé. Chaque solution reste cachée jusqu’au tapotement (ou remplacée par un espace vierge en PDF Wellnote)."
-          >
-            <div className="grid2">
-              <div>
-                <TextArea label="Énoncé (texte optionnel)" rows={4} value={enonceText} onChange={(e) => setEnonceText(e.target.value)} />
-                <label className="expert-file-btn" style={{ marginTop: 8 }}>
-                  PDF / photo de l’énoncé
-                  <input type="file" accept="application/pdf,image/*" multiple onChange={(e) => { void readFiles(e.target.files).then(setEnonceFiles); }} />
-                </label>
-                {enonceFiles.length > 0 && <span className="muted" style={{ marginLeft: 8 }}>{enonceFiles.length} fichier(s)</span>}
-              </div>
-              <div>
-                <TextArea label="Corrigé (texte optionnel)" rows={4} value={corrigeText} onChange={(e) => setCorrigeText(e.target.value)} />
-                <label className="expert-file-btn" style={{ marginTop: 8 }}>
-                  PDF / photo du corrigé
-                  <input type="file" accept="application/pdf,image/*" multiple onChange={(e) => { void readFiles(e.target.files).then(setCorrigeFiles); }} />
-                </label>
-                {corrigeFiles.length > 0 && <span className="muted" style={{ marginLeft: 8 }}>{corrigeFiles.length} fichier(s)</span>}
-              </div>
-            </div>
-            <div className="toolbar" style={{ marginTop: 12 }}>
-              <span className="sp" />
-              <button type="button" className="btn" disabled={busy} onClick={() => void runTd()}>
-                {busy ? 'Appariement…' : 'Associer TD & corrigés'}
-              </button>
-            </div>
-          </Section>
-        )}
-
-        {mode === 'fusion' && (
-          <Section
-            title="Fusion Poly officiel + Notes manuscrites"
-            hint="Conserve strictement la structure du polycopié officiel et y intègre tes remarques, astuces et annotations Wellnote."
-          >
-            <div className="grid2">
-              <div>
-                <TextArea label="Polycopié officiel (texte optionnel)" rows={4} value={polyText} onChange={(e) => setPolyText(e.target.value)} />
-                <label className="expert-file-btn" style={{ marginTop: 8 }}>
-                  PDF du polycopié
-                  <input type="file" accept="application/pdf,image/*" multiple onChange={(e) => { void readFiles(e.target.files).then(setPolyFiles); }} />
-                </label>
-                {polyFiles.length > 0 && <span className="muted" style={{ marginLeft: 8 }}>{polyFiles.length} fichier(s)</span>}
-              </div>
-              <div>
-                <TextArea label="Notes manuscrites / annotations (texte optionnel)" rows={4} value={notesText} onChange={(e) => setNotesText(e.target.value)} />
-                <label className="expert-file-btn" style={{ marginTop: 8 }}>
-                  Scan / PDF annoté
-                  <input type="file" accept="application/pdf,image/*" multiple onChange={(e) => { void readFiles(e.target.files).then(setNotesFiles); }} />
-                </label>
-                {notesFiles.length > 0 && <span className="muted" style={{ marginLeft: 8 }}>{notesFiles.length} fichier(s)</span>}
-              </div>
-            </div>
-            <div className="toolbar" style={{ marginTop: 12 }}>
-              <span className="sp" />
-              <button type="button" className="btn" disabled={busy} onClick={() => void runFusion()}>
-                {busy ? 'Fusion…' : 'Fusionner dans l’ordre officiel'}
-              </button>
-            </div>
-          </Section>
-        )}
-
-        {mode === 'veille' && (
-          <div style={{ display: 'grid', gap: 16, marginTop: 12 }}>
-            <Section
-              title="Flux RSS Cahier de Prépa (privé, stocké localement)"
-              hint="Ton URL RSS personnelle reste uniquement dans ce navigateur (jamais envoyée ni incluse dans le code)."
-            >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'flex-end' }}>
-                <div style={{ flex: '1 1 280px' }}>
-                  <TextField
-                    label="URL du flux RSS Cahier de Prépa"
-                    type="url"
-                    placeholder="https://cahier-de-prepa.fr/.../rss.xml"
-                    value={rssUrl}
-                    onChange={(e) => setRssUrl(e.target.value)}
+            {rssItems.length > 0 && (
+              <div className="rss-finder" data-ui="rss-finder">
+                <div className="rss-finder-bar">
+                  <input
+                    type="search"
+                    className="rss-finder-input"
+                    placeholder="Colle un nom Cahier de Prépa (ex. T06 primitives…)"
+                    aria-label="Retrouver un document dans le flux RSS"
+                    value={rssQuery}
+                    onChange={(e) => setRssQuery(e.target.value)}
                   />
+                  <button type="button" className="btn ghost" onClick={() => void pasteAndSearchRss()}>
+                    Coller
+                  </button>
                 </div>
-                <button type="button" className="btn" onClick={() => void saveAndTryRss()}>
-                  Enregistrer &amp; charger
-                </button>
-                {rssUrl.trim() && isValidRssUrl(rssUrl) && (
-                  <a className="btn ghost" href={rssUrl.trim()} target="_blank" rel="noopener noreferrer">
-                    Ouvrir le flux
-                  </a>
+                {rssQuery.trim() && rssMatches.length === 0 && (
+                  <span className="muted" style={{ fontSize: 12.5 }}>Aucun document correspondant dans le flux RSS mémorisé.</span>
+                )}
+                {rssMatches.length > 0 && (
+                  <div className="rss-match-list">
+                    {rssMatches.map((m, idx) => {
+                      const pair = findPairedRssItem(m.item, rssItems);
+                      return (
+                        <div key={`${m.item.title}-${idx}`} className="rss-match-row">
+                          <div className="rss-match-info">
+                            {m.code && <span className="rss-badge">{m.code}</span>}
+                            <span className="rss-badge" data-corr={m.isCorrection ? '1' : '0'}>
+                              {m.isCorrection ? 'Corrigé' : 'Énoncé'}
+                            </span>
+                            <span className="rss-match-title" title={m.item.title}>{m.item.title}</span>
+                          </div>
+                          <div className="rss-match-acts">
+                            {pair && (
+                              <button type="button" className="btn" disabled={busy} onClick={() => void useRssItem(m.item, pair)}>
+                                Énoncé + Corrigé
+                              </button>
+                            )}
+                            <button type="button" className="btn ghost" disabled={busy} onClick={() => void useRssItem(m.item)}>
+                              Importer
+                            </button>
+                            {m.item.link && (
+                              <a className="btn ghost" href={m.item.link} target="_blank" rel="noopener noreferrer">
+                                Ouvrir
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
-              <TextArea
-                label="Ou colle le XML du flux RSS (utile si le navigateur bloque CORS)"
-                rows={4}
-                value={rssXml}
-                onChange={(e) => setRssXml(e.target.value)}
-                placeholder="<rss><channel><item><title>Programme de colle...</title>...</item></channel></rss>"
-              />
-              <div className="toolbar" style={{ marginTop: 8 }}>
-                <button type="button" className="btn ghost" onClick={parsePastedRss}>
-                  Analyser le XML
-                </button>
-                <div className="segmented" role="group" aria-label="Filtrer le flux RSS">
-                  {([
-                    ['all', 'Tout'],
-                    ['kholle', 'Khôlles'],
-                    ['td', 'TD'],
-                    ['cours', 'Cours'],
-                  ] as const).map(([id, label]) => (
-                    <button key={id} type="button" aria-pressed={rssFilter === id} onClick={() => setRssFilter(id)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {filteredRss.length > 0 && (
-                <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-                  {filteredRss.map((item, idx) => (
-                    <div
-                      key={`${item.title}-${idx}`}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: 12,
-                        background: 'rgba(128,128,128,0.07)',
-                        display: 'grid',
-                        gap: 4,
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                        <b>{item.title}</b>
-                        <span className="muted" style={{ fontSize: 12 }}>{item.category.toUpperCase()}{item.pubDate ? ` · ${item.pubDate}` : ''}</span>
-                      </div>
-                      {item.description && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{item.description}</p>}
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-                        {item.link && (
-                          <a className="btn ghost" style={{ padding: '4px 10px', fontSize: 12 }} href={item.link} target="_blank" rel="noopener noreferrer">
-                            Ouvrir sur Cahier de Prépa
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                          onClick={() => {
-                            setTitre(item.title);
-                            if (item.category === 'td') {
-                              setEnonceText(item.description || item.title);
-                              setMode('td');
-                            } else {
-                              setKholleText(item.description || item.title);
-                              setMode('kholle');
-                            }
-                          }}
-                        >
-                          Préparer dans Séquentia
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Section>
-
-            <Section
-              title="S2I — Franck Achard (MPSI uniquement)"
-              hint="Accès rapide au contenu pédagogique MPSI de sciences industrielles pour l’ingénieur."
-            >
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
-                {S2I_ACHARD_MPSI_RESOURCES.map((res) => (
-                  <div
-                    key={res.title}
-                    style={{
-                      padding: 12,
-                      borderRadius: 12,
-                      background: 'rgba(128,128,128,0.07)',
-                      display: 'grid',
-                      gap: 6,
-                    }}
-                  >
-                    <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>{res.theme}</span>
-                    <b>{res.title}</b>
-                    <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{res.description}</p>
-                    <a className="btn ghost" style={{ justifySelf: 'start', padding: '4px 10px', fontSize: 12 }} href={res.url} target="_blank" rel="noopener noreferrer">
-                      Ouvrir MPSI
-                    </a>
-                  </div>
-                ))}
-              </div>
-              <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-                Source : <a href={S2I_ACHARD_MPSI_BASE_URL} target="_blank" rel="noopener noreferrer">{S2I_ACHARD_MPSI_BASE_URL}</a>
-              </div>
-            </Section>
+            )}
           </div>
         )}
+
+        <div key={mode} className="kholle-mode-pane">
+          {mode === 'kholle' && (
+            <Section
+              title="Programme de khôlle interactif"
+              hint="Colle le programme ou importe son PDF : chaque démonstration et piège devient masquable au tapotement."
+            >
+              <div className="kholle-io-card">
+                <TextArea
+                  label="Texte du programme de khôlle (optionnel si PDF joint)"
+                  rows={3}
+                  value={kholleText}
+                  onChange={(e) => setKholleText(e.target.value)}
+                  placeholder="Ex. I. Espaces vectoriels — Question de cours : caractérisation des sous-espaces vectoriels..."
+                />
+                <FileAttachZone
+                  label="Joindre ou déposer un PDF / photo"
+                  files={kholleFiles}
+                  onFiles={setKholleFiles}
+                />
+              </div>
+              <div className="kholle-action-row">
+                <button type="button" className="btn btn-lg" disabled={busy} onClick={() => void runKholle()}>
+                  {busy ? 'Génération…' : 'Générer le programme interactif'}
+                </button>
+              </div>
+            </Section>
+          )}
+
+          {mode === 'td' && (
+            <Section
+              title="TD double import : Énoncé + Corrigé"
+              hint="Importe la feuille d’exercices et son corrigé. Chaque solution reste cachée jusqu’au tapotement (ou vierge en PDF Wellnote)."
+            >
+              <div className="kholle-dual-grid">
+                <div className="kholle-io-card">
+                  <div className="kholle-io-head">
+                    <b>Énoncé</b>
+                    <span className="muted">Requis</span>
+                  </div>
+                  <TextArea
+                    label="Texte de l’énoncé (optionnel si PDF joint)"
+                    rows={3}
+                    value={enonceText}
+                    onChange={(e) => setEnonceText(e.target.value)}
+                  />
+                  <FileAttachZone
+                    label="PDF ou photo de l’énoncé"
+                    files={enonceFiles}
+                    onFiles={setEnonceFiles}
+                  />
+                </div>
+                <div className="kholle-io-card">
+                  <div className="kholle-io-head">
+                    <b>Corrigé</b>
+                    <span className="muted">Optionnel</span>
+                  </div>
+                  <TextArea
+                    label="Texte du corrigé (optionnel si PDF joint)"
+                    rows={3}
+                    value={corrigeText}
+                    onChange={(e) => setCorrigeText(e.target.value)}
+                  />
+                  <FileAttachZone
+                    label="PDF ou photo du corrigé"
+                    files={corrigeFiles}
+                    onFiles={setCorrigeFiles}
+                  />
+                </div>
+              </div>
+              <div className="kholle-action-row">
+                <button type="button" className="btn btn-lg" disabled={busy} onClick={() => void runTd()}>
+                  {busy ? 'Appariement…' : 'Associer TD & corrigés'}
+                </button>
+              </div>
+            </Section>
+          )}
+
+          {mode === 'fusion' && (
+            <Section
+              title="Fusion Poly officiel + Notes manuscrites"
+              hint="Conserve la structure du polycopié officiel et y intègre tes remarques, astuces et annotations Wellnote."
+            >
+              <div className="kholle-dual-grid">
+                <div className="kholle-io-card">
+                  <div className="kholle-io-head">
+                    <b>Polycopié officiel</b>
+                    <span className="muted">Requis</span>
+                  </div>
+                  <TextArea
+                    label="Texte du polycopié (optionnel si PDF joint)"
+                    rows={3}
+                    value={polyText}
+                    onChange={(e) => setPolyText(e.target.value)}
+                  />
+                  <FileAttachZone
+                    label="PDF ou photo du polycopié"
+                    files={polyFiles}
+                    onFiles={setPolyFiles}
+                  />
+                </div>
+                <div className="kholle-io-card">
+                  <div className="kholle-io-head">
+                    <b>Notes manuscrites</b>
+                    <span className="muted">Requis</span>
+                  </div>
+                  <TextArea
+                    label="Notes ou annotations (optionnel si scan joint)"
+                    rows={3}
+                    value={notesText}
+                    onChange={(e) => setNotesText(e.target.value)}
+                  />
+                  <FileAttachZone
+                    label="Scan ou PDF annoté"
+                    files={notesFiles}
+                    onFiles={setNotesFiles}
+                  />
+                </div>
+              </div>
+              <div className="kholle-action-row">
+                <button type="button" className="btn btn-lg" disabled={busy} onClick={() => void runFusion()}>
+                  {busy ? 'Fusion…' : 'Fusionner dans l’ordre officiel'}
+                </button>
+              </div>
+            </Section>
+          )}
+
+          {mode === 'veille' && (
+            <div className="kholle-veille-stack">
+              <Section
+                title="Flux RSS Cahier de Prépa"
+                hint="Ton URL RSS personnelle reste uniquement dans ce navigateur."
+              >
+                <div className="kholle-rss-form">
+                  <div className="kholle-rss-url-wrap">
+                    <TextField
+                      label="URL du flux RSS Cahier de Prépa"
+                      type="url"
+                      placeholder="https://cahier-de-prepa.fr/.../rss.xml"
+                      value={rssUrl}
+                      onChange={(e) => setRssUrl(e.target.value)}
+                    />
+                  </div>
+                  <button type="button" className="btn" onClick={() => void saveAndTryRss()}>
+                    Enregistrer &amp; charger
+                  </button>
+                  {rssUrl.trim() && isValidRssUrl(rssUrl) && (
+                    <a className="btn ghost" href={rssUrl.trim()} target="_blank" rel="noopener noreferrer">
+                      Ouvrir le flux
+                    </a>
+                  )}
+                </div>
+                <TextArea
+                  label="Ou colle le XML du flux RSS (utile si CORS bloque la lecture directe)"
+                  rows={4}
+                  value={rssXml}
+                  onChange={(e) => setRssXml(e.target.value)}
+                  placeholder="<rss><channel><item><title>Programme de colle...</title>...</item></channel></rss>"
+                />
+                <div className="toolbar kholle-rss-toolbar">
+                  <button type="button" className="btn ghost" onClick={parsePastedRss}>
+                    Analyser le XML
+                  </button>
+                  <SlidingGroup
+                    ariaLabel="Filtrer le flux RSS"
+                    value={rssFilter}
+                    options={RSS_FILTER_OPTIONS}
+                    onChange={(v) => setRssFilter(v as 'all' | 'kholle' | 'td' | 'cours')}
+                  />
+                </div>
+                {rssItems.length > 0 && (
+                  <div className="rss-finder-bar" style={{ marginTop: 10 }}>
+                    <input
+                      type="search"
+                      className="rss-finder-input"
+                      placeholder="Colle un nom Cahier de Prépa (ex. T06 primitives…)"
+                      aria-label="Rechercher un document dans le flux RSS"
+                      value={rssQuery}
+                      onChange={(e) => setRssQuery(e.target.value)}
+                    />
+                    <button type="button" className="btn ghost" onClick={() => void pasteAndSearchRss()}>
+                      Coller
+                    </button>
+                  </div>
+                )}
+                {(rssQuery.trim() ? rssMatches.map((m) => m.item) : filteredRss).length > 0 && (
+                  <div className="kholle-rss-list">
+                    {(rssQuery.trim() ? rssMatches.map((m) => m.item) : filteredRss).map((item, idx) => (
+                      <article key={`${item.title}-${idx}`} className="kholle-rss-card">
+                        <div className="kholle-rss-card-head">
+                          <b>{item.title}</b>
+                          <span className="kholle-rss-meta">
+                            {item.category}
+                            {item.pubDate ? ` · ${item.pubDate}` : ''}
+                          </span>
+                        </div>
+                        {item.description && <p className="kholle-rss-desc">{item.description}</p>}
+                        <div className="kholle-rss-acts">
+                          {item.link && (
+                            <a className="btn ghost expert-mini-btn" href={item.link} target="_blank" rel="noopener noreferrer">
+                              Ouvrir sur Cahier de Prépa
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            className="btn ghost expert-mini-btn"
+                            onClick={() => {
+                              setTitre(capitalizeFirst(item.title));
+                              if (item.category === 'td') {
+                                setEnonceText(item.description || item.title);
+                                setMode('td');
+                              } else {
+                                setKholleText(item.description || item.title);
+                                setMode('kholle');
+                              }
+                            }}
+                          >
+                            Préparer dans Séquentia
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </Section>
+
+              <Section
+                title="S2I — Franck Achard (MPSI uniquement)"
+                hint="Accès rapide aux ressources MPSI de sciences industrielles pour l’ingénieur."
+              >
+                <div className="kholle-s2i-grid">
+                  {S2I_ACHARD_MPSI_RESOURCES.map((res) => (
+                    <article key={res.title} className="kholle-s2i-card">
+                      <span className="kholle-s2i-theme">{res.theme}</span>
+                      <b>{res.title}</b>
+                      <p className="kholle-s2i-desc">{res.description}</p>
+                      <a className="btn ghost expert-mini-btn kholle-s2i-link" href={res.url} target="_blank" rel="noopener noreferrer">
+                        Ouvrir MPSI
+                      </a>
+                    </article>
+                  ))}
+                </div>
+                <div className="kholle-s2i-source">
+                  Source : <a href={S2I_ACHARD_MPSI_BASE_URL} target="_blank" rel="noopener noreferrer">{S2I_ACHARD_MPSI_BASE_URL}</a>
+                </div>
+              </Section>
+            </div>
+          )}
+        </div>
 
         {msg && <Notice kind="info">{msg}</Notice>}
       </div>
 
       {resultMd && (
-        <div className="card">
-          <div className="toolbar" style={{ flexWrap: 'wrap' }}>
+        <div className="card kholle-result-card">
+          <div className="toolbar kholle-result-bar">
             <button
               type="button"
               className="btn ghost"

@@ -5,9 +5,7 @@ export type EditableBlockType =
   | 'theoreme'
   | 'methode'
   | 'formule'
-  | 'piege'
   | 'exemple'
-  | 'qcm'
   | 'proprietes'
   | 'demonstration'
   | 'question_cours'
@@ -20,9 +18,7 @@ export const BLOCK_CATALOG: { type: EditableBlockType; label: string }[] = [
   { type: 'theoreme', label: 'Théorème' },
   { type: 'methode', label: 'Méthode' },
   { type: 'formule', label: 'Formule' },
-  { type: 'piege', label: 'Piège' },
   { type: 'exemple', label: 'Exemple' },
-  { type: 'qcm', label: 'QCM' },
   { type: 'proprietes', label: 'Propriétés' },
   { type: 'demonstration', label: 'Démonstration' },
   { type: 'question_cours', label: 'Question de cours' },
@@ -47,19 +43,9 @@ export function createBlockTemplate(type: EditableBlockType): Block {
     case 'demonstration':
       return { type: 'demonstration', titre: 'Démonstration', etapes: ['Point de départ', 'Conclusion'] };
     case 'formule':
-      return { type: 'formule', latex: 'a^2 + b^2 = c^2', legende: '' };
-    case 'piege':
-      return { type: 'piege', texte: 'Erreur fréquente à éviter', correction: 'Bonne pratique à appliquer' };
+      return { type: 'formule', latex: 'P V = n R T', legende: '' };
     case 'exemple':
       return { type: 'exemple', enonce: 'Énoncé de l’exemple', solution: 'Résolution détaillée' };
-    case 'qcm':
-      return {
-        type: 'qcm',
-        question: 'Question du QCM ?',
-        choix: ['Proposition A', 'Proposition B', 'Proposition C'],
-        reponse: 0,
-        explication: 'Justification de la bonne réponse.',
-      };
     case 'proprietes':
       return {
         type: 'proprietes',
@@ -81,8 +67,8 @@ export function createBlockTemplate(type: EditableBlockType): Block {
     case 'formulaire':
       return {
         type: 'formulaire',
-        titre: 'Formulaire express',
-        lignes: [{ label: 'Relation clé', latex: 'e^{i\\pi} + 1 = 0' }],
+        titre: 'Formulaire',
+        lignes: [{ label: 'Loi des gaz parfaits', latex: 'P V = n R T' }],
       };
     case 'algorithme':
       return {
