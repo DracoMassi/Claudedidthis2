@@ -20,6 +20,7 @@ import { createBackup, formatBackupAge } from './lib/storage/backup';
 import type { Brief, Fiche } from './lib/types';
 import type { Draft } from './lib/storage/db';
 import Settings from './ui/Settings';
+import { useAccount } from './ui/useAccount';
 import { useCorpus, useDb, useRepo } from './ui/hooks';
 import {
   BookOpenText,
@@ -44,7 +45,7 @@ const LEAD: Record<Entree, string> = {
   Bibliothèque: 'Retrouve tes fiches et tes cours sur cet appareil, puis exporte-les en PDF, PNG ou vers Drive.',
   'Khôlles & TD': 'Prépare tes programmes de khôlle, feuilles de TD et fusions poly + notes avec révélation par tapotement, flux RSS et S2I Achard.',
   Cours: 'Transforme un PDF, un scan ou des photos en cours structuré, vérifié page par page et exportable en PDF.',
-  Réglages: 'Ajoute ta clé Gemini, règle le routeur de modèles, le lexique d’abréviations et le style des PDF.',
+  Réglages: 'Connecte ton compte Google, ajoute ta clé Gemini et choisis tes modèles (Flash-Lite par défaut).',
 };
 
 const MOBILE_TABS: { id: Entree; label: string; Icon: typeof Sparkle }[] = [
@@ -197,6 +198,8 @@ export default function App() {
     if (corpus) void corpus.countLocalItems().then((c) => setLocalItemsCount(c.fiches + c.cours));
   }, [db, corpus]);
 
+  const account = useAccount(db, refreshCounts);
+
   useEffect(() => { refreshCounts(); }, [refreshCounts, entree]);
   useEffect(() => {
     const f = () => { setTick((n) => n + 1); setRssTime(loadCachedRssTime()); };
@@ -294,9 +297,10 @@ export default function App() {
     : orderedEntrees;
   const navOrderKey = navEntrees.join('|');
   const hasGemini = !!s.geminiKey.trim();
-  const showOnboarding = !s.onboardingDismissed && !repo && (!hasGemini || localItemsCount === 0) && entree !== 'Réglages';
+  const hasCloudSync = Boolean(account.user?.emailVerified);
+  const showOnboarding = !s.onboardingDismissed && !repo && (!hasGemini || (!hasCloudSync && localItemsCount === 0)) && entree !== 'Réglages';
   const backupAge = formatBackupAge(s.lastBackupAt);
-  const showBackupReminder = !backupDismissed && !repo && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
+  const showBackupReminder = !hasCloudSync && !backupDismissed && !repo && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
   const needsGeminiNotice = !hasGemini && (entree === 'Générer' || entree === 'Cours') && s.onboardingDismissed;
 
   const navRef = useRef<HTMLElement>(null);
@@ -644,7 +648,7 @@ export default function App() {
             hasGemini={hasGemini}
             hasContent={localItemsCount > 0}
             corpus={corpus}
-            onGoSettings={() => openTab('Réglages')}
+            account={account}
             onGoCours={() => openTab('Cours')}
             onGoLibrary={() => { refreshCounts(); openTab('Bibliothèque'); }}
             onDismiss={() => setTick((n) => n + 1)}
@@ -740,7 +744,7 @@ export default function App() {
         )}
         {visited.includes('Réglages') && (
           <section className={entree === 'Réglages' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Réglages' ? tabDir : 'none'} hidden={entree !== 'Réglages'}>
-            <Settings db={db} />
+            <Settings db={db} account={account} />
           </section>
         )}
       </main>

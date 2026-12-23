@@ -1,9 +1,15 @@
 import { MATIERE_OPTIONS } from '../classification';
 import { extractCoursTitle, renderMarkdownPreview } from '../cours/preview';
-import { getSettings, type CoursPdfStyle } from '../storage/settings';
+import {
+  getSettings,
+  type CoursPdfAnnotationMode,
+  type CoursPdfPaper,
+  type CoursPdfQuality,
+  type CoursPdfStyle,
+} from '../storage/settings';
 import { buildPdfFromPngs, blobIsBlank, verifyPdf, type PdfReport } from './pdfBuild';
 import { ensureFontsReady } from '../render/fontsReady';
-import { exportPng, isLikelyBlank } from './png';
+import { exportPng, isLikelyBlank, pickScale } from './png';
 
 export const COURS_A4_W = 794;
 export const COURS_A4_H = 1123;
@@ -16,6 +22,25 @@ const MAX_BODY_H = COURS_A4_H - PAD_TOP - HEAD_H - PAD_BOTTOM - FOOT_H;
 const MIN_SPLIT_BLOCK_PX = 42;
 
 export type ResolvedCoursPdfTheme = 'serif' | 'sans' | 'hybride';
+
+export type CoursPdfExportOptions = {
+  title: string;
+  matiere?: string;
+  md: string;
+  pdfStyle?: CoursPdfStyle;
+  annotationMode?: CoursPdfAnnotationMode;
+  paper?: CoursPdfPaper;
+  maskForPrint?: boolean;
+  quality?: CoursPdfQuality;
+  ecoInk?: boolean;
+};
+
+/** Convertit le réglage de qualité PDF en facteur d'échelle adapté au rendu haute netteté. */
+export function resolveCoursPdfQualityScale(quality?: CoursPdfQuality): number {
+  if (quality === 'leger') return 1.5;
+  if (quality === 'haute') return 3;
+  return 2;
+}
 
 const SERIF_MATIERES = new Set([
   'philosophie',
@@ -59,10 +84,12 @@ export function makeCoursPdfPageShell(o: {
   matiere?: string;
   pageIndex: number;
   theme: ResolvedCoursPdfTheme;
+  ecoInk?: boolean;
 }): CoursPageShell {
   const page = document.createElement('div');
   page.className = `cours-pdf-page${o.pageIndex === 0 ? ' is-first-page' : ''}`;
   page.dataset.pdfTheme = o.theme;
+  if (o.ecoInk) page.dataset.ecoInk = '1';
   page.lang = 'fr';
   page.style.width = `${COURS_A4_W}px`;
   page.style.height = `${COURS_A4_H}px`;
@@ -170,7 +197,6 @@ function splitParagraphToFit(
     return ok && h >= MIN_SPLIT_BLOCK_PX;
   };
 
-  // Borne haute par dichotomie sur le nombre de jetons qui tiennent dans la page courante
   let lo = 1;
   let hi = tokens.length - 1;
   let maxFit = -1;
@@ -190,7 +216,6 @@ function splitParagraphToFit(
 
   if (maxFit < 4 || maxFit >= tokens.length - 3) return null;
 
-  // 1. Cherche la dernière fin de phrase qui tient et laisse au moins ~2 lignes en bas et en haut
   let cut = -1;
   for (let k = maxFit; k >= 4; k--) {
     if (tokens[k - 1].sentenceEnd && fitsCount(k)) {
@@ -198,7 +223,6 @@ function splitParagraphToFit(
       break;
     }
   }
-  // 2. Sinon une coupure de proposition (virgule / point-virgule) si l'espace restant est conséquent
   if (cut === -1 && remaining >= 64) {
     for (let k = maxFit; k >= 4; k--) {
       if (tokens[k - 1].clauseEnd && fitsCount(k)) {
@@ -207,7 +231,6 @@ function splitParagraphToFit(
       }
     }
   }
-  // 3. Sinon coupure mot à mot si le bloc fait vraiment perdre beaucoup de place (> 76 px)
   if (cut === -1 && remaining >= 76 && fitsCount(maxFit)) {
     cut = maxFit;
   }
@@ -216,13 +239,11 @@ function splitParagraphToFit(
   const head = buildParagraphSlice(tokens.slice(0, cut), true, true);
   const tail = buildParagraphSlice(tokens.slice(cut), true, true);
 
-  // Vérifie que la queue fait aussi au moins ~2 lignes pour éviter une veuve d'une ligne
   current.flow.appendChild(tail);
   const tailH = measureHeight(tail);
   tail.remove();
   if (tailH < MIN_SPLIT_BLOCK_PX - 6) return null;
 
-  // Si on coupe au milieu d'une phrase, conserve la justification de la dernière ligne en mode serif
   const endsSentence = tokens[cut - 1].sentenceEnd;
   if (!endsSentence) head.classList.add('is-split-head');
   tail.classList.add('is-split-tail');
@@ -231,12 +252,12 @@ function splitParagraphToFit(
 
 /**
  * Pagine les blocs HTML d'un cours Markdown rendu sur des feuilles A4 successives,
- * partagé entre l'export PDF final et l'aperçu de contrôle IA.
+ * partagé entre l'aperçu A4, l'export PDF final et l'aperçu de contrôle IA.
  */
 export function paginateCoursNodes(
   nodes: HTMLElement[],
   pagesWrap: HTMLElement,
-  opts: { title: string; matiere?: string; theme: ResolvedCoursPdfTheme },
+  opts: { title: string; matiere?: string; theme: ResolvedCoursPdfTheme; ecoInk?: boolean },
 ): CoursPageShell[] {
   const shells: CoursPageShell[] = [];
   const newPage = () => {
@@ -245,6 +266,7 @@ export function paginateCoursNodes(
       matiere: opts.matiere,
       pageIndex: shells.length,
       theme: opts.theme,
+      ecoInk: opts.ecoInk,
     });
     shells.push(sh);
     pagesWrap.appendChild(sh.page);
@@ -271,18 +293,22 @@ export function paginateCoursNodes(
       }
     }
 
+    // Garde les blocs insécables (tableaux, schémas, extraits de code) entiers sur la page suivante si besoin
+    const isKeepWhole = node.tagName === 'TABLE' || node.tagName === 'FIGURE' || node.tagName === 'PRE';
+    if (isKeepWhole && current.flow.children.length > 0 && h <= bodyLimit(current) && flowHeight(current) + h > bodyLimit(current)) {
+      current = newPage();
+    }
+
     const cloned = node.cloneNode(true) as HTMLElement;
     current.flow.appendChild(cloned);
     if (!bodyOverflows(current)) return;
 
-    // 1. Paragraphe trop haut : tentative de découpe phrastique propre
     if (cloned.tagName === 'P' && current.flow.children.length > 1) {
       cloned.remove();
       const split = splitParagraphToFit(cloned as HTMLParagraphElement, current, bodyOverflows, bodyLimit, flowHeight);
       if (split) {
         current.flow.appendChild(split.head);
         current = newPage();
-        // Le reliquat peut lui-même dépasser une page entière très dense : récursion maîtrisée
         current.flow.appendChild(split.tail);
         if (!bodyOverflows(current)) return;
         let rem: HTMLParagraphElement | null = split.tail;
@@ -303,7 +329,6 @@ export function paginateCoursNodes(
       current = newPage();
       current.flow.appendChild(cloned);
     } else if (cloned.tagName === 'BLOCKQUOTE' && cloned.children.length >= 2) {
-      // 2. Encadré pédagogique multi-paragraphes : si petit, passe entier sur la page suivante ; sinon se découpe
       const fitsFreshPage = h <= bodyLimit(current);
       if (current.flow.children.length > 1 && fitsFreshPage && bodyLimit(current) - flowHeight(current) < 150) {
         cloned.remove();
@@ -344,7 +369,6 @@ export function paginateCoursNodes(
       current.flow.appendChild(cloned);
     }
 
-    // 3. Liste à puces ou numérotée dépassant une page : découpe par élément <li>
     if (bodyOverflows(current) && (cloned.tagName === 'UL' || cloned.tagName === 'OL')) {
       const items = [...cloned.children] as HTMLElement[];
       let activeList: HTMLElement = cloned;
@@ -371,7 +395,6 @@ export function paginateCoursNodes(
     appendBlock(nodes[i], i);
   }
 
-  // Supprime une éventuelle page totalement vide en fin de document
   for (let i = shells.length - 1; i > 0; i--) {
     if (shells[i].flow.children.length === 0) {
       shells[i].page.remove();
@@ -385,36 +408,32 @@ export function paginateCoursNodes(
 }
 
 /**
- * Paginates un cours Markdown rendu (KaTeX, encadrés, tableaux, schémas) sur des feuilles A4
- * hors écran, les capture en haute netteté et assemble un PDF vérifié.
+ * Construit les véritables pages A4 paginées d'un cours Markdown dans `pagesWrap`.
+ * Partagé à l'identique entre l'aperçu avant export et la capture PDF finale.
  */
-export async function exportCoursPdf(o: {
-  title: string;
-  matiere?: string;
-  md: string;
-  pdfStyle?: CoursPdfStyle;
-  annotationMode?: 'standard' | 'cornell' | 'espaces' | 'double';
-  paper?: 'blanc' | 'pointille' | 'quadrille';
-  maskForPrint?: boolean;
-}): Promise<{ bytes?: Uint8Array; report: PdfReport }> {
+export async function buildCoursPdfPages(
+  o: CoursPdfExportOptions,
+  pagesWrap: HTMLElement,
+): Promise<{ shells: CoursPageShell[]; naturalTitle: string; theme: ResolvedCoursPdfTheme }> {
   const s = getSettings();
   const naturalTitle = extractCoursTitle(o.md, o.title);
   const theme = resolveCoursPdfTheme(o.matiere, o.pdfStyle ?? s.coursPdfStyle);
   const annotationMode = o.annotationMode ?? s.coursPdfAnnotationMode ?? 'standard';
   const paper = o.paper ?? s.coursPdfPaper ?? 'blanc';
   const maskForPrint = o.maskForPrint ?? Boolean(s.coursPdfMaskMode);
+  const ecoInk = o.ecoInk ?? Boolean(s.coursPdfEcoInk);
 
-  const host = document.createElement('div');
-  host.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content';
+  const measureHost = document.createElement('div');
+  measureHost.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content;visibility:hidden;pointer-events:none';
 
-  const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: o.matiere, pageIndex: 0, theme });
+  const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: o.matiere, pageIndex: 0, theme, ecoInk });
   const measureBox = measureShell.flow;
   const contentW = annotationMode === 'cornell' || annotationMode === 'double'
     ? Math.round((COURS_A4_W - PAD_X * 2) * 0.65)
     : COURS_A4_W - PAD_X * 2;
   measureBox.style.width = `${contentW}px`;
-  host.appendChild(measureShell.page);
-  document.body.appendChild(host);
+  measureHost.appendChild(measureShell.page);
+  document.body.appendChild(measureHost);
 
   try {
     renderMarkdownPreview(measureBox, o.md, {
@@ -426,20 +445,16 @@ export async function exportCoursPdf(o: {
     await ensureFontsReady();
 
     const nodes = [...measureBox.children] as HTMLElement[];
+    pagesWrap.replaceChildren();
     if (nodes.length === 0) {
-      return {
-        report: { ok: false, pages: 0, expected: 1, bytes: 0, problems: ['Le cours est vide.'], blankPages: [1] },
-      };
+      return { shells: [], naturalTitle, theme };
     }
-
-    const pagesWrap = document.createElement('div');
-    pagesWrap.className = 'cours-pdf-stage';
-    host.appendChild(pagesWrap);
 
     const shells = paginateCoursNodes(nodes, pagesWrap, {
       title: naturalTitle,
       matiere: o.matiere,
       theme,
+      ecoInk,
     });
 
     const total = shells.length;
@@ -447,11 +462,42 @@ export async function exportCoursPdf(o: {
       sh.body.classList.add('pdf-cours-doc');
       sh.body.dataset.annotation = annotationMode;
       sh.body.dataset.paper = paper;
+      if (ecoInk) sh.page.dataset.ecoInk = '1';
       sh.footer.textContent = `${naturalTitle} · Page ${idx + 1} / ${total}`;
     });
 
+    return { shells, naturalTitle, theme };
+  } finally {
+    measureHost.remove();
+  }
+}
+
+/**
+ * Pagine un cours Markdown rendu (KaTeX, encadrés, tableaux, schémas) sur des feuilles A4
+ * hors écran, les capture en haute netteté et assemble un PDF vérifié.
+ */
+export async function exportCoursPdf(
+  o: CoursPdfExportOptions,
+): Promise<{ bytes?: Uint8Array; report: PdfReport }> {
+  const s = getSettings();
+  const scale = pickScale(COURS_A4_W, COURS_A4_H, resolveCoursPdfQualityScale(o.quality ?? s.coursPdfQuality));
+  const host = document.createElement('div');
+  host.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content';
+  const pagesWrap = document.createElement('div');
+  pagesWrap.className = 'cours-pdf-stage';
+  host.appendChild(pagesWrap);
+  document.body.appendChild(host);
+
+  try {
+    const { shells } = await buildCoursPdfPages(o, pagesWrap);
+    if (shells.length === 0) {
+      return {
+        report: { ok: false, pages: 0, expected: 1, bytes: 0, problems: ['Le cours est vide.'], blankPages: [1] },
+      };
+    }
+
     const pageEls = shells.map((sh) => sh.page);
-    const blobs = await exportPng(pageEls, 2);
+    const blobs = await exportPng(pageEls, scale);
     const blankPages: number[] = [];
     for (const [i, b] of blobs.entries()) {
       if (isLikelyBlank(b) || (await blobIsBlank(b))) blankPages.push(i + 1);
@@ -480,15 +526,7 @@ export async function exportCoursPdf(o: {
 
 /** Impression vectorielle d'un cours rendu (Enregistrer au format PDF dans Safari / navigateur). */
 export function printCours(
-  o: {
-    title: string;
-    matiere?: string;
-    md: string;
-    pdfStyle?: CoursPdfStyle;
-    annotationMode?: 'standard' | 'cornell' | 'espaces' | 'double';
-    paper?: 'blanc' | 'pointille' | 'quadrille';
-    maskForPrint?: boolean;
-  },
+  o: Omit<CoursPdfExportOptions, 'quality'>,
   onAfter?: () => void,
 ): void {
   const existing = document.getElementById('cours-print-host');
@@ -500,12 +538,14 @@ export function printCours(
   const annotationMode = o.annotationMode ?? s.coursPdfAnnotationMode ?? 'standard';
   const paper = o.paper ?? s.coursPdfPaper ?? 'blanc';
   const maskForPrint = o.maskForPrint ?? Boolean(s.coursPdfMaskMode);
+  const ecoInk = o.ecoInk ?? Boolean(s.coursPdfEcoInk);
   const mat = matiereHeaderLabel(o.matiere);
 
   const host = document.createElement('div');
   host.id = 'cours-print-host';
   host.className = 'cours-print-host';
   host.dataset.pdfTheme = theme;
+  if (ecoInk) host.dataset.ecoInk = '1';
   host.lang = 'fr';
 
   const header = document.createElement('div');

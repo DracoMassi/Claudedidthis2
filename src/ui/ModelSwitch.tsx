@@ -10,6 +10,7 @@ const OUTCOME_LABEL: Record<AttemptEvent['outcome'], string> = {
   quota: 'Quota',
   network: 'Réseau',
   auth: 'Clé refusée',
+  aborted: 'Annulé',
   other: 'Erreur',
 };
 

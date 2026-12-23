@@ -35,20 +35,65 @@ async function readRecords(db: Db): Promise<CustomFontRecord[]> {
   return Array.isArray(raw) ? (raw as CustomFontRecord[]) : [];
 }
 
+function fontMimeType(fileName: string): string {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.woff')) return 'font/woff';
+  if (lower.endsWith('.otf')) return 'font/otf';
+  return 'font/ttf';
+}
+
+function hasLoadedFace(family: string, weight: string, style: string): boolean {
+  if (typeof document === 'undefined' || !document.fonts) return false;
+  const targetFam = family.replace(/["']/g, '').trim().toLowerCase();
+  const targetWeight = (weight || '400').trim();
+  const targetStyle = (style || 'normal').trim();
+  try {
+    if (typeof (document.fonts as unknown as Iterable<FontFace>)[Symbol.iterator] !== 'function') return false;
+    for (const face of document.fonts as unknown as Iterable<FontFace>) {
+      if (
+        face.status === 'loaded' &&
+        face.family.replace(/["']/g, '').trim().toLowerCase() === targetFam &&
+        String(face.weight || '400') === targetWeight &&
+        String(face.style || 'normal') === targetStyle
+      ) {
+        return true;
+      }
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+
 async function registerFace(rec: CustomFontRecord): Promise<boolean> {
   if (typeof FontFace === 'undefined' || !document.fonts?.add) return false;
-  try {
-    const face = new FontFace(rec.family, fromBase64(rec.dataB64), { weight: rec.weight, style: rec.style });
+  const weight = rec.weight || '400';
+  const style = rec.style || 'normal';
+  if (hasLoadedFace(rec.family, weight, style)) return true;
+
+  const bytes = fromBase64(rec.dataB64);
+  const activate = async (face: FontFace): Promise<boolean> => {
     await face.load();
     document.fonts.add(face);
     if (typeof document.fonts.load === 'function') {
       void document.fonts
-        .load(`${rec.style || 'normal'} ${rec.weight || '400'} 16px "${rec.family}"`, 'ÀÉÈÊàéèê0123456789AaBbCc')
+        .load(`${style} ${weight} 16px "${rec.family}"`, 'ÀÉÈÊàéèê0123456789AaBbCc')
         .catch(() => []);
     }
     return true;
+  };
+
+  try {
+    return await activate(new FontFace(rec.family, bytes, { weight, style }));
   } catch {
-    return false;
+    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return false;
+    let blobUrl = '';
+    try {
+      blobUrl = URL.createObjectURL(new Blob([bytes], { type: fontMimeType(rec.fileName) }));
+      return await activate(new FontFace(rec.family, `url(${blobUrl})`, { weight, style }));
+    } catch {
+      if (blobUrl && URL.revokeObjectURL) URL.revokeObjectURL(blobUrl);
+      return false;
+    }
   }
 }
 

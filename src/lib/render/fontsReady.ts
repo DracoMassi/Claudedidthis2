@@ -12,6 +12,7 @@ const BUNDLED_FACE_SPECS = [
   '600 16px "Inter Variable"',
   '700 16px "Inter Variable"',
   'italic 400 16px "Inter Variable"',
+  'italic 700 16px "Inter Variable"',
   '400 16px "Source Serif 4 Variable"',
   '600 16px "Source Serif 4 Variable"',
   '700 16px "Source Serif 4 Variable"',
@@ -24,6 +25,7 @@ const BUNDLED_FACE_SPECS = [
   'italic 400 16px "IBM Plex Sans"',
   'italic 600 16px "IBM Plex Sans"',
   '400 16px "JetBrains Mono Variable"',
+  'italic 400 16px "JetBrains Mono Variable"',
   '600 16px "JetBrains Mono Variable"',
   '700 16px "JetBrains Mono Variable"',
   '400 16px "KaTeX_Main"',
@@ -97,7 +99,7 @@ export function preloadBundledFonts(): Promise<void> {
     }
     await Promise.race([
       Promise.allSettled(tasks),
-      new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
     ]);
   })();
   return fontInitPromise;

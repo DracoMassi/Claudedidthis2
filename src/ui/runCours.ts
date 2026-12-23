@@ -1,6 +1,7 @@
+import { computeLotCacheKey, getCachedLotMarkdown, setCachedLotMarkdown } from '../lib/cours/lotCache';
 import { ImportQueue } from '../lib/cours/queue';
 import { auditAndRepairFinalCours, quickCleanCoursMarkdown } from '../lib/cours/repair';
-import { transcribeLot, transcribeRobust, type TranscriptionContext } from '../lib/cours/transcribe';
+import { transcribeLot, transcribeRobust, transcriptionContextSignature, type TranscriptionContext } from '../lib/cours/transcribe';
 import { verifyLot } from '../lib/cours/verify';
 import { NetworkError, RateLimitError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
@@ -23,11 +24,25 @@ function buildQueue(
   onErr: (e: unknown) => void,
   onMessage: (m: string) => void,
   context?: TranscriptionContext,
+  opts?: { bypassCache?: boolean },
 ): ImportQueue {
   const s = getSettings();
   const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+  let sigPromise: Promise<string> | null = null;
+  const getSig = () => {
+    if (!sigPromise) sigPromise = transcriptionContextSignature(context);
+    return sigPromise;
+  };
   return new ImportQueue(db, async (lot) => {
     try {
+      const cacheKey = await computeLotCacheKey(lot, await getSig());
+      if (!opts?.bypassCache) {
+        const cached = await getCachedLotMarkdown(db, cacheKey);
+        if (cached) {
+          onMessage(`Lot ${lot.index + 1} récupéré du cache local (0 token consommé)`);
+          return cached;
+        }
+      }
       // Modèles relus à chaque lot : tout changement de routage ou de modèle agit dès le lot suivant.
       const r = resolveModelsForTask('ocr_scan', getSettings());
       const cfg: RobustCfg = {
@@ -39,7 +54,9 @@ function buildQueue(
         reason: r.reason,
         onEvent: (e) => onMessage(`${r.taskLabel} · ${e.message}`),
       };
-      return await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
+      const md = await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
+      await setCachedLotMarkdown(db, cacheKey, md);
+      return md;
     } catch (e) { onErr(e); throw e; }
   }, (lot, md) => verifyLot(lot, md));
 }
@@ -206,7 +223,7 @@ export async function rerunCoursLot(
   pending = null;
   startJob('cours', { title: `${title} · lot ${i + 1}`, ref: id, steps: 1, message: `Relance du lot ${i + 1}…` });
   try {
-    const q = buildQueue(db, () => undefined, (m) => updateJob('cours', { message: m }), context);
+    const q = buildQueue(db, () => undefined, (m) => updateJob('cours', { message: m }), context, { bypassCache: true });
     const st = await q.rerun(id, i, (p) => {
       const rr = resolveModelsForTask('ocr_scan', getSettings());
       updateJob('cours', { step: 1, message: `Lot ${p.index + 1} : transcription par Gemini (${rr.primary})…` });

@@ -1,5 +1,6 @@
 import { toBase64 } from '../bytes';
 import { TruncatedError } from '../errors';
+import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import type { Problem } from '../types';
 import { checkMarkdown } from './checks';
@@ -369,14 +370,32 @@ async function runSingleRepairCall(
     parts.push({ inlineData: { mimeType: img.mime, data: toBase64(img.data) } });
   }
   for (const lot of o.sourceLots ?? []) {
-    if (totalBytes + lot.data.byteLength > MAX_INLINE_BYTES) break;
-    totalBytes += lot.data.byteLength;
-    parts.push({ inlineData: { mimeType: lot.mime ?? 'application/pdf', data: toBase64(lot.data) } });
+    const part = await toGeminiPart({
+      key: o.cfg.key,
+      mime: lot.mime ?? 'application/pdf',
+      data: lot.data,
+      displayName: `repair-lot-${lot.fromPage}-${lot.toPage}`,
+      fetchImpl: o.cfg.fetchImpl,
+      signal: o.cfg.signal,
+    });
+    const isFileUri = 'fileData' in part;
+    if (!isFileUri && totalBytes + lot.data.byteLength > MAX_INLINE_BYTES) break;
+    if (!isFileUri) totalBytes += lot.data.byteLength;
+    parts.push(part);
   }
-  for (const ref of o.referenceFiles ?? []) {
-    if (totalBytes + ref.data.byteLength > MAX_INLINE_BYTES) break;
-    totalBytes += ref.data.byteLength;
-    parts.push({ inlineData: { mimeType: ref.mime, data: toBase64(ref.data) } });
+  for (const [i, ref] of (o.referenceFiles ?? []).entries()) {
+    const part = await toGeminiPart({
+      key: o.cfg.key,
+      mime: ref.mime,
+      data: ref.data,
+      displayName: `repair-ref-${i + 1}`,
+      fetchImpl: o.cfg.fetchImpl,
+      signal: o.cfg.signal,
+    });
+    const isFileUri = 'fileData' in part;
+    if (!isFileUri && totalBytes + ref.data.byteLength > MAX_INLINE_BYTES) break;
+    if (!isFileUri) totalBytes += ref.data.byteLength;
+    parts.push(part);
   }
 
   parts.push({

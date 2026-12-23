@@ -29,7 +29,8 @@ function stripMarkdownCode(md: string): string {
   return out.join('\n');
 }
 
-function extractMathSegments(s: string): { expr: string; display: boolean }[] {
+function extractMathSegments(s: string): { segments: { expr: string; display: boolean }[]; orphelins: number[] } {
+  const orphelins: number[] = [];
   const segments: { expr: string; display: boolean }[] = [];
   let i = 0;
   while (i < s.length) {
@@ -45,6 +46,9 @@ function extractMathSegments(s: string): { expr: string; display: boolean }[] {
           i = j + 2;
           continue;
         }
+        orphelins.push(i);
+        i += 2;
+        continue;
       } else {
         let j = i + 1;
         while (j < s.length && s[j] !== '\n') {
@@ -56,18 +60,23 @@ function extractMathSegments(s: string): { expr: string; display: boolean }[] {
           i = j + 1;
           continue;
         }
+        orphelins.push(i);
       }
     }
     i++;
   }
-  return segments;
+  return { segments, orphelins };
 }
 
 /** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles. */
 export function checkMarkdown(md: string): Problem[] {
   const out: Problem[] = [];
   const prose = stripMarkdownCode(md);
-  for (const seg of extractMathSegments(prose)) {
+  const { segments, orphelins } = extractMathSegments(prose);
+  for (const i of orphelins) {
+    out.push({ code: 'katex', message: `« $ » non fermé, ligne ${prose.slice(0, i).split('\n').length} : ${prose.slice(i, i + 40).split('\n')[0]}` });
+  }
+  for (const seg of segments) {
     try {
       katex.renderToString(seg.expr, { displayMode: seg.display, macros: { ...MACROS }, throwOnError: true, strict: 'ignore' });
     } catch (e) { out.push({ code: 'katex', message: (e as Error).message }); }
@@ -104,7 +113,7 @@ function unyaml(raw: string): string {
 
 /** Extrait métadonnées YAML et corps Markdown d'un fichier `corpus/cours/*.md`. */
 export function parseCoursMd(raw: string, fallback: Partial<CoursMeta> = {}): { meta: CoursMeta; body: string } {
-  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const m = raw.replace(/^\uFEFF/, '').match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   const base: CoursMeta = {
     matiere: fallback.matiere ?? 'maths',
     niveau: fallback.niveau ?? 'mpsi',

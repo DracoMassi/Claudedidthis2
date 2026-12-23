@@ -12,6 +12,27 @@ export interface Db {
   get(key: string): Promise<unknown>;
 }
 
+type DraftSyncHooks = {
+  onSave?: (d: Draft) => void;
+  onDelete?: (id: string) => void;
+};
+
+let draftSyncHooks: DraftSyncHooks = {};
+let suppressDraftSync = false;
+
+export function setDraftSyncHooks(hooks: DraftSyncHooks): void {
+  draftSyncHooks = hooks;
+}
+
+export async function runWithoutDraftSyncHooks<T>(fn: () => Promise<T>): Promise<T> {
+  suppressDraftSync = true;
+  try {
+    return await fn();
+  } finally {
+    suppressDraftSync = false;
+  }
+}
+
 const clone = <T>(x: T): T => (x === undefined ? x : (JSON.parse(JSON.stringify(x)) as T));
 const recent = (a: Draft, b: Draft) => b.updatedAt - a.updatedAt;
 
@@ -19,10 +40,16 @@ function memoryDb(): Db {
   const drafts = new Map<string, Draft>();
   const kv = new Map<string, unknown>();
   return {
-    putDraft: async (d) => { drafts.set(d.id, clone(d)); },
+    putDraft: async (d) => {
+      drafts.set(d.id, clone(d));
+      if (!suppressDraftSync) draftSyncHooks.onSave?.(clone(d));
+    },
     getDraft: async (id) => clone(drafts.get(id)),
     listDrafts: async () => [...drafts.values()].map(clone).sort(recent),
-    deleteDraft: async (id) => { drafts.delete(id); },
+    deleteDraft: async (id) => {
+      drafts.delete(id);
+      if (!suppressDraftSync) draftSyncHooks.onDelete?.(id);
+    },
     put: async (k, v) => { kv.set(k, clone(v)); },
     get: async (k) => clone(kv.get(k)),
   };
@@ -36,10 +63,16 @@ function idbDb(idb: IDBDatabase): Db {
       req.onerror = () => reject(req.error);
     });
   return {
-    putDraft: async (d) => { await run('drafts', 'readwrite', (s) => s.put(d)); },
+    putDraft: async (d) => {
+      await run('drafts', 'readwrite', (s) => s.put(d));
+      if (!suppressDraftSync) draftSyncHooks.onSave?.(d);
+    },
     getDraft: (id) => run<Draft | undefined>('drafts', 'readonly', (s) => s.get(id)),
     listDrafts: async () => (await run<Draft[]>('drafts', 'readonly', (s) => s.getAll())).sort(recent),
-    deleteDraft: async (id) => { await run('drafts', 'readwrite', (s) => s.delete(id)); },
+    deleteDraft: async (id) => {
+      await run('drafts', 'readwrite', (s) => s.delete(id));
+      if (!suppressDraftSync) draftSyncHooks.onDelete?.(id);
+    },
     put: async (k, v) => { await run('kv', 'readwrite', (s) => s.put(v, k)); },
     get: (k) => run<unknown>('kv', 'readonly', (s) => s.get(k)),
   };

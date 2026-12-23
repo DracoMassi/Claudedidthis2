@@ -1,7 +1,9 @@
 import { toBase64 } from '../bytes';
 import { TruncatedError } from '../errors';
 import { postGemini } from '../gemini/client';
+import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
+import { sha256Hex } from '../hash';
 import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
 import type { GlossaryEntry } from '../gemini/router';
 import type { Lot } from './chunk';
@@ -93,6 +95,56 @@ function buildTranscriptionParts(lot: Lot, ctx?: TranscriptionContext): unknown[
   return parts;
 }
 
+async function buildTranscriptionPartsAsync(
+  lot: Lot,
+  ctx: TranscriptionContext | undefined,
+  opts: { key?: string; fetchImpl?: typeof fetch; signal?: AbortSignal },
+): Promise<unknown[]> {
+  const parts: unknown[] = [
+    await toGeminiPart({
+      key: opts.key,
+      mime: lot.mime ?? 'application/pdf',
+      data: lot.data,
+      displayName: `lot-${lot.fromPage}-${lot.toPage}`,
+      fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
+    }),
+  ];
+  let totalBytes = lot.data.byteLength;
+  for (const [i, ref] of (ctx?.referenceFiles ?? []).entries()) {
+    const part = await toGeminiPart({
+      key: opts.key,
+      mime: ref.mime,
+      data: ref.data,
+      displayName: `ref-${i + 1}`,
+      fetchImpl: opts.fetchImpl,
+      signal: opts.signal,
+    });
+    const isFileUri = 'fileData' in part;
+    if (!isFileUri && totalBytes + ref.data.byteLength > MAX_INLINE_BYTES) break;
+    if (!isFileUri) totalBytes += ref.data.byteLength;
+    parts.push(part);
+  }
+  parts.push({ text: transcriptionPrompt(lot, ctx) });
+  return parts;
+}
+
+/** Empreinte stable du contexte de transcription pour invalider le cache local si le lexique ou les références changent. */
+export async function transcriptionContextSignature(ctx?: TranscriptionContext): Promise<string> {
+  if (!ctx) return 'default';
+  const refHashes = await Promise.all((ctx.referenceFiles ?? []).map((f) => sha256Hex(f.data)));
+  const glossary = ctx.glossary ?? loadGlossary();
+  return JSON.stringify({
+    p: ctx.programme?.trim() ?? '',
+    l: ctx.referenceLabels ?? [],
+    s: ctx.referenceSnippets ?? [],
+    r: refHashes,
+    c: Boolean(ctx.compareMode),
+    d: ctx.detectAbbreviations !== false,
+    g: glossary.map((e) => `${e.abbr}=${e.expansion}`),
+  });
+}
+
 export function transcribeWithGemini(o: {
   key: string;
   model: string;
@@ -111,20 +163,21 @@ export function transcribeWithGemini(o: {
   });
 }
 
-function transcriptionBody(lot: Lot, ctx?: TranscriptionContext): unknown {
-  return {
-    contents: [{ role: 'user', parts: buildTranscriptionParts(lot, ctx) }],
-    generationConfig: { temperature: 0.1, responseMimeType: 'text/plain' },
-  };
-}
-
 /** Taille maximale approximative d'un envoi en ligne (à confirmer dans la documentation Gemini). */
 export const MAX_INLINE_BYTES = 18 * 1024 * 1024;
 
-/** Transcription avec reprises, modèle de secours et refus d'une réponse coupée (finishReason MAX_TOKENS). */
+/** Transcription avec reprises, cache Files API pour les gros PDF, modèle de secours et refus d'une réponse coupée (finishReason MAX_TOKENS). */
 export async function transcribeRobust(o: { cfg: RobustCfg; lot: Lot; context?: TranscriptionContext }): Promise<string> {
   if (o.lot.data.byteLength > MAX_INLINE_BYTES) throw new TruncatedError(`Lot trop lourd (${Math.round(o.lot.data.byteLength / 1048576)} Mo)`);
-  const r = await robustPost(o.cfg, transcriptionBody(o.lot, o.context));
+  const parts = await buildTranscriptionPartsAsync(o.lot, o.context, {
+    key: o.cfg.key,
+    fetchImpl: o.cfg.fetchImpl,
+    signal: o.cfg.signal,
+  });
+  const r = await robustPost(o.cfg, {
+    contents: [{ role: 'user', parts }],
+    generationConfig: { temperature: 0.1, responseMimeType: 'text/plain' },
+  });
   if (r.finishReason === 'MAX_TOKENS') throw new TruncatedError();
   return r.text;
 }

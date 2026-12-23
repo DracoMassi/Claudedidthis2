@@ -1,4 +1,5 @@
 import { toBase64 } from '../bytes';
+import { isAbortError, withTimeoutSignal } from '../net';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 
 export type RssItem = {
@@ -47,9 +48,9 @@ export const S2I_ACHARD_MPSI_RESOURCES: S2iResource[] = [
 
 function classifyRssTitle(title: string, desc: string): RssItem['category'] {
   const hay = `${title} ${desc}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (/kholle|colle|programme de colle|programme de kholle/.test(hay)) return 'kholle';
-  if (/\btd\b|exercices|feuille|corrige|dm\b|ds\b/.test(hay)) return 'td';
-  if (/cours|chapitre|poly|resume/.test(hay)) return 'cours';
+  if (/kholle|\bcolles?\b/.test(hay)) return 'kholle';
+  if (/\b(td|dm|ds)(?![a-z])|exercices|feuille|corrige/.test(hay)) return 'td';
+  if (/cours|chapitre|\bpoly\b|polycopie|resume/.test(hay)) return 'cours';
   return 'autre';
 }
 
@@ -133,14 +134,14 @@ const STOP_WORDS = new Set([
 
 /** Détecte si un titre correspond à un corrigé ou une correction. */
 export function isCorrectionTitle(text: string): boolean {
-  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return /\b(correction|corrige|corr|solution|solutions)\b/.test(norm);
+  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/_/g, ' ');
+  return /\b(corrections?|corriges?|corr|solutions?)\b/.test(norm);
 }
 
 /** Extrait un code court de document CPGE (ex: T01, TD8, DS03, DM4, K12, C05). */
 export function extractDocCode(text: string): string {
-  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
-  const m = norm.match(/\b(TD|TP|DS|DM|DL|KH|K|T|C|CH|EX)\s*0*(\d{1,3})\b/);
+  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/_/g, ' ');
+  const m = norm.match(/\b(TD|TP|DS|DM|DL|KH|K|T|C|CH|EX)[\s.-]*(?:N\s*[°º]\s*)?0*(\d{1,3})\b/);
   if (!m) return '';
   return `${m[1]}${Number(m[2])}`;
 }
@@ -152,8 +153,9 @@ export function normalizeDocKey(text: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\.pdf$/i, '')
+    .replace(/_/g, ' ')
     .replace(/\b20\d{2}\s*[-–/]\s*20\d{2}\b/g, ' ')
-    .replace(/\b(correction|corrige|solution|solutions)\b/g, ' ')
+    .replace(/\b(corrections?|corriges?|corr|solutions?)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -278,11 +280,15 @@ export function formatRssAge(ts: number | null): string {
   return `RSS il y a ${diffD} j`;
 }
 
-export async function refreshRssCache(url: string): Promise<{ ok: boolean; count: number; updatedAt?: number; error?: string }> {
+export async function refreshRssCache(
+  url: string,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<{ ok: boolean; count: number; updatedAt?: number; error?: string }> {
   const clean = url.trim();
   if (!isValidRssUrl(clean)) return { ok: false, count: 0, error: 'URL RSS invalide ou absente.' };
+  const comp = withTimeoutSignal(opts?.signal, opts?.timeoutMs ?? 15_000);
   try {
-    const res = await fetch(clean);
+    const res = await fetch(clean, { signal: comp.signal });
     if (!res.ok) return { ok: false, count: 0, error: `Serveur RSS indisponible (${res.status}).` };
     const xml = await res.text();
     const items = parseRssXml(xml);
@@ -290,16 +296,25 @@ export async function refreshRssCache(url: string): Promise<{ ok: boolean; count
     const now = Date.now();
     saveCachedRssXml(xml, now);
     return { ok: true, count: items.length, updatedAt: now };
-  } catch {
+  } catch (err) {
+    if (comp.didTimeout()) return { ok: false, count: 0, error: 'Le serveur RSS n’a pas répondu à temps.' };
+    if (isAbortError(err)) return { ok: false, count: 0, error: 'Actualisation RSS annulée.' };
     return { ok: false, count: 0, error: 'Lecture directe bloquée (CORS) : colle le XML dans Khôlles & TD.' };
+  } finally {
+    comp.cleanup();
   }
 }
 
 /** Tente de télécharger un PDF directement en mémoire si le serveur distant autorise CORS. */
-export async function fetchRssPdfAsFile(url: string, title: string): Promise<InlineBinaryFile | null> {
+export async function fetchRssPdfAsFile(
+  url: string,
+  title: string,
+  opts?: { signal?: AbortSignal; timeoutMs?: number },
+): Promise<InlineBinaryFile | null> {
   if (!isValidRssUrl(url)) return null;
+  const comp = withTimeoutSignal(opts?.signal, opts?.timeoutMs ?? 30_000);
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: comp.signal });
     if (!res.ok) return null;
     const data = new Uint8Array(await res.arrayBuffer());
     const ct = (res.headers.get('content-type') ?? '').toLowerCase();
@@ -309,6 +324,8 @@ export async function fetchRssPdfAsFile(url: string, title: string): Promise<Inl
     return { name: `${cleanName}.pdf`, mime: 'application/pdf', data };
   } catch {
     return null;
+  } finally {
+    comp.cleanup();
   }
 }
 

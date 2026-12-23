@@ -1,4 +1,5 @@
 import { AuthError, NetworkError, NotFoundError } from '../errors';
+import { isAbortError, withTimeoutSignal } from '../net';
 
 export type DriveFile = {
   id: string;
@@ -11,25 +12,39 @@ export type DriveFile = {
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const FOLDER_MIME = 'application/vnd.google-apps.folder';
+const DEFAULT_DRIVE_TIMEOUT_MS = 30_000;
 
 function escQuery(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-async function driveRequest(url: string, token: string, init: RequestInit = {}): Promise<Response> {
-  let r: Response;
+async function driveRequest(
+  url: string,
+  token: string,
+  init: RequestInit = {},
+  timeoutMs = DEFAULT_DRIVE_TIMEOUT_MS,
+): Promise<Response> {
+  const comp = withTimeoutSignal(init.signal ?? undefined, timeoutMs);
   try {
-    r = await fetch(url, {
-      ...init,
-      headers: { Authorization: `Bearer ${token}`, ...init.headers },
-    });
-  } catch {
-    throw new NetworkError("Google Drive n'a pas répondu");
+    let r: Response;
+    try {
+      r = await fetch(url, {
+        ...init,
+        signal: comp.signal,
+        headers: { Authorization: `Bearer ${token}`, ...init.headers },
+      });
+    } catch (err) {
+      if (comp.didTimeout()) throw new NetworkError("Google Drive n'a pas répondu à temps");
+      if (isAbortError(err) || init.signal?.aborted) throw err;
+      throw new NetworkError("Google Drive n'a pas répondu");
+    }
+    if (r.status === 401 || r.status === 403) throw new AuthError('Session Google Drive expirée ou refusée', r.status);
+    if (r.status === 404) throw new NotFoundError('Fichier introuvable sur Google Drive');
+    if (!r.ok) throw new NetworkError(`Google Drive a répondu ${r.status}`);
+    return r;
+  } finally {
+    comp.cleanup();
   }
-  if (r.status === 401 || r.status === 403) throw new AuthError('Session Google Drive expirée ou refusée', r.status);
-  if (r.status === 404) throw new NotFoundError('Fichier introuvable sur Google Drive');
-  if (!r.ok) throw new NetworkError(`Google Drive a répondu ${r.status}`);
-  return r;
 }
 
 /** Liste les fichiers PDF, images et textes/Markdown du Drive de l'utilisateur. */

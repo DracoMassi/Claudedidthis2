@@ -79,7 +79,7 @@ describe('settings', () => {
     expect(s.themeOverrides).toEqual({});
     expect(s.geminiKey).toBe('');
     expect(s.githubToken).toBe('');
-    expect(s.model).toBe('gemini-helium');
+    expect(s.model).toBe('gemini-3.5-flash-lite');
 
     saveSettings({ owner: 'moi', repo: 'Fiches', maxPerDay: 40 });
     expect(getSettings()).toMatchObject({ owner: 'moi', repo: 'Fiches', maxPerDay: 40, maxPerMinute: 5 });

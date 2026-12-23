@@ -45,6 +45,7 @@ export const DEFAULT_UI_LAYOUT: UiLayoutConfig = {
 export type CoursPdfStyle = 'auto' | 'serif' | 'sans' | 'hybride';
 export type CoursPdfAnnotationMode = 'standard' | 'cornell' | 'espaces' | 'double';
 export type CoursPdfPaper = 'blanc' | 'pointille' | 'quadrille';
+export type CoursPdfQuality = 'leger' | 'standard' | 'haute';
 export type AppLogoConfig = {
   mode: 'texte' | 'monogramme' | 'image';
   texte: string;
@@ -104,6 +105,10 @@ export type Settings = {
   coursPdfPaper?: CoursPdfPaper;
   /** Si vrai, les exports PDF masquent preuves et corrigés (« Entraînement vierge »). */
   coursPdfMaskMode?: boolean;
+  /** Qualité de capture des exports PDF image (1,5× léger, 2× standard, 3× haute netteté). */
+  coursPdfQuality?: CoursPdfQuality;
+  /** Mode impression éco-encre (noir & blanc, fonds blancs, traits sobres). */
+  coursPdfEcoInk?: boolean;
   /** Routage intelligent des modèles Gemini par tâche ('auto') ou manuel ('manuel'). */
   geminiRoutingMode?: GeminiRoutingMode;
   /** Modèles personnalisés par tâche en mode auto. */
@@ -114,13 +119,15 @@ export type Settings = {
   cahierPrepaRssUrl?: string;
   /** Masquer le guide de démarrage rapide. */
   onboardingDismissed?: boolean;
+  /** Filière / niveau choisi par l'utilisateur (ex. MPSI, PCSI, MP…). */
+  filiere?: string;
 };
 
 const KEY = 'sequentia.settings';
 const defaults = (): Settings => ({
   geminiKey: '', githubToken: '', owner: '', repo: '',
-  model: 'gemini-helium',
-  modelSecours: 'gemini-3.5-flash-lite',
+  model: 'gemini-3.5-flash-lite',
+  modelSecours: 'gemini-helium',
   modeleActif: 'principal',
   maxPerMinute: 5, maxPerDay: 100, lotPages: 5,
   theme: 'd', mode: 'auto', themeOverrides: {},
@@ -142,11 +149,14 @@ const defaults = (): Settings => ({
   coursPdfAnnotationMode: 'standard',
   coursPdfPaper: 'blanc',
   coursPdfMaskMode: false,
+  coursPdfQuality: 'standard',
+  coursPdfEcoInk: false,
   geminiRoutingMode: 'auto',
   geminiTaskModels: {},
   abbreviations: [],
   cahierPrepaRssUrl: '',
   onboardingDismissed: false,
+  filiere: 'MPSI',
 });
 
 function sanitizeNavOrder(raw: unknown): NavItemId[] {

@@ -51,6 +51,7 @@ import CustomSelect from './CustomSelect';
 import { SelectField, TextField } from './Field';
 import FitPreview from './FitPreview';
 import PaletteQuick from './PaletteQuick';
+import PdfExportModal from './PdfExportModal';
 import SlidingGroup from './SlidingGroup';
 import { useCorpus } from './hooks';
 import {
@@ -131,6 +132,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   const [pdfStyle, setPdfStyle] = useState<CoursPdfStyle>(() => getSettings().coursPdfStyle ?? 'auto');
   const [importing, setImporting] = useState(false);
   const [report, setReport] = useState<PdfReport | null>(null);
+  const [pdfExportOpen, setPdfExportOpen] = useState(false);
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const preview = useRef<HTMLDivElement>(null);
@@ -731,36 +733,6 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
     }
   }, [cours, coursReaderOpen, coursWikiActive, sel?.matiere, coursMaskMode]);
 
-  const exporterPdf = async (): Promise<boolean> => {
-    if (!sel) return false;
-    setReport(null);
-    setMsg('');
-    try {
-      const result = fiche
-        ? await withOffscreenPages(fiche, style, (pages) => exportVerifiedPdf(pages, fiche.meta.format ?? 'fiche'))
-        : cours
-          ? await exportCoursPdf({
-              title: extractCoursTitle(cours, sel.slug),
-              matiere: sel.matiere,
-              md: cours,
-              pdfStyle,
-            })
-          : null;
-      if (!result) return false;
-      setReport(result.report);
-      if (!result.bytes) return false;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([new Uint8Array(result.bytes)], { type: 'application/pdf' }));
-      a.download = `${sel.slug}.pdf`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      return true;
-    } catch {
-      setMsg("La fabrication du PDF a échoué. Utilise l'impression");
-      return false;
-    }
-  };
-
   const exporterPng = async (): Promise<boolean> => {
     if (!sel || !fiche) return false;
     try {
@@ -1157,14 +1129,13 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                   </button>
                 )}
                 {(fiche || cours) && (
-                  <AsyncButton
-                    fx="spotlight"
+                  <button
+                    type="button"
                     className={cours ? 'btn ghost' : 'btn'}
-                    successLabel="PDF vérifié"
-                    run={exporterPdf}
+                    onClick={() => setPdfExportOpen(true)}
                   >
                     Exporter en PDF
-                  </AsyncButton>
+                  </button>
                 )}
                 {onEdit && sel.kind === 'fiche' && (
                   <button type="button" className="btn ghost" onClick={() => onEdit(sel.path)}>Modifier</button>
@@ -1509,6 +1480,19 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           onCancel={() => setDrivePending(null)}
         />
       )}
+      <PdfExportModal
+        target={
+          pdfExportOpen && sel
+            ? fiche
+              ? { kind: 'fiche', fiche, style }
+              : cours
+                ? { kind: 'cours', title: extractCoursTitle(cours, sel.slug), matiere: sel.matiere, md: cours }
+                : null
+            : null
+        }
+        onClose={() => setPdfExportOpen(false)}
+        onExported={(rep) => setReport(rep)}
+      />
     </div>
   );
 }

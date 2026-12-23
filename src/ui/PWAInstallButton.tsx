@@ -44,6 +44,7 @@ export default function PWAInstallButton({ compact = false }: { compact?: boolea
               </ol>
               <p className="muted" style={{ fontSize: 14, marginTop: 0 }}>
                 L’application s’ouvrira en plein écran et protégera mieux tes données locales hors ligne.
+                {' '}Sur iPadOS, l’appli installée a un stockage séparé de Safari : pense à restaurer ton coffre Google Drive (ou réimporter tes polices perso dans Réglages) une seule fois après l’installation.
               </p>
               <div className="toolbar" style={{ marginBottom: 0 }}>
                 <span className="sp" />

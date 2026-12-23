@@ -6,7 +6,7 @@ import {
   saveLastClassification,
   withCurrentOption,
 } from '../lib/classification';
-import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
+import { printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
 import { extractCoursTitle, extractCoursToc, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
@@ -35,8 +35,8 @@ import type { Problem } from '../lib/types';
 import AbbreviationBanner from './AbbreviationBanner';
 import ActionsMenu from './ActionsMenu';
 import AnnotationPdfBar from './AnnotationPdfBar';
-import AsyncButton from './AsyncButton';
 import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
+import PdfExportModal from './PdfExportModal';
 import DocumentScanner from './DocumentScanner';
 import DrivePickerPanel from './DrivePickerPanel';
 import { TextArea, TextField } from './Field';
@@ -154,6 +154,7 @@ export default function Cours({
   const [showScanner, setShowScanner] = useState(false);
   const [showEditorScanner, setShowEditorScanner] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
+  const [pdfExportOpen, setPdfExportOpen] = useState(false);
   const [maskMode, setMaskMode] = useState(false);
   const [maskCount, setMaskCount] = useState(0);
   const [fontStep, setFontStep] = useCoursFontStep();
@@ -606,33 +607,6 @@ export default function Cours({
     } finally { setBusy(false); }
   };
 
-  const exportViewPdf = async (): Promise<boolean> => {
-    if (!view) return false;
-    setMsg('');
-    try {
-      const title = extractCoursTitle(view.md, view.meta.chapitre || 'Cours Séquentia');
-      const res = await exportCoursPdf({
-        title,
-        matiere: view.meta.matiere,
-        md: view.md,
-        pdfStyle: getSettings().coursPdfStyle,
-      });
-      if (!res.bytes) {
-        setMsg(res.report.problems.join(' ; ') || 'Impossible de générer le PDF du cours.');
-        return false;
-      }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([new Uint8Array(res.bytes)], { type: 'application/pdf' }));
-      a.download = `${slugify(title) || 'cours'}.pdf`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      return true;
-    } catch {
-      setMsg('La création du PDF a échoué. Utilise le bouton Imprimer.');
-      return false;
-    }
-  };
-
   if (!db) return <div className="card muted">Chargement…</div>;
 
   if (view) {
@@ -849,7 +823,7 @@ export default function Cours({
             <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
               <FxButton fx="shine" className="btn" disabled={busy || !corpus || !view.meta.chapitre.trim() || problems.some((p) => p.code === 'katex')} onClick={() => void save('verifie')}>Valider le cours</FxButton>
               <button className="btn ghost" disabled={busy || !corpus || !view.meta.chapitre.trim()} onClick={() => void save('a_verifier')}>Enregistrer sans valider</button>
-              <AsyncButton className="btn ghost" successLabel="PDF exporté" run={exportViewPdf}>Exporter le rendu en PDF</AsyncButton>
+              <button type="button" className="btn ghost" onClick={() => setPdfExportOpen(true)}>Exporter le rendu en PDF</button>
               {onCreateAnki && (
                 <button
                   type="button"
@@ -978,6 +952,19 @@ export default function Cours({
           onHideAll={() => setAllSpoilersOpen(modalPreview.current, false)}
           previewRef={modalPreview}
           onClose={() => setReaderOpen(false)}
+        />
+        <PdfExportModal
+          target={
+            pdfExportOpen
+              ? {
+                  kind: 'cours',
+                  title: extractCoursTitle(view.md, view.meta.chapitre || 'Cours Séquentia'),
+                  matiere: view.meta.matiere,
+                  md: view.md,
+                }
+              : null
+          }
+          onClose={() => setPdfExportOpen(false)}
         />
       </div>
     );

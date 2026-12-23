@@ -36,11 +36,13 @@ export function coursToJson(meta: CoursMeta, body: string): CoursJson {
     sections.push({ id, titre: cur.titre, niveau: cur.niveau, pages: [...cur.pages], texte, formules });
     cur = null;
   };
+  let code = false;
   for (const raw of body.split(/\r?\n/)) {
     let ligne = raw;
     for (const m of raw.matchAll(PAGE)) { page = Number(m[1]); cur?.pages.add(page); }
     ligne = ligne.replace(PAGE, '').trimEnd();
-    const h = HEAD.exec(ligne);
+    if (/^\s*```/.test(ligne)) code = !code;
+    const h = code ? null : HEAD.exec(ligne);
     if (h) { fermer(); ouvrir(h[2], h[1].length); continue; }
     if (!cur) { if (!ligne.trim()) continue; ouvrir('Introduction', 1); }
     cur?.lignes.push(ligne);

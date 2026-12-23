@@ -1,4 +1,5 @@
 import type { GeminiFilePart } from '../lib/gemini/client';
+import { DEFAULT_FILES_API_THRESHOLD, uploadGeminiFile } from '../lib/gemini/files';
 import { buildPrompt, splitCourseBatches } from '../lib/generate/context';
 import { auditFicheCoverage } from '../lib/generate/coverage';
 import { MAX_TOURS, generateFiche, generateMultiPartFiche } from '../lib/generate/loop';
@@ -86,6 +87,21 @@ export async function runGenerate(o: {
     const allowMultiPart = o.brief.format !== 'post'
       && (o.brief.densite === 'exhaustif' || ((o.brief.source_cours?.length ?? 0) > 0 && o.brief.densite !== 'synthese'));
     const batches = allowMultiPart ? splitCourseBatches(src.sections, 18_000) : [];
+
+    // Si des PDF de référence lourds accompagnent plusieurs lots, on les téléverse une seule fois via l'API Files.
+    if (files.length && s.geminiKey && batches.length > 1) {
+      for (const [i, f] of files.entries()) {
+        if (f.data.byteLength >= DEFAULT_FILES_API_THRESHOLD && !f.fileUri) {
+          const uri = await uploadGeminiFile({
+            key: s.geminiKey,
+            mime: f.mime,
+            data: f.data,
+            displayName: `gen-ref-${i + 1}`,
+          });
+          if (uri) f.fileUri = uri;
+        }
+      }
+    }
 
     let result;
     if (batches.length > 1) {

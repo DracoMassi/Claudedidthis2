@@ -1,7 +1,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { FORMATS } from '../render/formats';
 import type { Format } from '../types';
-import { exportPng, isLikelyBlank } from './png';
+import { exportPng, isLikelyBlank, pickScale } from './png';
 
 /** Taille de page du PDF en points : A4 exact pour la fiche, 0,75 pt par pixel pour le post. */
 export const pageSizePt = (format: Format): { width: number; height: number } =>
@@ -59,15 +59,41 @@ export async function verifyPdf(bytes: Uint8Array, expected: number): Promise<Pd
 
 export type PdfReport = PdfCheck & { blankPages: number[] };
 
+export type ExportPdfOpts = {
+  scale?: number;
+  ecoInk?: boolean;
+};
+
 /** Fabrique le PDF à partir des pages affichées, après avoir refusé les pages vides, puis le relit. `bytes` n'est fourni que si tout est bon. */
-export async function exportVerifiedPdf(pages: HTMLElement[], format: Format): Promise<{ bytes?: Uint8Array; report: PdfReport }> {
-  const blobs = await exportPng(pages);
-  const blankPages: number[] = [];
-  for (const [i, b] of blobs.entries()) if (isLikelyBlank(b) || (await blobIsBlank(b))) blankPages.push(i + 1);
-  if (blankPages.length) {
-    return { report: { ok: false, pages: 0, expected: pages.length, bytes: 0, problems: [`Page${blankPages.length > 1 ? 's' : ''} vide${blankPages.length > 1 ? 's' : ''} : ${blankPages.join(', ')}`], blankPages } };
+export async function exportVerifiedPdf(
+  pages: HTMLElement[],
+  format: Format,
+  opts?: ExportPdfOpts,
+): Promise<{ bytes?: Uint8Array; report: PdfReport }> {
+  const prevEco = pages.map((p) => p.dataset.ecoInk);
+  if (opts?.ecoInk) {
+    for (const p of pages) p.dataset.ecoInk = '1';
   }
-  const bytes = await buildPdfFromPngs(await Promise.all(blobs.map(async (b) => new Uint8Array(await b.arrayBuffer()))), format);
-  const chk = await verifyPdf(bytes, pages.length);
-  return { ...(chk.ok ? { bytes } : {}), report: { ...chk, blankPages } };
+  try {
+    const first = pages[0];
+    const resolvedScale = opts?.scale && first
+      ? pickScale(first.offsetWidth || 794, first.offsetHeight || 1123, opts.scale)
+      : opts?.scale;
+    const blobs = await exportPng(pages, resolvedScale);
+    const blankPages: number[] = [];
+    for (const [i, b] of blobs.entries()) if (isLikelyBlank(b) || (await blobIsBlank(b))) blankPages.push(i + 1);
+    if (blankPages.length) {
+      return { report: { ok: false, pages: 0, expected: pages.length, bytes: 0, problems: [`Page${blankPages.length > 1 ? 's' : ''} vide${blankPages.length > 1 ? 's' : ''} : ${blankPages.join(', ')}`], blankPages } };
+    }
+    const bytes = await buildPdfFromPngs(await Promise.all(blobs.map(async (b) => new Uint8Array(await b.arrayBuffer()))), format);
+    const chk = await verifyPdf(bytes, pages.length);
+    return { ...(chk.ok ? { bytes } : {}), report: { ...chk, blankPages } };
+  } finally {
+    if (opts?.ecoInk) {
+      pages.forEach((p, idx) => {
+        if (prevEco[idx] === undefined) delete p.dataset.ecoInk;
+        else p.dataset.ecoInk = prevEco[idx];
+      });
+    }
+  }
 }

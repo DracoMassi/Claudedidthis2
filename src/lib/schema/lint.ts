@@ -6,10 +6,21 @@ import { sanitizeSvg } from '../render/sanitizeSvg';
 const INTERDITS: [RegExp, string][] = [
   [/\\usepackage/, '\\usepackage'],
   [/\\begin\{(?:align|equation|eqnarray)\*?\}/, 'environnement align/equation'],
-  [/\\\[|\\\(/, '\\[ ou \\('],
   [/\\tikz/, '\\tikz'],
   [/\\textbf/, '\\textbf'],
 ];
+
+/** Vrai si le texte contient `\[` ou `\(` précédé d'un nombre pair de backslashes (ignore donc `\\[4pt]`). */
+function hasForbiddenMathDelim(t: string): boolean {
+  for (let i = 0; i < t.length - 1; i++) {
+    if (t[i] === '\\' && (t[i + 1] === '[' || t[i + 1] === '(')) {
+      let bs = 0;
+      for (let k = i - 1; k >= 0 && t[k] === '\\'; k--) bs++;
+      if (bs % 2 === 0) return true;
+    }
+  }
+  return false;
+}
 
 function* textes(o: unknown, path = ''): Generator<[string, string]> {
   if (typeof o === 'string') yield [path, o];
@@ -22,6 +33,9 @@ export function lintLatex(fiche: Fiche): Problem[] {
   for (const [path, t] of textes(fiche)) {
     for (const [re, label] of INTERDITS) {
       if (re.test(t)) out.push({ code: 'lint', message: `LaTeX interdit (${label}) dans : ${t.slice(0, 60)}…`, path });
+    }
+    if (hasForbiddenMathDelim(t)) {
+      out.push({ code: 'lint', message: `LaTeX interdit (\\[ ou \\() dans : ${t.slice(0, 60)}…`, path });
     }
   }
   fiche.pages.forEach((pg, i) => pg.blocks.forEach((b, j) => {

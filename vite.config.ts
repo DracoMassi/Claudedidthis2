@@ -5,9 +5,22 @@ import { defineConfig } from 'vitest/config';
 const rawBase = process.env.VITE_BASE_PATH || '/';
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 
+const normalizeWoff2Variations = {
+  name: 'normalize-woff2-variations',
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    if (!/\.css(\?|$)/.test(id) || !code.includes('woff2-variations')) return null;
+    return {
+      code: code.replace(/format\((['"]?)woff2-variations\1\)/g, 'format($1woff2$1)'),
+      map: null,
+    };
+  },
+};
+
 export default defineConfig({
   base,
   plugins: [
+    normalizeWoff2Variations,
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -45,12 +58,36 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,otf,mjs}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,mjs}'],
+        globIgnores: [
+          '**/node_modules/**/*',
+          'sw.js',
+          'workbox-*.js',
+          'assets/aistudio/**',
+          '**/*-cyrillic*',
+          '**/*-vietnamese*',
+          '**/*-greek-ext*',
+        ],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: /\.(?:woff2?|ttf|otf)(?:\?.*)?$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'sequentia-fonts-cache',
+              expiration: {
+                maxEntries: 120,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
       devOptions: {
-        enabled: true,
-        type: 'module',
+        enabled: false,
       },
     }),
   ],

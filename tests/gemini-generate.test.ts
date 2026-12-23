@@ -5,6 +5,7 @@ import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runJob } from '../remote/run-job';
 import { fromBase64 } from '../src/lib/bytes';
+import { clearLotCache } from '../src/lib/cours/lotCache';
 import { ImportQueue } from '../src/lib/cours/queue';
 import { transcribeRobust } from '../src/lib/cours/transcribe';
 import { AuthError, BlockedError, NetworkError, NotFoundError, RateLimitError, ServerBusyError, TruncatedError } from '../src/lib/errors';
@@ -464,20 +465,27 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     expect(seen).toContain('Lot 2 sur 2 transcrit et vérifié');
 
     resetJobs();
+    await clearLotCache(db);
     await enqueue();
     vi.useFakeTimers();
     let up = false;
     vi.stubGlobal('fetch', vi.fn(async (_u: string, init?: RequestInit) => { if (!up) throw new TypeError('Failed to fetch'); return transcription(init); }));
+    const waitSettled = async (pr: Promise<unknown>) => {
+      let done = false;
+      void pr.finally(() => { done = true; });
+      for (let i = 0; i < 10 && !done; i++) {
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      await pr;
+    };
     const p = startCoursRun(db, 'imp', 'T');
-    await vi.advanceTimersByTimeAsync(1500);
-    await p;
+    await waitSettled(p);
     expect(getJob('cours')).toMatchObject({ state: 'waiting' });
     expect(getJob('cours')?.message).toContain('Nouvel essai automatique (1/3)');
     cancelAuto();
     expect(getJob('cours')).toMatchObject({ state: 'error', outcome: 'warn' });
     const q = startCoursRun(db, 'imp', 'T');
-    await vi.advanceTimersByTimeAsync(1500);
-    await q;
+    await waitSettled(q);
     up = true;
     resumeNow();
     await vi.waitFor(() => expect(getJob('cours')?.state).toBe('done'));
@@ -496,7 +504,7 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     expect(bodies).toHaveLength(4);
     expect(bodies[0]).toContain('BLOCS À REPRENDRE');
     expect(bodies[0]).toContain('Rolle');
-    expect(seen.some((m) => m.includes('Tour 1 sur 4 : envoi à Gemini (gemini-4-hydrogen'))).toBe(true);
+    expect(seen.some((m) => m.includes('Tour 1 sur 4 : envoi à Gemini (gemini-3.5-flash-lite'))).toBe(true);
     expect(await db.getDraft('b')).toBeUndefined();
 
     const f = vi.fn();

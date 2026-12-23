@@ -1,4 +1,5 @@
 import { ConflictError, NetworkError, NotFoundError } from '../errors';
+import { notifyCloudItemDeleted, notifyCloudItemSaved } from '../firebase/sync';
 import type { GithubRepo, TreeEntry } from '../github/repo';
 import type { Fiche } from '../types';
 import type { Db } from './db';
@@ -121,8 +122,10 @@ export class CorpusStore implements CorpusRepoLike {
       sha = localSha(content);
     }
 
-    local[path] = { content, sha, updatedAt: Date.now() };
+    const entry: CorpusFile = { content, sha, updatedAt: Date.now() };
+    local[path] = entry;
     await writeLocalCorpus(this.db, local);
+    notifyCloudItemSaved(path, entry);
     return { sha };
   }
 
@@ -142,7 +145,8 @@ export class CorpusStore implements CorpusRepoLike {
         if (!(e instanceof NotFoundError)) throw e;
       }
     }
-    await this.deleteLocalFile(path);
+    const deleted = await this.deleteLocalFile(path);
+    if (deleted) notifyCloudItemDeleted(path);
   }
 
   async countLocalItems(): Promise<{ fiches: number; cours: number }> {

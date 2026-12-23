@@ -40,7 +40,7 @@ export function describeLot(l: LotStatus): string {
   return bits.join(' · ') || 'repères de page contrôlés';
 }
 
-const OUTCOME: Record<AttemptEvent['outcome'], string> = { ok: 'ok', busy: 'surchargé', quota: 'quota', network: 'réseau', auth: 'clé refusée', other: 'erreur' };
+const OUTCOME: Record<AttemptEvent['outcome'], string> = { ok: 'ok', busy: 'surchargé', quota: 'quota', network: 'réseau', auth: 'clé refusée', aborted: 'annulé', other: 'erreur' };
 
 /** Journal des derniers appels (modèle, essai, résultat, durée) : sert à voir quel modèle échoue et à quelle fréquence. */
 export function AttemptLog({ refreshKey }: { refreshKey?: unknown }) {

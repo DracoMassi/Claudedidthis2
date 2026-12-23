@@ -697,7 +697,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
         />,
       );
     });
-    expect(host.querySelector('.radial-trigger')?.textContent).toContain('Physique');
+    expect([...host.querySelectorAll<HTMLButtonElement>('.segbar-btn[role="radio"]')].some((b) => b.textContent?.includes('Physique') && b.getAttribute('aria-checked') === 'true')).toBe(true);
     expect([...host.querySelectorAll<HTMLButtonElement>('.segbar-btn[role="radio"]')].some((b) => b.textContent?.trim() === 'PCSI' && b.getAttribute('aria-checked') === 'true')).toBe(true);
 
     // 4. Library : Reclasser une fiche + Optimiser mise en page PDF (IA) sur un cours + Annuler
@@ -962,7 +962,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     expect(host.textContent).toContain('Partager l’application à un ami');
     expect(host.textContent).toContain('Mise en page des PDF de cours');
     const serifRadio = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Classique serif (Source Serif 4)'),
+      b.textContent?.includes('Classique serif'),
     )!;
     expect(serifRadio).toBeTruthy();
     await act(async () => {

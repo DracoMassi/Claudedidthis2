@@ -75,8 +75,8 @@ export function compile(src: string): Node {
     if (t.t === 'num') { const v = Number(t.v); return () => v; }
     if (t.t === 'id') {
       if (t.v === 'x') return (x) => x;
-      if (t.v in CONSTS) { const v = CONSTS[t.v]; return () => v; }
-      if (t.v in FUNCS) {
+      if (Object.prototype.hasOwnProperty.call(CONSTS, t.v)) { const v = CONSTS[t.v]; return () => v; }
+      if (Object.prototype.hasOwnProperty.call(FUNCS, t.v)) {
         const f = FUNCS[t.v];
         if (!isOp('(')) return fail(`« ${t.v} » doit être suivi de parenthèses : ${t.v}(x)`);
         p++;

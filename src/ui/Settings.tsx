@@ -15,6 +15,7 @@ import { Notice, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
 import SlidingGroup from './SlidingGroup';
 import { useDriveAuth } from './useDriveAuth';
+import type { AccountState } from './useAccount';
 import { inspectDriveBackup, restoreBackupFromDrive, syncBackupToDrive } from '../lib/drive/sync';
 import {
   deleteDriveVault,
@@ -35,6 +36,7 @@ import {
 } from '../lib/storage/backup';
 import { openDb, type Db } from '../lib/storage/db';
 import { GEMINI_STUDIO_KEY_URL, getShareableAppUrl, shareAppWithFriend } from '../lib/storage/share';
+import { withTimeoutSignal } from '../lib/net';
 import { clearKeys, getSettings, saveSettings, type CoursPdfStyle, type Settings as S } from '../lib/storage/settings';
 
 async function testGithub(s: S): Promise<string> {
@@ -42,14 +44,19 @@ async function testGithub(s: S): Promise<string> {
 }
 async function testGemini(s: S): Promise<string> {
   if (!s.geminiKey.trim()) return 'Colle d’abord ta clé Gemini';
+  const comp = withTimeoutSignal(undefined, 12_000);
   try {
-    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(s.geminiKey.trim())}`);
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(s.geminiKey.trim())}`, { signal: comp.signal });
     if (r.ok) return 'Gemini : connecté';
     if (r.status === 400 || r.status === 403) return 'Clé refusée. Vérifie ta clé Gemini depuis Google AI Studio';
     if (r.status === 429) return 'Quota Gemini atteint temporairement. Réessaie dans quelques instants';
     return `Gemini a répondu ${r.status}`;
   } catch {
-    return "Gemini n'a pas répondu. Réessayer"; // une erreur CORS peut masquer un 503 : jamais « clé invalide »
+    return comp.didTimeout()
+      ? "Gemini n'a pas répondu à temps. Réessayer"
+      : "Gemini n'a pas répondu. Réessayer"; // une erreur CORS peut masquer un 503 : jamais « clé invalide »
+  } finally {
+    comp.cleanup();
   }
 }
 
@@ -58,15 +65,17 @@ type PendingDriveConfirm =
   | { kind: 'delete_vault'; fileId: string; updatedAt?: string }
   | { kind: 'save_backup'; folderId: string; folderName: string; existingFileId?: string };
 
-type SettingsGroup = 'all' | 'compte' | 'partage' | 'apparence' | 'avance';
+type SettingsGroup = 'all' | 'compte' | 'modele' | 'apparence' | 'avance';
 
 const SETTINGS_GROUP_OPTIONS = [
   { value: 'all', label: 'Tout' },
   { value: 'compte', label: 'Clés & Google' },
-  { value: 'partage', label: 'Partage & Sauvegarde' },
+  { value: 'modele', label: 'Modèle' },
   { value: 'apparence', label: 'Apparence & PDF' },
-  { value: 'avance', label: 'Modèle & Avancé' },
+  { value: 'avance', label: 'Avancé' },
 ] as const;
+
+const FILIERE_OPTIONS = ['MPSI', 'MP', 'PCSI', 'PC', 'PSI', 'Autre'] as const;
 
 const PDF_STYLE_OPTIONS = [
   { value: 'auto', label: 'Auto selon matière' },
@@ -75,7 +84,7 @@ const PDF_STYLE_OPTIONS = [
   { value: 'hybride', label: 'Hybride sobre' },
 ] as const;
 
-export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
+export default function Settings({ db: propDb, account }: { db?: Db | null; account?: AccountState } = {}) {
   const [group, setGroup] = useState<SettingsGroup>('all');
   const [s, setS] = useState<S>(getSettings());
   const [msg, setMsg] = useState('');
@@ -378,8 +387,61 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
 
       <div className="card settings-card" hidden={!showGroup('compte')}>
         <Section
+          title="Compte Google & synchronisation automatique"
+          hint="Connecte-toi une seule fois : tes cours, fiches, réglages et ta clé Gemini sont synchronisés automatiquement entre tous tes appareils."
+        >
+          {account ? (
+            <div className="toolbar" style={{ marginBottom: 12 }}>
+              {account.user ? (
+                <>
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <b>{account.user.displayName || account.user.email}</b>
+                    <div className="muted" style={{ fontSize: 13 }}>
+                      {account.user.email}
+                      {' · '}
+                      {account.syncState === 'syncing'
+                        ? 'Synchronisation…'
+                        : account.syncState === 'offline'
+                          ? 'Hors ligne (reprise automatique)'
+                          : account.lastSyncAt
+                            ? `Synchronisé à ${new Date(account.lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
+                            : 'Synchro automatique active'}
+                    </div>
+                  </div>
+                  <button type="button" className="btn ghost" disabled={account.syncState === 'syncing'} onClick={() => void account.syncNow()}>
+                    Synchroniser
+                  </button>
+                  <button type="button" className="btn ghost" disabled={account.busy} onClick={() => void account.signOut()}>
+                    Déconnexion
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn" disabled={account.busy} onClick={() => void account.signIn()}>
+                  {account.busy ? 'Connexion…' : 'Continuer avec Google'}
+                </button>
+              )}
+            </div>
+          ) : null}
+          {account?.error && <Notice kind="error">{account.error}</Notice>}
+
+          <div className="toolbar" style={{ marginTop: 8, marginBottom: 0 }} role="group" aria-label="Filière">
+            <span className="muted" style={{ fontSize: 13.5, marginRight: 4 }}>Filière :</span>
+            {FILIERE_OPTIONS.map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={(s.filiere || 'MPSI') === f ? 'btn' : 'btn ghost'}
+                onClick={() => set('filiere', f)}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        </Section>
+
+        <Section
           title="Clé Gemini"
-          hint="Chaque utilisateur utilise sa propre clé Gemini gratuite (Google AI Studio). Elle reste uniquement dans ce navigateur, sans jamais être partagée."
+          hint="Ta clé gratuite Google AI Studio. Synchronisée uniquement dans ton espace privé si tu es connecté."
         >
           <div className="grid2">
             {text('geminiKey', 'Clé Gemini personnelle', true)}
@@ -399,158 +461,47 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
           </div>
           {msg && <Notice kind={ok ? 'ok' : msg === 'Clés effacées' ? 'info' : 'error'}>{msg}</Notice>}
         </Section>
-
-        <Section
-          title="Compte Google : coffre de clés & synchronisation Drive"
-          hint="Connecte ton compte Google pour retrouver tes clés (chiffrées avec ton code secret dans l’espace applicatif privé de ton Drive) ainsi que tes cours et fiches entre appareils."
-        >
-          <GoogleSignInButton drive={drive} />
-          {drive.user && drive.token && (
-            <div className="vault-panel">
-              <div className="vault-status">
-                {vaultLoading ? (
-                  <span className="muted">Vérification du coffre sur ton compte Google…</span>
-                ) : vaultInfo ? (
-                  <span>
-                    <b>Coffre chiffré détecté</b> · mis à jour le {new Date(vaultInfo.envelope.updatedAt).toLocaleDateString('fr-FR')}
-                    {vaultInfo.envelope.hasGeminiKey ? ' · contient une clé Gemini' : ''}
-                  </span>
-                ) : (
-                  <span className="muted">Aucun coffre chiffré enregistré sur ce compte Google pour l’instant.</span>
-                )}
-              </div>
-              <div className="grid2">
-                <TextField
-                  label="Code secret du coffre (min. 4 caractères)"
-                  type="password"
-                  autoComplete="off"
-                  hint="Sert uniquement à chiffrer/déchiffrer tes clés dans ton navigateur (jamais enregistré)."
-                  value={vaultPin}
-                  onChange={(e) => setVaultPin(e.target.value)}
-                />
-              </div>
-              <div className="toolbar" style={{ marginTop: 10, marginBottom: 0 }}>
-                <button type="button" className="btn" disabled={vaultBusy} onClick={() => void requestSaveVault()}>
-                  {vaultInfo ? 'Mettre à jour mon coffre' : 'Enregistrer clés & réglages sur Google'}
-                </button>
-                {vaultInfo && (
-                  <>
-                    <button type="button" className="btn ghost" disabled={vaultBusy} onClick={() => void restoreVaultFromGoogle()}>
-                      Restaurer clés &amp; réglages
-                    </button>
-                    <button
-                      type="button"
-                      className="btn ghost"
-                      disabled={vaultBusy}
-                      onClick={() =>
-                        setPendingDriveConfirm({
-                          kind: 'delete_vault',
-                          fileId: vaultInfo.file.id,
-                          updatedAt: vaultInfo.envelope.updatedAt,
-                        })
-                      }
-                    >
-                      Supprimer le coffre
-                    </button>
-                  </>
-                )}
-              </div>
-              {vaultMsg && <Notice kind={vaultMsg.kind}>{vaultMsg.text}</Notice>}
-            </div>
-          )}
-          <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
-            <AsyncButton className="btn ghost" successLabel="Prêt" run={syncToDrive}>
-              Sauvegarder mon espace sur Drive
-            </AsyncButton>
-            <AsyncButton className="btn ghost" successLabel="Restauré" run={restoreFromDrive}>
-              Restaurer mon espace depuis Drive
-            </AsyncButton>
-          </div>
-          {driveSyncMsg && <Notice kind={driveSyncMsg.kind}>{driveSyncMsg.text}</Notice>}
-        </Section>
       </div>
 
-      <div className="card settings-card" hidden={!showGroup('partage')}>
+      <div className="card settings-card" hidden={!showGroup('modele')}>
         <Section
-          title="Partager l’application à un ami"
-          hint="Envoie le lien de Séquentia : ton ami utilisera son propre espace privé sur son appareil avec sa propre clé Gemini, sans accéder à tes cours ni à tes clés."
+          title="Modèle Gemini"
+          hint="Flash-Lite est sélectionné par défaut : rapide, léger et largement suffisant sur le quota gratuit. Tu peux choisir un autre modèle globalement ou par tâche."
         >
-          <div className="toolbar" style={{ marginBottom: 8 }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                setShareMsg(null);
-                try {
-                  const res = await shareAppWithFriend('invite');
-                  if (res === 'shared') setShareMsg({ kind: 'ok', text: 'Invitation partagée.' });
-                  else if (res === 'copied') setShareMsg({ kind: 'ok', text: 'Lien et mode d’emploi copiés dans le presse-papiers.' });
-                } catch (e) {
-                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Partage impossible.' });
-                }
-              }}
-            >
-              Partager l’appli + guide
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={async () => {
-                setShareMsg(null);
-                try {
-                  await shareAppWithFriend('link');
-                  setShareMsg({ kind: 'ok', text: `Lien copié : ${getShareableAppUrl()}` });
-                } catch (e) {
-                  setShareMsg({ kind: 'error', text: (e as Error).message || 'Copie impossible.' });
-                }
-              }}
-            >
-              Copier le lien seul
-            </button>
-            {s.onboardingDismissed && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => {
-                  set('onboardingDismissed', false);
-                  setShareMsg({ kind: 'info', text: 'Le guide de démarrage rapide s’affichera de nouveau en haut des onglets.' });
-                }}
-              >
-                Revoir le guide de démarrage
-              </button>
-            )}
+          <div className="grid2">
+            {text('model', 'Modèle principal (repli / manuel)')}
+            {text('modelSecours', 'Modèle de secours (optionnel)')}
           </div>
-          {shareMsg && <Notice kind={shareMsg.kind}>{shareMsg.text}</Notice>}
-        </Section>
-
-        <Section
-          title="Sauvegarde de mon espace"
-          hint="Sur iPad et iPhone, Safari peut effacer les données après 7 jours sans ouverture. Ajoute Séquentia à l’écran d’accueil et exporte une sauvegarde régulièrement (tes clés API ne sont jamais exportées)."
-        >
-          <div className="toolbar" style={{ marginBottom: 8 }}>
-            <span className="muted" style={{ fontSize: 13.5, fontWeight: backupAge.stale ? 600 : 500 }}>
-              {backupAge.label}
-              {persist === 'granted' ? ' · Stockage persistant activé' : ''}
-            </span>
-          </div>
-          <div className="toolbar" style={{ marginBottom: 0 }}>
-            <AsyncButton className="btn" successLabel="Exporté" run={exportAll}>Exporter ma sauvegarde</AsyncButton>
-            <label className="expert-file-btn">
-              Importer une sauvegarde
-              <input
-                type="file"
-                accept=".json,.sequentia.json,application/json"
-                onChange={(e) => { void importAll(e.target.files?.[0]); e.target.value = ''; }}
-              />
-            </label>
-            {persist !== 'granted' && (
-              <button type="button" className="btn ghost" onClick={() => void askPersist()}>
-                Activer le stockage persistant
-              </button>
-            )}
-            <PWAInstallButton />
-          </div>
-          {backupMsg && <Notice kind={backupMsg.kind}>{backupMsg.text}</Notice>}
+          <ModelSwitch />
+          <details className="settings-fold-inner" style={{ marginTop: 12 }} open={group === 'modele'}>
+            <summary className="settings-fold-title">Personnaliser le modèle par tâche</summary>
+            <div className="settings-router-list" style={{ marginTop: 10 }}>
+              {GEMINI_TASK_LIST.map((t) => (
+                <div key={t.id} className="settings-router-row">
+                  <div>
+                    <b>{t.label}</b>
+                    <div className="muted settings-router-reason">{t.reason}</div>
+                  </div>
+                  <select
+                    className="settings-router-select"
+                    aria-label={`Modèle pour ${t.label}`}
+                    value={s.geminiTaskModels?.[t.id] ?? ''}
+                    onChange={(e) => {
+                      const next = { ...(s.geminiTaskModels ?? {}) };
+                      if (e.target.value) next[t.id] = e.target.value;
+                      else delete next[t.id];
+                      set('geminiTaskModels', next);
+                    }}
+                  >
+                    <option value="">Recommandé ({t.recommendedModel})</option>
+                    {AVAILABLE_GEMINI_MODELS.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          </details>
         </Section>
       </div>
 
@@ -586,40 +537,157 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
 
       <div className="card settings-card" hidden={!showGroup('avance')}>
         <details className="settings-fold-inner" open={group === 'avance'}>
-          <summary className="settings-fold-title">Modèle Gemini, limites de quota &amp; dépôt GitHub</summary>
+          <summary className="settings-fold-title">Options avancées (sauvegarde manuelle, partage, Drive, RSS, quotas &amp; GitHub)</summary>
           <div style={{ marginTop: 12 }}>
-            <Section title="Modèle & routeur intelligent par tâche" hint="En mode Auto, Séquentia choisit uniquement des modèles Gemini gratuits (quota gratuit Google AI Studio) adaptés à chaque tâche. Tu peux personnaliser chaque ligne ou repasser en mode Manuel.">
-              <div className="grid2">
-                {text('model', 'Modèle principal (repli / manuel)')}
-                {text('modelSecours', 'Modèle de secours (optionnel)')}
+            <Section
+              title="Partager l’application à un ami"
+              hint="Envoie le lien de Séquentia : chacun dispose de son propre espace privé avec sa propre clé Gemini."
+            >
+              <div className="toolbar" style={{ marginBottom: 8 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={async () => {
+                    setShareMsg(null);
+                    try {
+                      const res = await shareAppWithFriend('invite');
+                      if (res === 'shared') setShareMsg({ kind: 'ok', text: 'Invitation partagée.' });
+                      else if (res === 'copied') setShareMsg({ kind: 'ok', text: 'Lien et mode d’emploi copiés dans le presse-papiers.' });
+                    } catch (e) {
+                      setShareMsg({ kind: 'error', text: (e as Error).message || 'Partage impossible.' });
+                    }
+                  }}
+                >
+                  Partager l’appli + guide
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={async () => {
+                    setShareMsg(null);
+                    try {
+                      await shareAppWithFriend('link');
+                      setShareMsg({ kind: 'ok', text: `Lien copié : ${getShareableAppUrl()}` });
+                    } catch (e) {
+                      setShareMsg({ kind: 'error', text: (e as Error).message || 'Copie impossible.' });
+                    }
+                  }}
+                >
+                  Copier le lien seul
+                </button>
+                {s.onboardingDismissed && (
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => {
+                      set('onboardingDismissed', false);
+                      setShareMsg({ kind: 'info', text: 'L’accueil guidé s’affichera de nouveau.' });
+                    }}
+                  >
+                    Revoir le guide de démarrage
+                  </button>
+                )}
               </div>
-              <ModelSwitch />
-              <div className="settings-router-list">
-                {GEMINI_TASK_LIST.map((t) => (
-                  <div key={t.id} className="settings-router-row">
-                    <div>
-                      <b>{t.label}</b>
-                      <div className="muted settings-router-reason">{t.reason}</div>
-                    </div>
-                    <select
-                      className="settings-router-select"
-                      aria-label={`Modèle pour ${t.label}`}
-                      value={s.geminiTaskModels?.[t.id] ?? ''}
-                      onChange={(e) => {
-                        const next = { ...(s.geminiTaskModels ?? {}) };
-                        if (e.target.value) next[t.id] = e.target.value;
-                        else delete next[t.id];
-                        set('geminiTaskModels', next);
-                      }}
-                    >
-                      <option value="">Recommandé ({t.recommendedModel})</option>
-                      {AVAILABLE_GEMINI_MODELS.map((m) => (
-                        <option key={m.id} value={m.id}>{m.label}</option>
-                      ))}
-                    </select>
+              {shareMsg && <Notice kind={shareMsg.kind}>{shareMsg.text}</Notice>}
+            </Section>
+
+            <Section
+              title="Sauvegarde locale manuelle"
+              hint="Optionnel si ton compte Google est connecté (la synchro automatique est déjà active)."
+            >
+              <div className="toolbar" style={{ marginBottom: 8 }}>
+                <span className="muted" style={{ fontSize: 13.5, fontWeight: backupAge.stale ? 600 : 500 }}>
+                  {backupAge.label}
+                  {persist === 'granted' ? ' · Stockage persistant activé' : ''}
+                </span>
+              </div>
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <AsyncButton className="btn" successLabel="Exporté" run={exportAll}>Exporter ma sauvegarde</AsyncButton>
+                <label className="expert-file-btn">
+                  Importer une sauvegarde
+                  <input
+                    type="file"
+                    accept=".json,.sequentia.json,application/json"
+                    onChange={(e) => { void importAll(e.target.files?.[0]); e.target.value = ''; }}
+                  />
+                </label>
+                {persist !== 'granted' && (
+                  <button type="button" className="btn ghost" onClick={() => void askPersist()}>
+                    Activer le stockage persistant
+                  </button>
+                )}
+                <PWAInstallButton />
+              </div>
+              {backupMsg && <Notice kind={backupMsg.kind}>{backupMsg.text}</Notice>}
+            </Section>
+
+            <Section
+              title="Google Drive & coffre chiffré (optionnel)"
+              hint="Pour exporter manuellement un fichier JSON sur ton Google Drive ou chiffrer un coffre de clés avec un code secret."
+            >
+              <GoogleSignInButton drive={drive} />
+              {drive.user && drive.token && (
+                <div className="vault-panel">
+                  <div className="vault-status">
+                    {vaultLoading ? (
+                      <span className="muted">Vérification du coffre sur ton compte Google…</span>
+                    ) : vaultInfo ? (
+                      <span>
+                        <b>Coffre chiffré détecté</b> · mis à jour le {new Date(vaultInfo.envelope.updatedAt).toLocaleDateString('fr-FR')}
+                        {vaultInfo.envelope.hasGeminiKey ? ' · contient une clé Gemini' : ''}
+                      </span>
+                    ) : (
+                      <span className="muted">Aucun coffre chiffré enregistré sur ce compte Google pour l’instant.</span>
+                    )}
                   </div>
-                ))}
+                  <div className="grid2">
+                    <TextField
+                      label="Code secret du coffre (min. 4 caractères)"
+                      type="password"
+                      autoComplete="off"
+                      hint="Sert uniquement à chiffrer/déchiffrer tes clés dans ton navigateur (jamais enregistré)."
+                      value={vaultPin}
+                      onChange={(e) => setVaultPin(e.target.value)}
+                    />
+                  </div>
+                  <div className="toolbar" style={{ marginTop: 10, marginBottom: 0 }}>
+                    <button type="button" className="btn" disabled={vaultBusy} onClick={() => void requestSaveVault()}>
+                      {vaultInfo ? 'Mettre à jour mon coffre' : 'Enregistrer clés & réglages sur Google'}
+                    </button>
+                    {vaultInfo && (
+                      <>
+                        <button type="button" className="btn ghost" disabled={vaultBusy} onClick={() => void restoreVaultFromGoogle()}>
+                          Restaurer clés &amp; réglages
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={vaultBusy}
+                          onClick={() =>
+                            setPendingDriveConfirm({
+                              kind: 'delete_vault',
+                              fileId: vaultInfo.file.id,
+                              updatedAt: vaultInfo.envelope.updatedAt,
+                            })
+                          }
+                        >
+                          Supprimer le coffre
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {vaultMsg && <Notice kind={vaultMsg.kind}>{vaultMsg.text}</Notice>}
+                </div>
+              )}
+              <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
+                <AsyncButton className="btn ghost" successLabel="Prêt" run={syncToDrive}>
+                  Sauvegarder mon espace sur Drive
+                </AsyncButton>
+                <AsyncButton className="btn ghost" successLabel="Restauré" run={restoreFromDrive}>
+                  Restaurer mon espace depuis Drive
+                </AsyncButton>
               </div>
+              {driveSyncMsg && <Notice kind={driveSyncMsg.kind}>{driveSyncMsg.text}</Notice>}
             </Section>
 
             <Section
@@ -651,8 +719,8 @@ export default function Settings({ db: propDb }: { db?: Db | null } = {}) {
             </Section>
 
             <Section
-              title="Mode avancé (synchronisation GitHub)"
-              hint="Réservé à un usage avec dépôt GitHub personnel (synchronisation distante et tâches en arrière-plan). Facultatif : l’app fonctionne entièrement en local sans GitHub."
+              title="Synchronisation GitHub"
+              hint="Facultatif : réservé à un usage avancé avec dépôt GitHub personnel."
             >
               <label className="check" style={{ marginBottom: s.modeAvance ? 12 : 0 }}>
                 <input

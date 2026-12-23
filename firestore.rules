@@ -1,0 +1,212 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Filet de sécurité global : refus par défaut sur tout chemin non déclaré.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalEnum(data, field, allowed) {
+      return !(field in data) || (data[field] is string && data[field] in allowed);
+    }
+
+    function isOptionalBoundedInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidTaskModels(data) {
+      return !('geminiTaskModels' in data) || (
+        data.geminiTaskModels is map &&
+        data.geminiTaskModels.size() <= 12 &&
+        data.geminiTaskModels.keys().hasOnly([
+          'lite_meta',
+          'ocr_scan',
+          'abbreviations',
+          'fusion',
+          'layout',
+          'fiche_stem',
+          'td_kholle',
+          'deep_proof'
+        ])
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'filiere',
+          'model',
+          'modelSecours',
+          'modeleActif',
+          'geminiRoutingMode',
+          'geminiTaskModels',
+          'coursPdfStyle',
+          'coursPdfAnnotationMode',
+          'coursPdfPaper',
+          'coursPdfMaskMode',
+          'coursPdfQuality',
+          'coursPdfEcoInk',
+          'maxPerMinute',
+          'maxPerDay',
+          'lotPages',
+          'onboardingDismissed',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isOptionalString(data, 'filiere', 40) &&
+        isOptionalString(data, 'model', 80) &&
+        isOptionalString(data, 'modelSecours', 80) &&
+        isOptionalEnum(data, 'modeleActif', ['principal', 'secours']) &&
+        isOptionalEnum(data, 'geminiRoutingMode', ['auto', 'manuel']) &&
+        isValidTaskModels(data) &&
+        isOptionalEnum(data, 'coursPdfStyle', ['auto', 'serif', 'sans', 'hybride']) &&
+        isOptionalEnum(data, 'coursPdfAnnotationMode', ['standard', 'cornell', 'espaces', 'double']) &&
+        isOptionalEnum(data, 'coursPdfPaper', ['blanc', 'pointille', 'quadrille']) &&
+        isOptionalBool(data, 'coursPdfMaskMode') &&
+        isOptionalEnum(data, 'coursPdfQuality', ['leger', 'standard', 'haute']) &&
+        isOptionalBool(data, 'coursPdfEcoInk') &&
+        isOptionalBoundedInt(data, 'maxPerMinute', 1, 120) &&
+        isOptionalBoundedInt(data, 'maxPerDay', 1, 10000) &&
+        isOptionalBoundedInt(data, 'lotPages', 1, 30) &&
+        isOptionalBool(data, 'onboardingDismissed');
+    }
+
+    function isValidUserSecrets(data, userId) {
+      return data.keys().hasAll(['ownerId', 'geminiKey', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'geminiKey', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.geminiKey is string && data.geminiKey.size() <= 256 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCorpusItem(data, userId) {
+      return data.keys().hasAll(['ownerId', 'path', 'kind', 'content', 'sha', 'clientUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'path', 'kind', 'content', 'sha', 'clientUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.path is string && data.path.size() >= 1 && data.path.size() <= 240 &&
+        data.kind is string && data.kind in ['fiche', 'cours', 'autre'] &&
+        data.content is string && data.content.size() <= 850000 &&
+        data.sha is string && data.sha.size() >= 1 && data.sha.size() <= 128 &&
+        data.clientUpdatedAt is number && data.clientUpdatedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Profil & préférences synchronisées (/users/{userId}/profile/main)
+    match /users/{userId}/profile/{docId} {
+      allow get: if isValidId(userId) && docId == 'main' && isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        docId == 'main' &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        docId == 'main' &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'filiere',
+          'model',
+          'modelSecours',
+          'modeleActif',
+          'geminiRoutingMode',
+          'geminiTaskModels',
+          'coursPdfStyle',
+          'coursPdfAnnotationMode',
+          'coursPdfPaper',
+          'coursPdfMaskMode',
+          'coursPdfQuality',
+          'coursPdfEcoInk',
+          'maxPerMinute',
+          'maxPerDay',
+          'lotPages',
+          'onboardingDismissed',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && docId == 'main' && isOwner(userId);
+    }
+
+    // Clé API Gemini personnelle isolée (/users/{userId}/private/secrets)
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && docId == 'secrets' && isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        docId == 'secrets' &&
+        isValidUserSecrets(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        docId == 'secrets' &&
+        isValidUserSecrets(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['geminiKey', 'updatedAt']);
+      allow delete: if isValidId(userId) && docId == 'secrets' && isOwner(userId);
+    }
+
+    // Fiches & cours individuels synchronisés (/users/{userId}/items/{itemId})
+    match /users/{userId}/items/{itemId} {
+      allow get: if isValidId(userId) && isValidId(itemId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(itemId) &&
+        isValidCorpusItem(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(itemId) &&
+        isValidCorpusItem(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().path == existing().path &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'content', 'sha', 'clientUpdatedAt', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

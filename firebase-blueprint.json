@@ -1,0 +1,70 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil utilisateur et préférences synchronisées (filière, modèles Gemini, mise en page PDF).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "filiere": { "type": "string", "maxLength": 40 },
+        "model": { "type": "string", "maxLength": 80 },
+        "modelSecours": { "type": "string", "maxLength": 80 },
+        "modeleActif": { "type": "string", "enum": ["principal", "secours"] },
+        "geminiRoutingMode": { "type": "string", "enum": ["auto", "manuel"] },
+        "geminiTaskModels": { "type": "object", "description": "Overrides de modèle par tâche (clé: GeminiTaskId, valeur: ID modèle)." },
+        "coursPdfStyle": { "type": "string", "enum": ["auto", "serif", "sans", "hybride"] },
+        "coursPdfAnnotationMode": { "type": "string", "enum": ["standard", "cornell", "espaces", "double"] },
+        "coursPdfPaper": { "type": "string", "enum": ["blanc", "pointille", "quadrille"] },
+        "coursPdfMaskMode": { "type": "boolean" },
+        "maxPerMinute": { "type": "number" },
+        "maxPerDay": { "type": "number" },
+        "lotPages": { "type": "number" },
+        "onboardingDismissed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "createdAt", "updatedAt"]
+    },
+    "UserSecrets": {
+      "title": "UserSecrets",
+      "description": "Clé API Gemini personnelle isolée dans un document strictement privé par utilisateur.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "geminiKey": { "type": "string", "maxLength": 256 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "geminiKey", "updatedAt"]
+    },
+    "CorpusItem": {
+      "title": "CorpusItem",
+      "description": "Fiche de révision (.json) ou cours (.md) synchronisé automatiquement pour un utilisateur.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "path": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "kind": { "type": "string", "enum": ["fiche", "cours", "autre"] },
+        "content": { "type": "string", "maxLength": 850000 },
+        "sha": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientUpdatedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "path", "kind", "content", "sha", "clientUpdatedAt", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Document unique 'main' stockant les préférences synchronisées de l'utilisateur."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserSecrets" },
+      "description": "Document unique 'secrets' isolant la clé Gemini personnelle (accès strictement réservé au propriétaire)."
+    },
+    "/users/{userId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/CorpusItem" },
+      "description": "Fiches et cours individuels synchronisés entre appareils (un document par fichier)."
+    }
+  }
+}

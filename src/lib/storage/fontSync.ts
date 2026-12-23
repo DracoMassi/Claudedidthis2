@@ -71,6 +71,20 @@ export function initFontLoader(dbPromise: Promise<Db>): () => void {
   const onSettingsChanged = () => {
     void syncRemoteFontsNow(dbPromise);
   };
+  const onOnline = () => {
+    void syncRemoteFontsNow(dbPromise);
+  };
+  const onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      void syncRemoteFontsNow(dbPromise);
+    }
+  };
   window.addEventListener('sequentia-settings-changed', onSettingsChanged);
-  return () => window.removeEventListener('sequentia-settings-changed', onSettingsChanged);
+  window.addEventListener('online', onOnline);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  return () => {
+    window.removeEventListener('sequentia-settings-changed', onSettingsChanged);
+    window.removeEventListener('online', onOnline);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  };
 }

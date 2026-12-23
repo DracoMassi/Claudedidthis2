@@ -22,7 +22,7 @@ export type GenerateResult = {
 export async function generateFiche(
   brief: Brief, prompt: { system: string; user: string; files?: GeminiFilePart[] }, deps: GenerateDeps, maxTours = MAX_TOURS,
 ): Promise<GenerateResult> {
-  const messages: Msg[] = [{ role: 'user', text: prompt.user, ...(prompt.files?.length ? { files: prompt.files } : {}) }];
+  let messages: Msg[] = [{ role: 'user', text: prompt.user, ...(prompt.files?.length ? { files: prompt.files } : {}) }];
   const isExhaustif = brief.densite === 'exhaustif';
   let last: string | undefined;
   let problems: Problem[] = [];
@@ -34,7 +34,6 @@ export async function generateFiche(
       return { ok: false, tours: tour - 1, last, problems, error };
     }
     last = raw;
-    messages.push({ role: 'model', text: raw });
     problems = [];
     let data: unknown;
     try { data = extractJson(raw); } catch (e) { problems.push({ code: 'json', message: (e as Error).message }); }
@@ -69,10 +68,16 @@ export async function generateFiche(
       }
       if (problems.length === 0) return { ok: true, tours: tour, fiche: f, last: raw, problems: [] };
     }
-    messages.push({
-      role: 'user',
-      text: `Corrige ces problèmes et renvoie le JSON COMPLET :\n- ${problems.map((p) => `${p.code}${p.path ? ` ${p.path}` : ''} : ${p.message}`).join('\n- ')}`,
-    });
+    // Aux tours de correction, on ne renvoie plus les PDF binaires déjà lus au tour 1 ni les anciens brouillons complets :
+    // fenêtre glissante compacte [demande texte, dernier essai, erreurs à corriger].
+    messages = [
+      { role: 'user', text: prompt.user },
+      { role: 'model', text: raw },
+      {
+        role: 'user',
+        text: `Corrige ces problèmes et renvoie le JSON COMPLET :\n- ${problems.map((p) => `${p.code}${p.path ? ` ${p.path}` : ''} : ${p.message}`).join('\n- ')}`,
+      },
+    ];
   }
   return { ok: false, tours: maxTours, last, problems };
 }

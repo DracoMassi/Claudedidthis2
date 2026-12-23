@@ -1,0 +1,468 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { sha256Text } from '../hash';
+import { readLocalCorpus, writeLocalCorpus, type CorpusFile } from '../storage/corpus';
+import { runWithoutDraftSyncHooks, type Db, type Draft } from '../storage/db';
+import { getSettings, saveSettings, type Settings } from '../storage/settings';
+import { getFirebaseAuth, getFirebaseDb, handleFirestoreError, OperationType } from './client';
+
+export const MAX_SYNC_CONTENT_LEN = 850_000;
+export const MAX_SYNC_ITEMS_QUERY = 200;
+export const DRAFT_SYNC_PREFIX = 'drafts/';
+
+export const ALLOWED_TASK_MODEL_KEYS = new Set([
+  'lite_meta',
+  'ocr_scan',
+  'abbreviations',
+  'fusion',
+  'layout',
+  'fiche_stem',
+  'td_kholle',
+  'deep_proof',
+]);
+
+export type CloudItemKind = 'fiche' | 'cours' | 'autre';
+
+export type CloudCorpusItemDoc = {
+  ownerId: string;
+  path: string;
+  kind: CloudItemKind;
+  content: string;
+  sha: string;
+  clientUpdatedAt: number;
+};
+
+export function classifyItemKind(path: string): CloudItemKind {
+  if (/^corpus\/json\/.+\.json$/.test(path)) return 'fiche';
+  if (/^corpus\/cours\/.+\.md$/.test(path)) return 'cours';
+  return 'autre';
+}
+
+export function draftPathForId(id: string): string {
+  return `${DRAFT_SYNC_PREFIX}${encodeURIComponent(id)}.json`;
+}
+
+export function isDraftSyncPath(path: string): boolean {
+  return path.startsWith(DRAFT_SYNC_PREFIX) && path.endsWith('.json');
+}
+
+export async function itemIdForPath(path: string): Promise<string> {
+  const hash = await sha256Text(path);
+  return `it_${hash.slice(0, 28)}`;
+}
+
+/** Fusion déterministe des brouillons locaux et distants (last-write-wins par updatedAt). */
+export function mergeDraftLists(
+  local: Draft[],
+  remoteDocs: CloudCorpusItemDoc[],
+): { toPull: Draft[]; toPush: Draft[] } {
+  const localById = new Map<string, Draft>();
+  for (const d of local) localById.set(d.id, d);
+
+  const remoteById = new Map<string, { draft: Draft; updatedAt: number }>();
+  const toPull: Draft[] = [];
+  const toPush: Draft[] = [];
+
+  for (const r of remoteDocs) {
+    if (!isDraftSyncPath(r.path) || typeof r.content !== 'string') continue;
+    try {
+      const parsed = JSON.parse(r.content) as Partial<Draft>;
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.id !== 'string' || !parsed.id.trim()) continue;
+      const remoteUpdatedAt = Number.isFinite(parsed.updatedAt) ? Number(parsed.updatedAt) : r.clientUpdatedAt;
+      const remoteDraft: Draft = {
+        id: parsed.id,
+        fiche: parsed.fiche ?? null,
+        raw: typeof parsed.raw === 'string' ? parsed.raw : undefined,
+        brief: parsed.brief,
+        problems: Array.isArray(parsed.problems) ? parsed.problems : [],
+        updatedAt: remoteUpdatedAt,
+      };
+      remoteById.set(remoteDraft.id, { draft: remoteDraft, updatedAt: remoteUpdatedAt });
+      const loc = localById.get(remoteDraft.id);
+      if (!loc || remoteUpdatedAt > (loc.updatedAt ?? 0)) {
+        toPull.push(remoteDraft);
+      }
+    } catch {
+      /* brouillon distant illisible ignoré sans bloquer la synchro */
+    }
+  }
+
+  for (const loc of local) {
+    const serialized = JSON.stringify(loc);
+    if (serialized.length > MAX_SYNC_CONTENT_LEN) continue;
+    const rem = remoteById.get(loc.id);
+    if (!rem || (loc.updatedAt ?? 0) > rem.updatedAt) {
+      toPush.push(loc);
+    }
+  }
+
+  return { toPull, toPush };
+}
+
+/** Extrait strictement les champs synchronisables autorisés par firebase-blueprint.json. */
+export function extractSyncableProfile(s: Settings): Record<string, unknown> {
+  const cleanTaskModels: Record<string, string> = {};
+  if (s.geminiTaskModels && typeof s.geminiTaskModels === 'object') {
+    for (const [k, v] of Object.entries(s.geminiTaskModels)) {
+      if (ALLOWED_TASK_MODEL_KEYS.has(k) && typeof v === 'string' && v.trim()) {
+        cleanTaskModels[k] = v.trim().slice(0, 80);
+      }
+    }
+  }
+  return {
+    filiere: (s.filiere ?? '').trim().slice(0, 40),
+    model: (s.model ?? '').trim().slice(0, 80),
+    modelSecours: (s.modelSecours ?? '').trim().slice(0, 80),
+    modeleActif: s.modeleActif === 'secours' ? 'secours' : 'principal',
+    geminiRoutingMode: s.geminiRoutingMode === 'manuel' ? 'manuel' : 'auto',
+    geminiTaskModels: cleanTaskModels,
+    coursPdfStyle: ['auto', 'serif', 'sans', 'hybride'].includes(s.coursPdfStyle ?? '') ? s.coursPdfStyle : 'auto',
+    coursPdfAnnotationMode: ['standard', 'cornell', 'espaces', 'double'].includes(s.coursPdfAnnotationMode ?? '')
+      ? s.coursPdfAnnotationMode
+      : 'standard',
+    coursPdfPaper: ['blanc', 'pointille', 'quadrille'].includes(s.coursPdfPaper ?? '') ? s.coursPdfPaper : 'blanc',
+    coursPdfMaskMode: Boolean(s.coursPdfMaskMode),
+    coursPdfQuality: ['leger', 'standard', 'haute'].includes(s.coursPdfQuality ?? '') ? s.coursPdfQuality : 'standard',
+    coursPdfEcoInk: Boolean(s.coursPdfEcoInk),
+    maxPerMinute: Math.min(120, Math.max(1, Math.round(Number(s.maxPerMinute) || 5))),
+    maxPerDay: Math.min(10000, Math.max(1, Math.round(Number(s.maxPerDay) || 100))),
+    lotPages: Math.min(30, Math.max(1, Math.round(Number(s.lotPages) || 5))),
+    onboardingDismissed: Boolean(s.onboardingDismissed),
+  };
+}
+
+/** Fusion déterministe entre fichiers locaux et distants (last-write-wins par clientUpdatedAt). */
+export function mergeCorpusMaps(
+  local: Record<string, CorpusFile>,
+  remote: CloudCorpusItemDoc[],
+): {
+  merged: Record<string, CorpusFile>;
+  toPull: string[];
+  toPush: string[];
+} {
+  const merged: Record<string, CorpusFile> = { ...local };
+  const remoteByPath = new Map<string, CloudCorpusItemDoc>();
+  const toPull: string[] = [];
+  const toPush: string[] = [];
+
+  for (const r of remote) {
+    if (!r.path || typeof r.content !== 'string') continue;
+    remoteByPath.set(r.path, r);
+    const l = local[r.path];
+    if (!l || (r.clientUpdatedAt > (l.updatedAt ?? 0) && r.sha !== l.sha)) {
+      merged[r.path] = {
+        content: r.content,
+        sha: r.sha,
+        updatedAt: r.clientUpdatedAt,
+      };
+      toPull.push(r.path);
+    }
+  }
+
+  for (const [path, file] of Object.entries(local)) {
+    if (file.content.length > MAX_SYNC_CONTENT_LEN) continue;
+    const r = remoteByPath.get(path);
+    if (!r || ((file.updatedAt ?? 0) > r.clientUpdatedAt && file.sha !== r.sha)) {
+      toPush.push(path);
+    }
+  }
+
+  return { merged, toPull, toPush };
+}
+
+let lastPushedProfileJson = '';
+let lastPushedKey = '';
+let activeUid: string | null = null;
+
+export function setActiveSyncUid(uid: string | null): void {
+  if (activeUid !== uid) {
+    activeUid = uid;
+    lastPushedProfileJson = '';
+    lastPushedKey = '';
+  }
+}
+
+export function getActiveSyncUid(): string | null {
+  return activeUid;
+}
+
+/** Charge le profil et la clé Gemini privée depuis Firestore et les applique localement. */
+export async function pullCloudAccount(uid: string): Promise<{ hasProfile: boolean; hasKey: boolean }> {
+  const firestore = getFirebaseDb();
+  const profilePath = `users/${uid}/profile/main`;
+  const secretPath = `users/${uid}/private/secrets`;
+  const current = getSettings();
+  const patch: Partial<Settings> = {};
+  let hasProfile = false;
+  let hasKey = false;
+
+  try {
+    const snap = await getDoc(doc(firestore, 'users', uid, 'profile', 'main'));
+    if (snap.exists()) {
+      hasProfile = true;
+      const d = snap.data() as Record<string, unknown>;
+      if (typeof d.filiere === 'string') patch.filiere = d.filiere;
+      if (typeof d.model === 'string' && d.model) patch.model = d.model;
+      if (typeof d.modelSecours === 'string') patch.modelSecours = d.modelSecours;
+      if (d.modeleActif === 'principal' || d.modeleActif === 'secours') patch.modeleActif = d.modeleActif;
+      if (d.geminiRoutingMode === 'auto' || d.geminiRoutingMode === 'manuel') patch.geminiRoutingMode = d.geminiRoutingMode;
+      if (d.geminiTaskModels && typeof d.geminiTaskModels === 'object') {
+        patch.geminiTaskModels = d.geminiTaskModels as Settings['geminiTaskModels'];
+      }
+      if (typeof d.coursPdfStyle === 'string') patch.coursPdfStyle = d.coursPdfStyle as Settings['coursPdfStyle'];
+      if (typeof d.coursPdfAnnotationMode === 'string') {
+        patch.coursPdfAnnotationMode = d.coursPdfAnnotationMode as Settings['coursPdfAnnotationMode'];
+      }
+      if (typeof d.coursPdfPaper === 'string') patch.coursPdfPaper = d.coursPdfPaper as Settings['coursPdfPaper'];
+      if (typeof d.coursPdfMaskMode === 'boolean') patch.coursPdfMaskMode = d.coursPdfMaskMode;
+      if (d.coursPdfQuality === 'leger' || d.coursPdfQuality === 'standard' || d.coursPdfQuality === 'haute') {
+        patch.coursPdfQuality = d.coursPdfQuality;
+      }
+      if (typeof d.coursPdfEcoInk === 'boolean') patch.coursPdfEcoInk = d.coursPdfEcoInk;
+      if (typeof d.maxPerMinute === 'number') patch.maxPerMinute = d.maxPerMinute;
+      if (typeof d.maxPerDay === 'number') patch.maxPerDay = d.maxPerDay;
+      if (typeof d.lotPages === 'number') patch.lotPages = d.lotPages;
+      if (typeof d.onboardingDismissed === 'boolean') patch.onboardingDismissed = d.onboardingDismissed;
+      lastPushedProfileJson = JSON.stringify(extractSyncableProfile({ ...current, ...patch }));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, profilePath);
+  }
+
+  try {
+    const secSnap = await getDoc(doc(firestore, 'users', uid, 'private', 'secrets'));
+    if (secSnap.exists()) {
+      const key = (secSnap.data() as { geminiKey?: unknown }).geminiKey;
+      if (typeof key === 'string' && key.trim()) {
+        hasKey = true;
+        if (!current.geminiKey.trim()) {
+          patch.geminiKey = key.trim();
+        }
+        lastPushedKey = key.trim();
+      }
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, secretPath);
+  }
+
+  if (Object.keys(patch).length > 0) {
+    saveSettings(patch);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('sequentia-settings-changed'));
+  }
+
+  // Première connexion : initialise automatiquement le profil distant à partir des réglages locaux.
+  if (!hasProfile) {
+    await pushCloudProfile(uid, getSettings());
+  }
+  if (!hasKey && current.geminiKey.trim()) {
+    await pushCloudSecretKey(uid, current.geminiKey.trim());
+  }
+
+  return { hasProfile, hasKey };
+}
+
+export async function pushCloudProfile(uid: string, s: Settings): Promise<boolean> {
+  const payload = extractSyncableProfile(s);
+  const serialized = JSON.stringify(payload);
+  if (serialized === lastPushedProfileJson) return false;
+
+  const firestore = getFirebaseDb();
+  const ref = doc(firestore, 'users', uid, 'profile', 'main');
+  const path = `users/${uid}/profile/main`;
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await setDoc(
+        ref,
+        {
+          ...payload,
+          ownerId: uid,
+          createdAt: existing.data().createdAt,
+          updatedAt: serverTimestamp(),
+        },
+      );
+    } else {
+      await setDoc(ref, {
+        ...payload,
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    lastPushedProfileJson = serialized;
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function pushCloudSecretKey(uid: string, geminiKey: string): Promise<boolean> {
+  const clean = geminiKey.trim().slice(0, 256);
+  if (clean === lastPushedKey) return false;
+
+  const firestore = getFirebaseDb();
+  const ref = doc(firestore, 'users', uid, 'private', 'secrets');
+  const path = `users/${uid}/private/secrets`;
+  try {
+    await setDoc(ref, {
+      ownerId: uid,
+      geminiKey: clean,
+      updatedAt: serverTimestamp(),
+    });
+    lastPushedKey = clean;
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function pushCloudCorpusItem(uid: string, path: string, file: CorpusFile): Promise<boolean> {
+  if (!uid || !path || path.length > 240 || file.content.length > MAX_SYNC_CONTENT_LEN) return false;
+  const firestore = getFirebaseDb();
+  const itemId = await itemIdForPath(path);
+  const docPath = `users/${uid}/items/${itemId}`;
+  const ref = doc(firestore, 'users', uid, 'items', itemId);
+  try {
+    const existing = await getDoc(ref);
+    const base = {
+      ownerId: uid,
+      path,
+      kind: classifyItemKind(path),
+      content: file.content,
+      sha: file.sha.slice(0, 128) || 'local',
+      clientUpdatedAt: Number.isFinite(file.updatedAt) && file.updatedAt >= 0 ? file.updatedAt : Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    if (existing.exists()) {
+      await setDoc(ref, { ...base, createdAt: existing.data().createdAt });
+    } else {
+      await setDoc(ref, { ...base, createdAt: serverTimestamp() });
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteCloudCorpusItem(uid: string, path: string): Promise<void> {
+  if (!uid || !path) return;
+  const firestore = getFirebaseDb();
+  const itemId = await itemIdForPath(path);
+  const docPath = `users/${uid}/items/${itemId}`;
+  try {
+    await deleteDoc(doc(firestore, 'users', uid, 'items', itemId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+/** Synchronisation bidirectionnelle (pull + merge + push) du corpus et des brouillons avec Firestore. */
+export async function syncCloudCorpus(db: Db, uid: string): Promise<{ pulled: number; pushed: number }> {
+  const firestore = getFirebaseDb();
+  const colPath = `users/${uid}/items`;
+  let remoteDocs: CloudCorpusItemDoc[] = [];
+  try {
+    const q = query(
+      collection(firestore, colPath),
+      where('ownerId', '==', uid),
+      limit(MAX_SYNC_ITEMS_QUERY),
+    );
+    const snap = await getDocs(q);
+    remoteDocs = snap.docs.map((d) => d.data() as CloudCorpusItemDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+  }
+
+  const corpusRemote = remoteDocs.filter((r) => !isDraftSyncPath(r.path));
+  const draftRemote = remoteDocs.filter((r) => isDraftSyncPath(r.path));
+
+  const local = await readLocalCorpus(db);
+  const { merged, toPull, toPush } = mergeCorpusMaps(local, corpusRemote);
+  if (toPull.length > 0) {
+    await writeLocalCorpus(db, merged);
+  }
+
+  let pushed = 0;
+  for (const path of toPush) {
+    const file = merged[path];
+    if (file && (await pushCloudCorpusItem(uid, path, file))) {
+      pushed++;
+    }
+  }
+
+  const localDrafts = await db.listDrafts();
+  const { toPull: draftsToPull, toPush: draftsToPush } = mergeDraftLists(localDrafts, draftRemote);
+  await runWithoutDraftSyncHooks(async () => {
+    for (const d of draftsToPull) {
+      await db.putDraft(d);
+    }
+  });
+  for (const d of draftsToPush) {
+    const content = JSON.stringify(d);
+    if (content.length > MAX_SYNC_CONTENT_LEN) continue;
+    const ok = await pushCloudCorpusItem(uid, draftPathForId(d.id), {
+      content,
+      sha: `draft-${d.updatedAt}`,
+      updatedAt: d.updatedAt,
+    });
+    if (ok) pushed++;
+  }
+
+  return { pulled: toPull.length + draftsToPull.length, pushed };
+}
+
+/** Aide non bloquante : envoie un fichier sauvegardé vers Firestore si un compte Google vérifié est actif. */
+export function notifyCloudItemSaved(path: string, file: CorpusFile): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void pushCloudCorpusItem(user.uid, path, file).catch(() => { /* mode hors ligne : resynchronisé au prochain lancement */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : supprime un fichier de Firestore si un compte Google vérifié est actif. */
+export function notifyCloudItemDeleted(path: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void deleteCloudCorpusItem(user.uid, path).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : synchronise un brouillon enregistré vers Firestore si un compte Google vérifié est actif. */
+export function notifyCloudDraftSaved(draft: Draft): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    const content = JSON.stringify(draft);
+    if (content.length > MAX_SYNC_CONTENT_LEN) return;
+    void pushCloudCorpusItem(user.uid, draftPathForId(draft.id), {
+      content,
+      sha: `draft-${draft.updatedAt}`,
+      updatedAt: draft.updatedAt,
+    }).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : supprime un brouillon de Firestore si un compte Google vérifié est actif. */
+export function notifyCloudDraftDeleted(id: string): void {
+  if (typeof window === 'undefined' || !id) return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void deleteCloudCorpusItem(user.uid, draftPathForId(id)).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}

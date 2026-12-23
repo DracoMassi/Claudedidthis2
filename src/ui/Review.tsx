@@ -50,6 +50,7 @@ import {
 } from './icons';
 import { messageFor } from './messages';
 import PaletteQuick from './PaletteQuick';
+import PdfExportModal from './PdfExportModal';
 import FitPreview from './FitPreview';
 import SlidingGroup from './SlidingGroup';
 import { useFicheStyle } from './useFicheStyle';
@@ -232,6 +233,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
   const [msg, setMsg] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pdfExportOpen, setPdfExportOpen] = useState(false);
   const preview = useRef<HTMLDivElement>(null);
   // Enregistrement du brouillon sur l'appareil, sans valider : les modifications survivent au changement d'onglet.
   const [loaded, setLoaded] = useState<string | null>(null);
@@ -734,6 +736,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
               {draft ? 'Supprimer ce brouillon' : 'Supprimer la fiche'}
             </button>
           )}
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => setPdfExportOpen(true)}>Exporter en PDF</button>
           {onGenerateFrom && <button className="btn ghost" disabled={busy} onClick={() => onGenerateFrom(fiche)}>Utiliser dans Générer</button>}
           {draft && <button className="btn ghost" disabled={busy} onClick={() => void persist()}>Enregistrer le brouillon</button>}
           <AsyncButton className="btn btn-lg" fx="shine" successLabel="Validée" disabled={!peutValider || busy} run={() => valider()}>Valider la fiche</AsyncButton>
@@ -766,6 +769,10 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
           </div>
         </div>
       )}
+      <PdfExportModal
+        target={pdfExportOpen ? { kind: 'fiche', fiche, style } : null}
+        onClose={() => setPdfExportOpen(false)}
+      />
     </div>
   );
 }

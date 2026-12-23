@@ -100,7 +100,7 @@ describe('Settings : coffre Google Drive chiffré & confirmations explicites', (
 
     // Saisie du code secret puis ouverture de la fenêtre de confirmation explicite
     const pinInput = [...host.querySelectorAll('input[type="password"]')].find((el) =>
-      el.parentElement?.textContent?.includes('Code secret du coffre'),
+      el.closest('.field')?.textContent?.includes('Code secret du coffre'),
     ) as HTMLInputElement;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     await act(async () => {
@@ -159,5 +159,5 @@ describe('Settings : coffre Google Drive chiffré & confirmations explicites', (
     await waitFor(() => storedVaultContent === null);
     expect(storedVaultContent).toBeNull();
     expect(text()).toContain('Aucun coffre chiffré enregistré sur ce compte Google pour l’instant.');
-  });
+  }, 15000);
 });

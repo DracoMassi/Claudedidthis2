@@ -1,6 +1,5 @@
-import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type Auth, type User } from 'firebase/auth';
-import firebaseConfig from '../../../firebase-applet-config.json';
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, type Auth, type User } from 'firebase/auth';
+import { getFirebaseAuth } from '../firebase/client';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive.readonly',
@@ -8,25 +7,33 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive.appdata',
 ] as const;
 
-let app: FirebaseApp | null = null;
-let auth: Auth | null = null;
 let isSigningIn = false;
-/** Jeton OAuth conservé uniquement en mémoire vive (jamais dans localStorage ni sessionStorage). */
+/** Jeton OAuth Drive conservé uniquement en mémoire vive (jamais dans localStorage ni sessionStorage). */
 let cachedAccessToken: string | null = null;
 let cachedUser: User | null = null;
 
 function ensureAuth(): Auth {
-  if (!auth) {
-    app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-    auth = getAuth(app);
-  }
-  return auth;
+  return getFirebaseAuth();
 }
 
 function makeProvider(): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
   for (const scope of SCOPES) provider.addScope(scope);
   return provider;
+}
+
+/** Connexion Google simple (sans demander l'accès Drive) pour le compte unifié & la synchro Firestore. */
+export async function signInGoogleAccount(): Promise<User> {
+  const a = ensureAuth();
+  isSigningIn = true;
+  try {
+    const provider = new GoogleAuthProvider();
+    const result = await signInWithPopup(a, provider);
+    cachedUser = result.user;
+    return result.user;
+  } finally {
+    isSigningIn = false;
+  }
 }
 
 export function initDriveAuth(

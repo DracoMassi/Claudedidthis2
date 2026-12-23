@@ -15,7 +15,7 @@ export type CoverageAudit = {
 };
 
 const CALLOUT_EXTRACT_RE =
-  /^>\s*\*\*\s*(Définition|Definition|Théorème|Theoreme|Proposition|Corollaire|Lemme|Démonstration|Demonstration|Preuve|Propriété|Propriete)(?:\s+\d+)?(?:\s*\(([^)]+)\))?\.?\s*\*\*(?:\s*(.*))?$/i;
+  /^>\s*\*\*\s*(Définition|Definition|Théorème|Theoreme|Proposition|Corollaire|Lemme|Démonstration|Demonstration|Preuve|Propriété|Propriete)(?:\s+\d+(?:\.\d+)*)?(?:\s+((?:de|des|du)\s[^*(]+?|d['’][^*(]+?))?(?:\s*\(([^)]+)\))?\.?\s*\*\*(?:\s*(.*))?$/i;
 
 function classifyKind(raw: string): CoverageItem['kind'] {
   const n = normText(raw);
@@ -38,9 +38,10 @@ export function extractCourseKeyItems(courseMd: string): Omit<CoverageItem, 'cov
     const m = line.trim().match(CALLOUT_EXTRACT_RE);
     if (!m) continue;
     const kind = classifyKind(m[1]);
-    const paren = (m[2] ?? '').trim();
-    const rest = (m[3] ?? '').replace(/\$[^$]*\$/g, '').trim().slice(0, 60);
-    const label = paren || rest || m[1];
+    const nom = (m[2] ?? '').replace(/\.+\s*$/, '').replace(/^(?:(?:de|des|du)\s+|d['’])/i, '').trim();
+    const paren = (m[3] ?? '').trim();
+    const rest = (m[4] ?? '').replace(/\$[^$]*\$/g, '').trim().slice(0, 60);
+    const label = nom || paren || rest || m[1];
     const key = `${kind}:${normText(label)}`;
     if (!label || seen.has(key)) continue;
     seen.add(key);

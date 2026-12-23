@@ -1,47 +1,58 @@
-import { useEffect, useState } from 'react';
-import { loadLastClassification } from '../lib/classification';
-import { isStoragePersisted, requestPersistentStorage, type PersistStatus } from '../lib/storage/backup';
+import { useState } from 'react';
+import { AVAILABLE_GEMINI_MODELS } from '../lib/gemini/router';
 import { seedStarterExample, type CorpusStore } from '../lib/storage/corpus';
-import { saveSettings } from '../lib/storage/settings';
-import { GEMINI_STUDIO_KEY_URL, importSharedDocuments } from '../lib/storage/share';
+import { getSettings, saveSettings } from '../lib/storage/settings';
+import { GEMINI_STUDIO_KEY_URL } from '../lib/storage/share';
 import AsyncButton from './AsyncButton';
-import PWAInstallButton from './PWAInstallButton';
+import type { AccountState } from './useAccount';
+
+const FILIERES = ['MPSI', 'MP', 'PCSI', 'PC', 'PSI', 'Autre'] as const;
 
 type Props = {
   hasGemini: boolean;
   hasContent: boolean;
   corpus: CorpusStore | null;
-  onGoSettings: () => void;
+  account?: AccountState;
   onGoCours: () => void;
   onGoLibrary: () => void;
   onDismiss: () => void;
 };
 
+/**
+ * Accueil unifié en 2 étapes :
+ * 1) Connexion Google (synchronisation auto des cours, fiches et réglages)
+ * 2) Filière, clé Gemini gratuite et choix du modèle (Flash-Lite par défaut)
+ */
 export default function OnboardingCard({
   hasGemini,
   hasContent,
   corpus,
-  onGoSettings,
+  account,
   onGoCours,
   onGoLibrary,
   onDismiss,
 }: Props) {
-  const [persist, setPersist] = useState<PersistStatus>('unsupported');
-  const [persistNote, setPersistNote] = useState('');
-  const [importNote, setImportNote] = useState('');
+  const initial = getSettings();
+  const [filiere, setFiliere] = useState(initial.filiere || 'MPSI');
+  const [keyInput, setKeyInput] = useState(initial.geminiKey || '');
+  const [model, setModel] = useState(initial.model || 'gemini-3.5-flash-lite');
+  const [savedNote, setSavedNote] = useState('');
 
-  useEffect(() => {
-    void isStoragePersisted().then(setPersist);
-  }, []);
+  const handleSelectFiliere = (value: string) => {
+    setFiliere(value);
+    saveSettings({ filiere: value });
+    window.dispatchEvent(new Event('sequentia-settings-changed'));
+  };
 
-  const enablePersist = async () => {
-    const res = await requestPersistentStorage();
-    setPersist(res);
-    setPersistNote(
-      res === 'granted'
-        ? 'Stockage protégé sur cet appareil.'
-        : 'Sur iPad/iPhone : touche Partager puis « Sur l’écran d’accueil » pour éviter que Safari efface tes données après 7 jours.',
-    );
+  const handleSaveKeyAndModel = () => {
+    const cleanKey = keyInput.trim();
+    saveSettings({
+      filiere,
+      geminiKey: cleanKey,
+      model,
+    });
+    window.dispatchEvent(new Event('sequentia-settings-changed'));
+    setSavedNote(cleanKey ? 'Clé et modèle enregistrés.' : 'Modèle et filière enregistrés.');
   };
 
   const loadSample = async (): Promise<boolean> => {
@@ -51,29 +62,17 @@ export default function OnboardingCard({
     return true;
   };
 
-  const handleImportShared = async (files: FileList | null) => {
-    if (!files?.length || !corpus) return;
-    setImportNote('');
-    try {
-      const defaults = loadLastClassification();
-      const res = await importSharedDocuments(corpus, files, defaults);
-      if (res.cours + res.fiches > 0) {
-        onGoLibrary();
-      } else {
-        setImportNote('Aucun cours (.md) ou fiche (.json) valide trouvé dans ce fichier.');
-      }
-    } catch (e) {
-      setImportNote((e as Error).message || 'Import impossible.');
-    }
-  };
+  const isSignedIn = Boolean(account?.user);
+  const step1Done = isSignedIn;
+  const step2Done = hasGemini;
 
   return (
-    <section className="card onboarding-card" aria-label="Bien démarrer">
+    <section className="card onboarding-card" aria-label="Bienvenue sur Séquentia">
       <div className="onboarding-head">
         <div>
-          <h2 className="h2" style={{ margin: '0 0 4px' }}>Bien démarrer sur cet appareil</h2>
+          <h2 className="h2" style={{ margin: '0 0 4px' }}>Bienvenue sur Séquentia</h2>
           <p className="muted" style={{ margin: 0, fontSize: 15 }}>
-            Tes fiches et tes cours restent privés sur ton appareil. Trois étapes rapides pour ne rien perdre :
+            Un seul compte pour retrouver tes cours et fiches partout, puis ta clé Gemini gratuite.
           </p>
         </div>
         <button
@@ -84,90 +83,132 @@ export default function OnboardingCard({
             onDismiss();
           }}
         >
-          Masquer ce guide
+          Masquer
         </button>
       </div>
 
       <ol className="onboarding-steps">
-        <li data-done={persist === 'granted' ? '1' : undefined}>
+        <li data-done={step1Done ? '1' : undefined}>
           <div className="ob-num">1</div>
           <div className="ob-body">
-            <b>Protéger tes données (surtout sur iPad / iPhone)</b>
+            <b>Connecte ton compte Google</b>
             <p>
-              Ajoute l’appli à l’écran d’accueil et active le stockage persistant, puis exporte une sauvegarde dans Réglages de temps en temps.
+              Tes cours, fiches, réglages et ta clé Gemini se synchronisent automatiquement entre ton ordinateur et ton iPad.
             </p>
-            <div className="toolbar" style={{ marginBottom: 0 }}>
-              {persist === 'granted' ? (
-                <span className="chip" data-k="ok">Stockage persistant activé</span>
-              ) : (
-                <button type="button" className="btn ghost" onClick={() => void enablePersist()}>
-                  Activer le stockage persistant
+            {isSignedIn ? (
+              <div className="muted" style={{ fontSize: 14 }}>
+                Connecté en tant que <b>{account?.user?.displayName || account?.user?.email}</b>
+                {' · '}
+                <span>
+                  {account?.syncState === 'syncing'
+                    ? 'Synchronisation…'
+                    : account?.syncState === 'offline'
+                      ? 'Hors ligne (reprise auto)'
+                      : 'Synchro automatique active'}
+                </span>
+              </div>
+            ) : (
+              <div className="toolbar" style={{ marginBottom: 0 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={account?.busy}
+                  onClick={() => { void account?.signIn(); }}
+                >
+                  {account?.busy ? 'Connexion…' : 'Continuer avec Google'}
                 </button>
-              )}
-              <PWAInstallButton />
-            </div>
-            {persistNote && <small className="muted">{persistNote}</small>}
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    saveSettings({ onboardingDismissed: true });
+                    onDismiss();
+                  }}
+                >
+                  Continuer sans compte
+                </button>
+              </div>
+            )}
+            {account?.error && <small style={{ color: 'var(--bad)' }}>{account.error}</small>}
           </div>
         </li>
 
-        <li data-done={hasGemini ? '1' : undefined}>
+        <li data-done={step2Done ? '1' : undefined}>
           <div className="ob-num">2</div>
           <div className="ob-body">
-            <b>Ajouter ta clé Gemini personnelle</b>
+            <b>Filière, clé Gemini &amp; modèle</b>
             <p>
-              Colle ta clé créée sur Google AI Studio dans Réglages, ou connecte ton compte Google pour la retrouver entre tes appareils.
+              Flash-Lite est sélectionné par défaut : rapide et suffisant pour la plupart des cours et fiches sur le quota gratuit.
             </p>
-            <div className="toolbar" style={{ marginBottom: 0 }}>
-              {hasGemini ? (
-                <span className="chip" data-k="ok">Clé Gemini enregistrée</span>
-              ) : (
-                <>
-                  <button type="button" className="btn" onClick={onGoSettings}>
-                    Configurer ma clé Gemini
-                  </button>
-                  <a
-                    className="btn ghost"
-                    href={GEMINI_STUDIO_KEY_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Créer ma clé (Google AI Studio)
-                  </a>
-                </>
-              )}
-            </div>
-          </div>
-        </li>
 
-        <li data-done={hasContent ? '1' : undefined}>
-          <div className="ob-num">3</div>
-          <div className="ob-body">
-            <b>Ajouter ton premier cours ou importer un fichier partagé</b>
-            <p>
-              Importe un PDF, une photo ou du texte dans Cours, charge un cours partagé (.md / .json) ou essaie l’exemple intégré.
-            </p>
+            <div className="toolbar" style={{ marginBottom: 10 }} role="group" aria-label="Filière">
+              {FILIERES.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  className={filiere === f ? 'btn' : 'btn ghost'}
+                  onClick={() => handleSelectFiliere(f)}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid2" style={{ alignItems: 'end', marginBottom: 10 }}>
+              <label className="field">
+                <span>Clé Gemini personnelle</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder="AIza…"
+                  value={keyInput}
+                  onChange={(e) => {
+                    setKeyInput(e.target.value);
+                    setSavedNote('');
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>Modèle par défaut</span>
+                <select
+                  aria-label="Modèle par défaut"
+                  value={model}
+                  onChange={(e) => {
+                    setModel(e.target.value);
+                    saveSettings({ model: e.target.value });
+                    window.dispatchEvent(new Event('sequentia-settings-changed'));
+                    setSavedNote('');
+                  }}
+                >
+                  {AVAILABLE_GEMINI_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>{m.label}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
             <div className="toolbar" style={{ marginBottom: 0 }}>
+              <button type="button" className="btn" onClick={handleSaveKeyAndModel}>
+                Enregistrer
+              </button>
+              <a
+                className="btn ghost"
+                href={GEMINI_STUDIO_KEY_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Obtenir ma clé gratuite
+              </a>
               <button type="button" className="btn ghost" onClick={onGoCours}>
                 Importer un cours
               </button>
-              {corpus && (
-                <label className="expert-file-btn">
-                  Importer (.md / .json)
-                  <input
-                    type="file"
-                    multiple
-                    accept=".md,.markdown,.txt,.json,.sequentia.json,application/json,text/markdown"
-                    onChange={(e) => { void handleImportShared(e.target.files); e.target.value = ''; }}
-                  />
-                </label>
-              )}
               {!hasContent && corpus && (
                 <AsyncButton className="btn ghost" successLabel="Exemple prêt" run={loadSample}>
-                  Charger un exemple
+                  Essayer un exemple
                 </AsyncButton>
               )}
             </div>
-            {importNote && <small className="muted">{importNote}</small>}
+            {savedNote && <small className="muted" style={{ display: 'block', marginTop: 6 }}>{savedNote}</small>}
           </div>
         </li>
       </ol>

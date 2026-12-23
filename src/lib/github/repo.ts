@@ -1,4 +1,7 @@
 import { AuthError, ConflictError, NetworkError, NotFoundError, RateLimitError } from '../errors';
+import { isAbortError, withTimeoutSignal } from '../net';
+
+const DEFAULT_GITHUB_TIMEOUT_MS = 25_000;
 
 export type TreeEntry = { path: string; type: 'blob' | 'tree'; sha: string };
 
@@ -23,13 +26,15 @@ export class GithubRepo {
     this.owner = owner.trim(); this.name = name.trim(); this.token = token.trim(); this.fetchImpl = fetchImpl;
   }
 
-  private async request(path: string, init: RequestInit = {}, accept = 'application/vnd.github+json'): Promise<Response> {
+  private async request(path: string, init: RequestInit = {}, accept = 'application/vnd.github+json', timeoutMs = DEFAULT_GITHUB_TIMEOUT_MS): Promise<Response> {
+    const comp = withTimeoutSignal(init.signal ?? undefined, timeoutMs);
     let r: Response;
     try {
       r = await this.fetchImpl(
         `https://api.github.com/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.name)}${path}`,
         {
           ...init,
+          signal: comp.signal,
           headers: {
             ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
             Accept: accept,
@@ -37,8 +42,12 @@ export class GithubRepo {
           },
         },
       );
-    } catch {
+    } catch (err) {
+      if (comp.didTimeout()) throw new NetworkError('GitHub n’a pas répondu à temps');
+      if (isAbortError(err) || init.signal?.aborted) throw err;
       throw new NetworkError();
+    } finally {
+      comp.cleanup();
     }
     if (r.status === 401) throw new AuthError('Jeton refusé ou expiré', 401);
     if (r.status === 403) {

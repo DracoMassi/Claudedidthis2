@@ -392,6 +392,8 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 }
 .app-logo-wrap { display: inline-flex; align-items: center; gap: 10px; line-height: 1.05; }
 .app-logo-img { display: block; width: auto; max-width: 140px; object-fit: contain; border-radius: 6px; }
+.app-logo-brand-img { display: block; width: auto; max-width: 165px; object-fit: contain; }
+:root[data-mode="light"] .app-logo-brand-img { filter: invert(1) brightness(0.88); }
 .app-logo-badge {
   display: inline-grid; place-items: center; border-radius: 10px; flex: none;
   background: color-mix(in srgb, var(--accent) 14%, var(--card));
@@ -1756,6 +1758,301 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .pdf-cours-doc[data-annotation="double"] blockquote[data-callout="theoreme"],
 .pdf-cours-doc[data-annotation="double"] blockquote[data-callout="exemple"] {
   margin-bottom: 58px;
+}
+
+/* ───────── Mode impression éco-encre (N&B sobre) ───────── */
+.cours-pdf-page[data-eco-ink="1"],
+.cours-print-host[data-eco-ink="1"] {
+  --accent: #111111;
+  --accent-text: #111111;
+  --accent-dark: #000000;
+  --muted: #444444;
+  --badge-bg: #ffffff;
+  --hair: rgba(0, 0, 0, 0.25);
+  background: #ffffff !important;
+  color: #111111 !important;
+}
+.cours-pdf-page[data-eco-ink="1"] .cours-pdf-body blockquote,
+.cours-print-host[data-eco-ink="1"] .cours-pdf-body blockquote,
+.cours-pdf-page[data-eco-ink="1"] .cours-pdf-body pre,
+.cours-print-host[data-eco-ink="1"] .cours-pdf-body pre {
+  background: #ffffff !important;
+  border-color: #666666 !important;
+  box-shadow: none !important;
+}
+.cours-pdf-page[data-eco-ink="1"] .cours-pdf-body h1,
+.cours-print-host[data-eco-ink="1"] .cours-pdf-body h1 {
+  border-bottom-color: #111111 !important;
+}
+.cours-pdf-page[data-eco-ink="1"] img,
+.cours-pdf-page[data-eco-ink="1"] svg,
+.cours-print-host[data-eco-ink="1"] img,
+.cours-print-host[data-eco-ink="1"] svg {
+  filter: grayscale(1) contrast(1.08);
+}
+[data-eco-ink="1"].fiche-page,
+.fiche-page[data-eco-ink="1"] {
+  --accent: #111111 !important;
+  --accent-text: #111111 !important;
+  --accent-dark: #000000 !important;
+  --badge-bg: #ffffff !important;
+  --card: #ffffff !important;
+  --page-bg: #ffffff !important;
+  --bg: #ffffff !important;
+  --fond: #ffffff !important;
+  --encre: #111111 !important;
+  background: #ffffff !important;
+  color: #111111 !important;
+  filter: grayscale(1) contrast(1.06);
+}
+.fiche-page[data-eco-ink="1"] .bloc,
+.fiche-page[data-eco-ink="1"] .formule {
+  background: #ffffff !important;
+  box-shadow: none !important;
+  border-color: #444444 !important;
+}
+.fiche-page[data-eco-ink="1"] img,
+.fiche-page[data-eco-ink="1"] svg {
+  filter: grayscale(1) contrast(1.08);
+}
+
+/* ───────── Fenêtre unifiée d’export PDF (Aperçu A4 paginé + options) ───────── */
+.pdf-export-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(10, 12, 18, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.pdf-export-modal {
+  width: min(1160px, 100%);
+  height: min(860px, calc(100vh - 40px));
+  background: var(--card, #fff);
+  color: var(--text, #111);
+  border: 1px solid var(--card-border, rgba(128, 128, 128, 0.25));
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.35);
+}
+.pdf-export-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--card-border, rgba(128, 128, 128, 0.18));
+}
+.pdf-export-head-title {
+  min-width: 0;
+}
+.pdf-export-head-title b {
+  display: block;
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pdf-export-head-title small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.pdf-export-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 310px 1fr;
+}
+.pdf-export-sidebar {
+  padding: 16px;
+  border-right: 1px solid var(--card-border, rgba(128, 128, 128, 0.18));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pdf-export-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pdf-export-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.pdf-export-stage-wrap {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--page-bg, #f2f2f5) 85%, #000 15%);
+}
+.pdf-export-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+  font-size: 12.5px;
+}
+.pdf-export-stage {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+.pdf-export-sheet-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  flex: 0 0 auto;
+}
+.pdf-export-sheet-inner {
+  transform-origin: top left;
+}
+.pdf-export-pages-list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+.pdf-export-pages-list .cours-pdf-page,
+.pdf-export-pages-list .fiche-page {
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+  border-radius: 4px;
+}
+.pdf-export-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--card-border, rgba(128, 128, 128, 0.18));
+  flex-wrap: wrap;
+}
+.pdf-export-foot-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pdf-eco-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--card-border, rgba(128, 128, 128, 0.24));
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  font-size: 13.5px;
+}
+.pdf-eco-toggle[aria-pressed="true"] {
+  border-color: var(--accent, #dd0033);
+  background: color-mix(in srgb, var(--accent, #dd0033) 10%, transparent);
+}
+@media (max-width: 860px) {
+  .pdf-export-overlay {
+    padding: 0;
+  }
+  .pdf-export-modal {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+  .pdf-export-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .pdf-export-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--card-border, rgba(128, 128, 128, 0.18));
+    max-height: 40vh;
+  }
+}
+@media print {
+  body:has(.pdf-export-overlay) .app {
+    display: none !important;
+  }
+  body:has(.cours-print-host) .pdf-export-overlay {
+    display: none !important;
+  }
+  .pdf-export-overlay {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  .pdf-export-modal {
+    width: auto !important;
+    height: auto !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .pdf-export-head,
+  .pdf-export-sidebar,
+  .pdf-export-pager,
+  .pdf-export-foot {
+    display: none !important;
+  }
+  .pdf-export-body,
+  .pdf-export-stage-wrap,
+  .pdf-export-stage {
+    display: block !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+  .pdf-export-scale-frame {
+    width: auto !important;
+    height: auto !important;
+  }
+  .pdf-export-scale-inner {
+    transform: none !important;
+    width: auto !important;
+  }
+  .pdf-export-pages-list {
+    display: block !important;
+    gap: 0 !important;
+  }
+  .pdf-export-pages-list .cours-pdf-page,
+  .pdf-export-pages-list .fiche-page {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    break-after: page;
+    page-break-after: always;
+  }
+  .pdf-export-pages-list .cours-pdf-page:last-child,
+  .pdf-export-pages-list .fiche-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
 }
 
 /* ───────── Nouveaux blocs CPGE : Formulaire & Algorithme ───────── */

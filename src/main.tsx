@@ -29,7 +29,40 @@ import { preloadBundledFonts } from './lib/render/fontsReady';
 import { applyTheme } from './theme/themes';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  if (import.meta.env.DEV) {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then(async (regs) => {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        for (const r of regs) await r.unregister().catch(() => false);
+        if ('caches' in window) {
+          const keys = await caches.keys().catch(() => [] as string[]);
+          for (const k of keys) {
+            if (k.startsWith('workbox-precache')) await caches.delete(k).catch(() => false);
+          }
+        }
+        if (hadController) {
+          try {
+            if (!sessionStorage.getItem('sequentia-sw-cleared')) {
+              sessionStorage.setItem('sequentia-sw-cleared', '1');
+              window.location.reload();
+            }
+          } catch { /* sessionStorage indisponible */ }
+        }
+      })
+      .catch(() => {});
+  } else {
+    registerSW({ immediate: true });
+  }
+}
+
+if (typeof window !== 'undefined') {
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (window.navigator as { standalone?: boolean }).standalone === true;
+  if (isStandalone && navigator.storage?.persist) {
+    void navigator.storage.persist().catch(() => false);
+  }
 }
 
 void preloadBundledFonts();

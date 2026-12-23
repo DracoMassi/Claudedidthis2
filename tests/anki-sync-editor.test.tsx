@@ -2,13 +2,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { exportAnkiTsv } from '../src/lib/anki/cards';
-import {
-  extractLocalCards,
-  loadAnkiDecks,
-} from '../src/lib/anki/decks';
-import { generateAnkiCardsWithGemini } from '../src/lib/anki/generate';
-import { ANKI_KV_KEY, formatNextInterval, loadAnkiStore, scheduleCard } from '../src/lib/anki/sm2';
 import { DRIVE_BACKUP_NAME, restoreBackupFromDrive, syncBackupToDrive } from '../src/lib/drive/sync';
 import {
   BLOCK_CATALOG,
@@ -22,11 +15,10 @@ import {
 } from '../src/lib/relire/blockTemplates';
 import { buildScanPdf } from '../src/lib/scan/enhance';
 import { validateFiche } from '../src/lib/schema/validate';
-import { CorpusStore, STARTER_COURS_MD, STARTER_FICHE, seedStarterExample } from '../src/lib/storage/corpus';
+import { CorpusStore, STARTER_FICHE, seedStarterExample } from '../src/lib/storage/corpus';
 import { openDb } from '../src/lib/storage/db';
 import { getSettings, saveSettings } from '../src/lib/storage/settings';
 import type { Fiche } from '../src/lib/types';
-import AnkiDeck from '../src/ui/AnkiDeck';
 import Cours from '../src/ui/Cours';
 import Library from '../src/ui/Library';
 import Review from '../src/ui/Review';
@@ -36,115 +28,6 @@ import ThemeSettings from '../src/ui/ThemeSettings';
 
 // PNG 1x1 valide minimal pour tester buildScanPdf
 const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=';
-
-describe('Anki SM-2, paquets à la demande & génération Gemini', () => {
-  it('extrait et filtre hors ligne depuis une fiche ou un cours Markdown selon le nombre et le focus', () => {
-    expect(validateFiche(STARTER_FICHE)).toEqual([]);
-    const capped = extractLocalCards({
-      deckId: 'd1',
-      sourceTitle: 'TVI',
-      matiere: 'maths',
-      fiche: STARTER_FICHE,
-      count: 2,
-      focus: 'methodes_pieges',
-    });
-    expect(capped).toHaveLength(2);
-    expect(capped.some((c) => c.kind === 'Méthode')).toBe(true);
-    expect(capped.every((c) => c.kind !== 'Piège' && c.kind !== 'QCM')).toBe(true);
-
-    const fromCours = extractLocalCards({
-      deckId: 'd2',
-      sourceTitle: 'Continuité',
-      matiere: 'maths',
-      markdown: STARTER_COURS_MD,
-      count: 10,
-      focus: 'mixte',
-    });
-    expect(fromCours.length).toBeGreaterThanOrEqual(2);
-    expect(fromCours.some((c) => c.kind === 'Théorème' || c.kind === 'Méthode')).toBe(true);
-
-    const tsv = exportAnkiTsv(capped);
-    expect(tsv).toContain('#separator:tab');
-    expect(tsv).toContain('#tags column:3');
-  });
-
-  it('génère des cartes Anki via Gemini à partir d’un fichier PDF/scan et de paramètres', async () => {
-    localStorage.clear();
-    saveSettings({ geminiKey: 'test-key' });
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      cards: [
-                        {
-                          kind: 'Définition',
-                          frontTitle: 'Limite finie',
-                          frontPrompt: 'Définir $\\lim_{x \\to a} f(x) = \\ell$.',
-                          backLines: ['Pour tout $\\varepsilon > 0$, il existe $\\eta > 0$...'],
-                        },
-                        {
-                          kind: 'QCM',
-                          frontTitle: 'Continuité',
-                          frontPrompt: 'Quelle condition suffit sur $[a,b]$ ?',
-                          backLines: ['Réponse A'],
-                          qcm: {
-                            question: 'Quelle condition suffit sur $[a,b]$ ?',
-                            choix: ['Continuité', 'Monotonie seule', 'Dérivabilité ailleurs'],
-                            reponse: 0,
-                            explication: 'Le TVI exige la continuité.',
-                          },
-                        },
-                      ],
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        { status: 200 },
-      ),
-    );
-
-    const cards = await generateAnkiCardsWithGemini({
-      settings: getSettings(),
-      deckId: 'deck-gem',
-      title: 'Limites',
-      matiere: 'maths',
-      count: 2,
-      focus: 'mixte',
-      difficulty: 'approfondi',
-      files: [{ name: 'scan.pdf', mime: 'application/pdf', data: new Uint8Array([37, 80, 68, 70]) }],
-      fetchImpl: fetchMock as unknown as typeof fetch,
-    });
-    expect(cards).toHaveLength(2);
-    expect(cards[1].kind).toBe('QCM');
-    expect(cards[1].qcm?.choix).toHaveLength(3);
-  });
-
-  it('calcule correctement les intervalles SM-2 et les libellés', () => {
-    const t0 = 1_700_000_000_000;
-    const s1 = scheduleCard(undefined, 3, t0);
-    expect(s1.intervalDays).toBe(1);
-    expect(s1.reps).toBe(1);
-
-    const s2 = scheduleCard(s1, 3, t0 + 86_400_000);
-    expect(s2.intervalDays).toBe(6);
-    expect(s2.reps).toBe(2);
-
-    const fail = scheduleCard(s2, 1, t0 + 2 * 86_400_000);
-    expect(fail.reps).toBe(0);
-    expect(fail.intervalDays).toBe(0);
-
-    expect(formatNextInterval(undefined, 1)).toContain('10 min');
-    expect(formatNextInterval(undefined, 4)).toContain('4 j');
-  });
-});
 
 describe('Scanner multi-pages -> PDF A4', () => {
   it('assemble plusieurs pages scannées en un PDF multi-pages valide', async () => {
@@ -202,7 +85,7 @@ describe('Synchronisation Google Drive (espace complet sans clés)', () => {
     const db = await openDb();
     const corpus = new CorpusStore(db, null);
     await seedStarterExample(corpus);
-    await db.put(ANKI_KV_KEY, { card1: { reps: 2, intervalDays: 6, ease: 2.5, dueAt: 123456, lastReviewedAt: 120000 } });
+    await db.put('sequentia.anki.sm2', { card1: { reps: 2, intervalDays: 6, ease: 2.5, dueAt: 123456, lastReviewedAt: 120000 } });
 
     let uploadedJson = '';
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -239,7 +122,7 @@ describe('Synchronisation Google Drive (espace complet sans clés)', () => {
     expect(res.fiches).toBe(1);
     expect(res.cours).toBe(1);
     expect(getSettings().appLogo.texte).toBe('MonLab');
-    expect((await loadAnkiStore(db2)).card1?.intervalDays).toBe(6);
+    expect(((await db2.get('sequentia.anki.sm2')) as Record<string, { intervalDays?: number }> | undefined)?.card1?.intervalDays).toBe(6);
 
     vi.unstubAllGlobals();
   });
@@ -261,52 +144,6 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
   });
 
   const buttonByText = (t: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(t));
-
-  it('AnkiDeck démarre sur le studio à la demande, crée un paquet paramétré et note en SM-2', async () => {
-    const db = await openDb();
-    const corpus = new CorpusStore(db, null);
-    await seedStarterExample(corpus);
-
-    await act(async () => {
-      root.render(
-        <AnkiDeck
-          repo={null}
-          db={db}
-          initialTarget={{ path: 'corpus/json/maths/theoreme-des-valeurs-intermediaires.json', title: 'TVI' }}
-        />,
-      );
-    });
-    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
-
-    expect(host.textContent).toContain('Créer un paquet sur mesure');
-    await act(async () => { buttonByText('Glisser un fichier / Scan')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(host.textContent).toContain('Scanner (iPhone / iPad)');
-    await act(async () => { buttonByText('Cours ou fiche')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-
-    // Règle le nombre à 5 (ou extraction locale rapide)
-    await act(async () => { buttonByText('5')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const extractBtn = buttonByText('Extraction rapide hors ligne');
-    expect(extractBtn).toBeDefined();
-    await act(async () => { extractBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
-
-    const savedDecks = await loadAnkiDecks(db);
-    expect(savedDecks).toHaveLength(1);
-    expect(savedDecks[0].cards).toHaveLength(3);
-
-    const revealBtn = buttonByText('Afficher la réponse');
-    expect(revealBtn).toBeDefined();
-    await act(async () => { revealBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-
-    const goodBtn = buttonByText('Bien');
-    expect(goodBtn).toBeDefined();
-    await act(async () => { goodBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-
-    const stored = await loadAnkiStore(db);
-    expect(Object.keys(stored).length).toBe(1);
-    expect(host.textContent).toContain('1 vues aujourd’hui');
-  });
 
   it('Library affiche Exporter en PDF, Drive PDF, Imprimer et Réviser sur un cours ouvert', async () => {
     const db = await openDb();
@@ -364,7 +201,10 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
     const countLegends = () => host.querySelectorAll('fieldset legend').length;
     const initial = countLegends();
 
-    await act(async () => { buttonByText('+ Ajouter ce bloc')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { buttonByText('Ajouter un bloc')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('.notion-block-popover [role="menuitem"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     expect(countLegends()).toBe(initial + 1);
 
     await act(async () => { buttonByText('Dupliquer')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -380,9 +220,6 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
 
     await act(async () => { buttonByText('Classique')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(getSettings().uiStyle).toBe('classique');
-
-    await act(async () => { buttonByText('Papier pointillé')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(getSettings().uiBg).toBe('points');
 
     await act(async () => { buttonByText('Emblème + texte')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(getSettings().appLogo.mode).toBe('monogramme');

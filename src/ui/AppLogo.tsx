@@ -8,14 +8,32 @@ const MONOGRAM_PATHS: Record<AppLogoConfig['monogramme'], string> = {
   infini: 'M8.5 16a4 4 0 1 1 2.9-6.8l1.2 1.6 1.2-1.6A4 4 0 1 1 15.5 16a4 4 0 0 1-2.9-1.2L12 14l-.6.8A4 4 0 0 1 8.5 16z',
 };
 
+export const DEFAULT_BRAND_LOGO_SRC = '/assets/aistudio/Sequentia_167cd80c.png';
+
 export default function AppLogo({ config }: { config: AppLogoConfig }) {
   const size = Math.max(18, Math.min(42, Number(config.taille) || 24));
-  const label = (config.texte || '').trim() || 'sequentia';
+  const rawText = (config.texte || '').trim();
+  const label = rawText || 'sequentia';
   const styleClass = `logo app-logo-wrap app-logo-style-${config.style}`;
   const cleanRaw = sanitizeLogoDataUrl(config.imageDataUrl);
   const safeImageSrc = cleanRaw.startsWith('<svg')
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanRaw)}`
     : cleanRaw;
+  const useDefaultBrandLogo =
+    config.mode === 'texte' && rawText.toLowerCase() === 'sequentia';
+
+  if (useDefaultBrandLogo) {
+    return (
+      <div className={styleClass} aria-label="Séquentia">
+        <img
+          src={DEFAULT_BRAND_LOGO_SRC}
+          alt="Séquentia"
+          className="app-logo-brand-img"
+          style={{ height: `${Math.round(size * 1.55)}px` }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -47,7 +65,7 @@ export default function AppLogo({ config }: { config: AppLogoConfig }) {
           </svg>
         </span>
       )}
-      {(config.mode !== 'image' || !safeImageSrc || config.texte.trim().length > 0) && (
+      {(config.mode !== 'image' || !safeImageSrc || rawText.length > 0) && (
         <span className="app-logo-text">{label}</span>
       )}
     </div>
