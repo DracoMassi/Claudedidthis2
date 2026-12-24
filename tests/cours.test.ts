@@ -13,10 +13,13 @@ import {
   updateFigureInMarkdown,
 } from '../src/lib/cours/figureBlocks';
 import { descriptionToFigureSvg } from '../src/lib/cours/figureSvg';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   applyFrenchMathTypography,
+  deduplicateCoursMarkdown,
   detectDuplicateSections,
   findWideDisplayMath,
+  nonEmptyPageMarkers,
   normalizeMathMacros,
   runPdfRecipeChecklist,
 } from '../src/lib/cours/mathPdfKit';
@@ -1046,8 +1049,13 @@ describe('saveCours, cours JSON & loadSources', () => {
     }
     expect(chunks.join('\n')).toContain('## 2. Applications');
 
-    // 2. shouldAcceptRepairedMarkdown rejette une perte >22% sur un cours long ou la disparition des titres
-    const multiSection = Array.from({ length: 6 }, (_, i) => `## Section ${i + 1}\n${'Contenu académique précis. '.repeat(12)}`).join('\n\n');
+    // 2. shouldAcceptRepairedMarkdown rejette une perte >22% sur un cours long (sections distinctes) ou la disparition des titres
+    const multiSection = Array.from(
+      { length: 6 },
+      (_, i) =>
+        `## Section ${i + 1}\n` +
+        `Théorème ${i + 1} sur les suites, séries et espaces vectoriels de dimension ${i + 2}. `.repeat(6),
+    ).join('\n\n');
     expect(shouldAcceptRepairedMarkdown(multiSection, multiSection.slice(0, Math.floor(multiSection.length * 0.6)))).toBe(false);
 
     // 3. finishReason MAX_TOKENS lève TruncatedError en réparation, layout PDF et Wikipédia
@@ -1090,5 +1098,80 @@ describe('saveCours, cours JSON & loadSources', () => {
     expect(repairedLong).toContain('## Partie 1');
     expect(repairedLong).toContain('## Partie 2');
     expect(repairedLong).toContain('rigoureuse');
+  });
+
+  it('déduplique proprement les répétitions de scan (dont arithmetique_54e646f7.md) et autorise la déduplication en réparation Gemini', async () => {
+    const prompt = buildRepairPrompt({ md: '## III. Nombres premiers\nTexte.' });
+    expect(prompt).toContain('NE COMPLÈTE PAS');
+    expect(prompt).toContain('supprime le doublon');
+
+    const emptyPagesMd = '<!-- page 1 -->\nContenu\n<!-- page 6 -->\n<!-- page 7 -->\n<!-- page 8 -->\n<!-- page 2 -->\nSuite';
+    expect(nonEmptyPageMarkers(emptyPagesMd)).toEqual([1, 2]);
+    const cleanedEmpty = deduplicateCoursMarkdown(emptyPagesMd);
+    expect(cleanedEmpty.removedEmptyPages).toBe(3);
+    expect(cleanedEmpty.md).not.toContain('<!-- page 6 -->');
+    expect(cleanedEmpty.md).toContain('<!-- page 1 -->');
+    expect(cleanedEmpty.md).toContain('<!-- page 2 -->');
+
+    // Test réel sur le fichier attaché s'il est présent dans le workspace
+    const samplePath = 'public/assets/aistudio/arithmetique_54e646f7.md';
+    if (existsSync(samplePath)) {
+      const raw = readFileSync(samplePath, 'utf8');
+      const res = deduplicateCoursMarkdown(raw);
+      expect(res.changed).toBe(true);
+      expect(res.removedSections).toBeGreaterThanOrEqual(1);
+      expect(res.removedBlocks).toBeGreaterThanOrEqual(10);
+      expect(res.removedEmptyPages).toBeGreaterThanOrEqual(5);
+      // Aucun titre répété ne subsiste
+      expect(detectDuplicateSections(res.md)).toEqual([]);
+      // Les pages vides 6..10 ont disparu
+      for (const p of [6, 7, 8, 9, 10]) {
+        expect(res.md).not.toContain(`<!-- page ${p} -->`);
+      }
+      // Tous les contenus uniques majeurs et tableaux de divisions sont préservés
+      expect(res.md).toContain('## I. Divisibilité');
+      expect(res.md).toContain('## II. Congruences modulo un entier naturel non nul $n$');
+      expect(res.md.match(/^## III\. Nombres premiers$/gm)).toHaveLength(1);
+      expect(res.md).toContain('décomposition en facteurs premiers');
+      expect(res.md).toContain('840 & 2');
+      expect(res.md).toContain('419 & 7');
+      expect(res.md).toContain('419 & 13');
+      expect(res.md).toContain('419 & 17');
+      expect(res.md).toContain('419 & 19');
+      expect(res.md).toContain('Remarque (BO).');
+      expect(res.md).toContain('## 2. Propriétés du PGCD');
+      expect(res.md).toContain('Théorème de Bachet-Bézout');
+      expect(res.md).toContain('Théorème de Gauss');
+      expect(res.md).toContain('Valuations $p$-adiques');
+      expect(res.md).toContain('Petit théorème de Fermat');
+      // La figure Crible d'Ératosthène n'est plus répétée 3×
+      expect(res.md.match(/\[Figure : crible d'Ératosthène/gi)).toHaveLength(1);
+      // Idempotence : une 2e passe ne retire rien de plus
+      expect(deduplicateCoursMarkdown(res.md).changed).toBe(false);
+      // shouldAcceptRepairedMarkdown accepte la version dédupliquée même si >22% plus courte !
+      expect(shouldAcceptRepairedMarkdown(raw, res.md)).toBe(true);
+      // Mais rejette toujours une vraie troncature des chapitres uniques
+      expect(shouldAcceptRepairedMarkdown(raw, res.md.slice(0, Math.floor(res.md.length * 0.4)))).toBe(false);
+
+      // repairCoursWithGemini déduplique AVANT le découpage : Gemini ne reçoit donc pas les 3 copies dupliquées
+      const seenChunks: string[] = [];
+      const mockFetch = vi.fn(async (_u: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        const text: string = body.contents[0].parts.at(-1).text;
+        const slice = text.split('=== COURS À RÉPARER ===\n')[1].split('\n\nRéponds uniquement')[0];
+        seenChunks.push(slice);
+        return new Response(
+          JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: slice }] } }] }),
+          { status: 200 },
+        );
+      });
+      const repaired = await repairCoursWithGemini({
+        cfg: { key: 'K', models: ['gemini-3.5-flash-lite'], fetchImpl: mockFetch as unknown as typeof fetch },
+        md: raw,
+      });
+      const joinedSent = seenChunks.join('\n');
+      expect(joinedSent.match(/^## III\. Nombres premiers$/gm)).toHaveLength(1);
+      expect(detectDuplicateSections(repaired)).toEqual([]);
+    }
   });
 });

@@ -5,7 +5,12 @@ import { robustPost, type RobustCfg } from '../gemini/robust';
 import type { Problem } from '../types';
 import { checkMarkdown } from './checks';
 import type { Lot } from './chunk';
-import { applyFrenchMathTypography, FOUR_PASS_PDF_RULES } from './mathPdfKit';
+import {
+  applyFrenchMathTypography,
+  deduplicateCoursMarkdown,
+  FOUR_PASS_PDF_RULES,
+  nonEmptyPageMarkers,
+} from './mathPdfKit';
 import { captureCoursRenderSnapshot, type RenderedPageImage } from './renderSnapshot';
 import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
 import { MAX_INLINE_BYTES } from './transcribe';
@@ -132,22 +137,27 @@ export function pickIllisibleLots(md: string, lots: Lot[], maxLots = 2): Lot[] {
   return chosen;
 }
 
-/** Vérifie que l'auto-correction IA n'a ni tronqué le cours ni supprimé de repères `<!-- page N -->` ou sections. */
+/** Vérifie que l'auto-correction IA n'a ni tronqué le cours ni supprimé de repères `<!-- page N -->` non vides ou de sections uniques. */
 export function shouldAcceptRepairedMarkdown(beforeMd: string, afterMd: string): boolean {
   const afterTrim = afterMd.trim();
   if (!afterTrim) return false;
-  const beforeLen = beforeMd.replace(/\s+/g, '').length;
+
+  // On compare au cours dédupliqué pour accepter les vraies suppressions de doublons sans autoriser les troncatures.
+  const dedupBefore = deduplicateCoursMarkdown(beforeMd);
+  const baselineMd = dedupBefore.changed ? dedupBefore.md : beforeMd;
+
+  const beforeLen = baselineMd.replace(/\s+/g, '').length;
   const afterLen = afterTrim.replace(/\s+/g, '').length;
   const minRatio = beforeLen > 240 ? 0.78 : 0.45;
   if (beforeLen > 120 && afterLen < beforeLen * minRatio) return false;
 
-  const beforePages = [...new Set(pageMarkers(beforeMd))];
+  const beforePages = [...new Set(nonEmptyPageMarkers(baselineMd))];
   if (beforePages.length >= 2) {
     const afterPages = new Set(pageMarkers(afterTrim));
     if (beforePages.some((p) => !afterPages.has(p))) return false;
   }
 
-  const beforeHeadings = (beforeMd.match(/^##\s+\S/gm) ?? []).length;
+  const beforeHeadings = (baselineMd.match(/^##\s+\S/gm) ?? []).length;
   if (beforeHeadings >= 4) {
     const afterHeadings = (afterTrim.match(/^##\s+\S/gm) ?? []).length;
     if (afterHeadings < Math.ceil(beforeHeadings * 0.65)) return false;
@@ -313,7 +323,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
     isHumanities
       ? '3. TYPOGRAPHIE & UNITÉS : ne mets JAMAIS des montants ou mots ordinaires (`4000 €`, dates, pourcentages) entre délimiteurs LaTeX `$...$` ; réserve `$...$` uniquement à d’éventuelles notations formelles et supprime tout `\\text{...}` hors maths.'
       : '3. FORMULES & LATEX : corrige toutes les erreurs de syntaxe LaTeX / KaTeX (délimiteurs $...$ / $$...$$, accolades manquantes, commandes inconnues ; supprime les `\\text{...}` hors des `$`, sans entourer des mots ou prix courants comme `€` dans `$...$`) sans modifier le sens des équations.',
-    '4. STRUCTURE & PLAN STRICT : supprime les lignes parasites du type `de 15 à 15`, assure la hiérarchie exacte `# Chapitre`, `## I. Grande partie`, `### A. Sous-partie`, `#### 1. Sous-section` sans déplacer ni fusionner les parties, préserve la numérotation des définitions/théorèmes et conserve tous les repères `<!-- page N -->` existants sans couper les phrases.',
+    '4. STRUCTURE, DOUBLONS & PLAN STRICT : supprime les lignes parasites du type `de 15 à 15`, assure la hiérarchie exacte `# Chapitre`, `## I. Grande partie`, `### A. Sous-partie`, `#### 1. Sous-section` sans déplacer les parties uniques, préserve la numérotation des définitions/théorèmes et conserve les repères `<!-- page N -->` non vides (supprime les repères vides consécutifs). NE COMPLÈTE PAS et NE RÉÉCRIS PAS en double une notion, un théorème, une démonstration ou une section déjà présente ; si un passage ou une section est dupliqué, conserve une seule version (la plus complète) et supprime le doublon.',
     '5. SCHÉMAS & NOTES : préserve intacts tous les blocs `:::figure ... :::` (choix schéma original / généré) ; pour les autres schémas, utilise ```circuit { ... }```, ```graphe { ... }```, un bloc ```svg propre (`viewBox="0 0 680 H"`, fond `#FFFFFF`, sans script ni style) ou `[Figure : description précise]` si le schéma est trop complexe ; préserve `[Note en marge : ...]`.',
   ];
 
@@ -430,9 +440,12 @@ export async function repairCoursWithGemini(
     renderedImages?: { mime: string; data: Uint8Array; page?: number }[];
   },
 ): Promise<string> {
-  const chunks = o.md.length > CHUNK_REPAIR_THRESHOLD ? splitCoursIntoChunks(o.md, 9000) : [o.md];
+  // Déduplique de façon déterministe avant découpage afin que Gemini ne voie jamais une même section dans deux tronçons.
+  const deduped = deduplicateCoursMarkdown(o.md);
+  const workingMd = deduped.changed ? deduped.md : o.md;
+  const chunks = workingMd.length > CHUNK_REPAIR_THRESHOLD ? splitCoursIntoChunks(workingMd, 9000) : [workingMd];
   if (chunks.length <= 1) {
-    return runSingleRepairCall(o);
+    return runSingleRepairCall({ ...o, md: workingMd });
   }
 
   const outChunks: string[] = [];
@@ -481,7 +494,9 @@ export async function repairCoursWithGemini(
     throw new TruncatedError('Réponse tronquée par Gemini sur tous les tronçons du cours.');
   }
 
-  return outChunks.join('\n\n').trim();
+  const merged = outChunks.join('\n\n').trim();
+  // Passe finale de sécurité contre toute répétition réintroduite à la jonction des tronçons.
+  return deduplicateCoursMarkdown(merged).md.trim();
 }
 
 export type PostScanAuditResult = {
@@ -644,7 +659,7 @@ export function buildPdfLayoutPrompt(o: PdfLayoutOptions): string {
       ]
     : [
         'RÈGLES STRICTES DE MISE EN PAGE PDF :',
-        '1. INTÉGRITÉ PÉDAGOGIQUE ABSOLUE : ne supprime aucune notion, hypothèse, démonstration, exemple ou formule, et conserve tous les repères `<!-- page N -->` existants sans couper une phrase en deux.',
+        '1. INTÉGRITÉ PÉDAGOGIQUE & ZÉRO DOUBLON : ne supprime aucune notion, hypothèse, démonstration, exemple ou formule unique, et conserve les repères `<!-- page N -->` non vides sans couper une phrase. En revanche, supprime toute section ou encadré strictement dupliqué (en gardant la version la plus complète) et ne complète JAMAIS un passage déjà présent.',
         '2. HIÉRARCHIE A4 CLAIRE : un seul titre `# Chapitre` en tête, puis des sections numérotées `## 1. ...` et sous-sections `### ...` bien espacées par des lignes vides (évite les titres isolés sans contenu dessous).',
         '3. ZÉRO PAVÉ INDIGESTE : découpe tout paragraphe dense (> 5 lignes) en paragraphes courts, listes à puces/numérotées (`-` ou `1.`) ou tableaux Markdown compacts (`| ... |`) qui tiennent dans la largeur A4.',
         '4. ENCADRÉS PÉDAGOGIQUES STANDARDISÉS : mets en valeur les énoncés clés avec les préfixes exacts `> **Définition.**`, `> **Théorème.**`, `> **Propriété.**`, `> **Méthode.**`, `> **Piège.**`, `> **Exemple.**`, `> **Remarque.**` (un bloc par idée pour ne pas dépasser une page A4).',
@@ -747,7 +762,7 @@ export async function optimizeCoursLayoutForPdf(o: {
     renderedImages: RenderedPageImage[];
   }>;
 }): Promise<PdfLayoutOptimizationResult> {
-  const cleanedMd = quickCleanCoursMarkdown(o.md, o.title);
+  const cleanedMd = deduplicateCoursMarkdown(quickCleanCoursMarkdown(o.md, o.title)).md;
   const capture =
     o.captureSnapshot ??
     ((md) => captureCoursRenderSnapshot(md, { title: o.title, matiere: o.matiere, maxPages: 5 }));

@@ -9,13 +9,8 @@ import {
 import { printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
-import {
-  extractFigureContext,
-  generateFigureSvgWithGemini,
-  inferFigurePage,
-  updateFigureInMarkdown,
-  type FigureActionPayload,
-} from '../lib/cours/figureBlocks';
+import { extractFigureContext, generateFigureSvgWithGemini, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
+import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { extractCoursTitle, extractCoursToc, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
 import { ImportQueue, type LotInfo } from '../lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
@@ -397,6 +392,7 @@ export default function Cours({
   };
 
   const illisibleHits = useMemo(() => (view ? findIllisibleOffsets(view.md) : []), [view]);
+  const dupInfo = useMemo(() => (view ? deduplicateCoursMarkdown(view.md) : null), [view]);
 
   const jumpToNextIllisible = () => {
     if (!view || !illisibleHits.length) return;
@@ -427,6 +423,19 @@ export default function Cours({
     setUndoMd(view.md);
     setView({ ...view, md: next });
     setMsg('Résidus nettoyés (lignes parasites, \\text{} hors maths, titre).');
+  };
+
+  const removeDuplicatesQuick = () => {
+    if (!view || !dupInfo?.changed) return;
+    setUndoMd(view.md);
+    setView({ ...view, md: dupInfo.md });
+    setIllisibleCursor(0);
+    const details: string[] = [];
+    if (dupInfo.removedBlocks > 0) details.push(`${dupInfo.removedBlocks} bloc${dupInfo.removedBlocks > 1 ? 's' : ''} dupliqué${dupInfo.removedBlocks > 1 ? 's' : ''}`);
+    if (dupInfo.removedSections > 0) details.push(`${dupInfo.removedSections} titre${dupInfo.removedSections > 1 ? 's' : ''} répété${dupInfo.removedSections > 1 ? 's' : ''}`);
+    if (dupInfo.removedEmptyPages > 0) details.push(`${dupInfo.removedEmptyPages} page${dupInfo.removedEmptyPages > 1 ? 's' : ''} vide${dupInfo.removedEmptyPages > 1 ? 's' : ''}`);
+    const upgradeNote = dupInfo.upgradedBlocks > 0 ? ' (version la plus complète conservée)' : '';
+    setMsg(`Supprimé : ${details.join(', ')}${upgradeNote}. Aucun texte inventé — annulation possible en un clic.`);
   };
 
   const runRepairWithGemini = async () => {
@@ -836,6 +845,16 @@ export default function Cours({
               {illisibleHits.length > 0 && (
                 <button type="button" className="btn ghost expert-mini-btn" onClick={jumpToNextIllisible}>
                   Aller au prochain [illisible] ({illisibleHits.length})
+                </button>
+              )}
+              {dupInfo?.changed && (
+                <button
+                  type="button"
+                  className="btn ghost expert-mini-btn"
+                  disabled={repairBusy || layoutBusy || wikiBusy}
+                  onClick={removeDuplicatesQuick}
+                >
+                  Supprimer les doublons ({dupInfo.removedBlocks + dupInfo.removedSections + dupInfo.removedEmptyPages})
                 </button>
               )}
               <button type="button" className="btn ghost expert-mini-btn" onClick={cleanCoursQuick}>
