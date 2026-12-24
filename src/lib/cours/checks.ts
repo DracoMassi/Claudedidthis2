@@ -1,6 +1,7 @@
 import katex from 'katex';
 import { MACROS } from '../render/macros';
 import type { Problem, Statut } from '../types';
+import { detectDuplicateSections } from './mathPdfKit';
 
 export type CoursMeta = { matiere: string; niveau: string; chapitre: string; source: string; statut: Statut };
 
@@ -14,7 +15,19 @@ function stripMarkdownCode(md: string): string {
   const lines = md.split(/\r?\n/);
   const out: string[] = [];
   let inFence = false;
+  let inFigure = false;
   for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inFence && /^:::figure\s*$/i.test(trimmed)) {
+      inFigure = true;
+      out.push('');
+      continue;
+    }
+    if (inFigure) {
+      if (trimmed === ':::') inFigure = false;
+      out.push('');
+      continue;
+    }
     if (/^\s*```/.test(line)) {
       inFence = !inFence;
       out.push('');
@@ -92,6 +105,12 @@ export function checkMarkdown(md: string): Problem[] {
   if (n > 0) out.push({ code: 'lint', message: `${n} passage${n > 1 ? 's' : ''} [illisible] à relire` });
   const nl = (prose.match(/\[lot non transcrit/g) ?? []).length;
   if (nl > 0) out.push({ code: 'lint', message: `${nl} lot${nl > 1 ? 's' : ''} non transcrit${nl > 1 ? 's' : ''} : relance-le dans Imports en cours` });
+  for (const dup of detectDuplicateSections(md)) {
+    out.push({
+      code: 'lint',
+      message: `Section dupliquée (${dup.count}×) : « ${dup.title} » (lignes ${dup.lines.join(', ')})`,
+    });
+  }
   return out;
 }
 

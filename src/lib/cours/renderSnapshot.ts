@@ -1,5 +1,6 @@
 import {
   COURS_A4_W,
+  COURS_PAD_X,
   makeCoursPdfPageShell,
   paginateCoursNodes,
   resolveCoursPdfTheme,
@@ -11,8 +12,6 @@ import { getSettings } from '../storage/settings';
 import type { Problem } from '../types';
 import { checkMarkdown } from './checks';
 import { renderMarkdownPreview } from './preview';
-
-const PAD_X = 60;
 
 export type RenderedPageImage = {
   mime: 'image/png';
@@ -57,7 +56,7 @@ export async function captureCoursRenderSnapshot(
   const naturalTitle = extractCoursTitle(md, opts.title || 'Cours Séquentia');
   const theme = resolveCoursPdfTheme(opts.matiere, getSettings().coursPdfStyle);
   const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: opts.matiere, pageIndex: 0, theme });
-  measureShell.flow.style.width = `${COURS_A4_W - PAD_X * 2}px`;
+  measureShell.flow.style.width = `${COURS_A4_W - COURS_PAD_X * 2}px`;
   host.appendChild(measureShell.page);
   document.body.appendChild(host);
 

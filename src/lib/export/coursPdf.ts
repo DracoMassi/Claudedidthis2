@@ -13,11 +13,11 @@ import { exportPng, isLikelyBlank, pickScale } from './png';
 
 export const COURS_A4_W = 794;
 export const COURS_A4_H = 1123;
-const PAD_X = 60;
-const HEAD_H = 34;
-const FOOT_H = 30;
-const PAD_TOP = 46;
-const PAD_BOTTOM = 40;
+export const COURS_PAD_X = 44;
+const HEAD_H = 26;
+const FOOT_H = 24;
+const PAD_TOP = 34;
+const PAD_BOTTOM = 30;
 const MAX_BODY_H = COURS_A4_H - PAD_TOP - HEAD_H - PAD_BOTTOM - FOOT_H;
 const MIN_SPLIT_BLOCK_PX = 42;
 
@@ -429,8 +429,8 @@ export async function buildCoursPdfPages(
   const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: o.matiere, pageIndex: 0, theme, ecoInk });
   const measureBox = measureShell.flow;
   const contentW = annotationMode === 'cornell' || annotationMode === 'double'
-    ? Math.round((COURS_A4_W - PAD_X * 2) * 0.65)
-    : COURS_A4_W - PAD_X * 2;
+    ? Math.round((COURS_A4_W - COURS_PAD_X * 2) * 0.65)
+    : COURS_A4_W - COURS_PAD_X * 2;
   measureBox.style.width = `${contentW}px`;
   measureHost.appendChild(measureShell.page);
   document.body.appendChild(measureHost);
@@ -572,7 +572,7 @@ export function printCours(
     style.id = 'print-page-style';
     document.head.appendChild(style);
   }
-  style.textContent = '@page { size: A4 portrait; margin: 16mm 16mm 15mm; }';
+  style.textContent = '@page { size: A4 portrait; margin: 10mm 11mm 10mm; }';
 
   const cleanup = () => {
     host.remove();

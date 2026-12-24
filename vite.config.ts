@@ -27,7 +27,7 @@ export default defineConfig({
       includeAssets: ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'pwa-maskable-512x512.png', 'icon.svg'],
       manifest: {
         id: base,
-        name: 'Séquentia — Fiches & Révision',
+        name: 'Séquentia',
         short_name: 'Séquentia',
         description: 'Générateur de fiches de révision, prise de cours Markdown et entraînement Anki hors ligne.',
         theme_color: '#DD0033',

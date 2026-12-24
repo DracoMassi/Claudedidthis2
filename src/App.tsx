@@ -89,7 +89,6 @@ export default function App() {
   const [localItemsCount, setLocalItemsCount] = useState(0);
   const [refs, setRefs] = useState<RefSet>(EMPTY_REFS);
   const jobs = useJobs();
-  const active = Object.values(jobs).find((j) => j && (j.state === 'running' || j.state === 'waiting'));
   const [, setTick] = useState(0);
   const [backupDismissed, setBackupDismissed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -250,10 +249,9 @@ export default function App() {
     };
   }, []);
 
-  const activeLabel = active ? `${{ generate: 'Tour', cours: 'Lot', remote: 'GitHub' }[active.kind]} ${active.step}/${active.steps}` : '';
   const liveTabs = new Set(Object.values(jobs).filter((j) => j && (j.state === 'running' || j.state === 'waiting')).map((j) => tabOfJob(j!)));
   const blocking = Object.values(jobs).find((j) => j && (j.state === 'running' || j.state === 'waiting') && !(j.kind === 'remote' && j.step >= 2));
-  useEffect(() => { document.title = `${active ? `⏳ ${activeLabel} — ` : ''}${entree} — Séquentia`; }, [entree, active, activeLabel]);
+  useEffect(() => { document.title = 'Séquentia'; }, []);
   useEffect(() => {
     if (!blocking) return;
     const f = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };

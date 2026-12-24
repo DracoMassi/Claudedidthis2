@@ -3,6 +3,23 @@ import { describe, expect, it, vi } from 'vitest';
 import { coursBrief } from '../src/lib/cours/brief';
 import { buildCoursMd, checkMarkdown } from '../src/lib/cours/checks';
 import { splitPdf, type Lot } from '../src/lib/cours/chunk';
+import {
+  extractCleanSvg,
+  generateFigureSvgWithGemini,
+  inferFigurePage,
+  isSafeRasterDataUrl,
+  parseFigureBlock,
+  serializeFigureBlock,
+  updateFigureInMarkdown,
+} from '../src/lib/cours/figureBlocks';
+import { descriptionToFigureSvg } from '../src/lib/cours/figureSvg';
+import {
+  applyFrenchMathTypography,
+  detectDuplicateSections,
+  findWideDisplayMath,
+  normalizeMathMacros,
+  runPdfRecipeChecklist,
+} from '../src/lib/cours/mathPdfKit';
 import { coursJsonPath, coursToJson, jsonSections } from '../src/lib/cours/json';
 import { extractCoursTitle, extractCoursToc, mergePdfScanPageBreaks, renderMarkdownPreview } from '../src/lib/cours/preview';
 import { paginateCoursNodes, resolveCoursPdfTheme } from '../src/lib/export/coursPdf';
@@ -460,6 +477,149 @@ describe('renderMarkdownPreview', () => {
     expect(marks).toHaveLength(2);
     expect(marks[0].textContent).toBe('[illisible]');
     expect(marks[1].textContent).toContain('lot non transcrit');
+  });
+
+  it('génère un vrai schéma SVG pour le crible d’Ératosthène (1 à 50 et borne dynamique)', () => {
+    const svg50 = descriptionToFigureSvg("crible d'Ératosthène avec les nombres de 1 à 50");
+    expect(svg50).not.toContain('SCHÉMA DU COURS');
+    expect(svg50).toContain('Crible d’Ératosthène (1 à 50)');
+    expect(svg50).toContain('Premiers (15)');
+    expect(svg50).toContain('>47</text>');
+
+    const svg30 = descriptionToFigureSvg('Crible de 1 à 30 : crible d’Ératosthène');
+    expect(svg30).toContain('Crible d’Ératosthène (1 à 30)');
+    expect(svg30).toContain('Premiers (10)');
+
+    const svgDollar = descriptionToFigureSvg("crible d'Ératosthène avec les nombres de $1$ à $50$");
+    expect(svgDollar).not.toContain('SCHÉMA DU COURS');
+    expect(svgDollar).toContain('Crible d’Ératosthène (1 à 50)');
+
+    const demoPreview = rend('> **Démonstration.** Par récurrence.\n\n[Figure : crible d’Ératosthène avec les nombres de $1$ à $50$]');
+    expect(demoPreview.root.querySelector('blockquote')?.dataset.callout).toBe('demonstration');
+    expect(demoPreview.root.querySelector('figcaption')?.textContent).toBe('Figure : crible d’Ératosthène avec les nombres de 1 à 50');
+  });
+
+  it('gère les blocs :::figure (mon schéma ↔ SVG généré), la génération SVG à la demande et l’export PDF propre', async () => {
+    // 1. Prompt de transcription demande désormais du ```svg pour les schémas structurés
+    const p = transcriptionPrompt(lot(0));
+    expect(p).toContain('```svg');
+    expect(p).toContain('viewBox="0 0 680 H"');
+
+    // 2. Sécurité URL raster et roundtrip :::figure
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    expect(isSafeRasterDataUrl(tinyPng)).toBe(true);
+    expect(isSafeRasterDataUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeRasterDataUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBe(false);
+
+    const sampleSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 240" width="100%" role="img" aria-label="Diagramme de Venn"><rect x="1" y="1" width="678" height="238" rx="12" fill="#FFFFFF"/><circle cx="280" cy="120" r="70" fill="none" stroke="#DD0033"/></svg>';
+    const rawMd = '# Ensembles\n\n<!-- page 3 -->\nTexte avant.\n\n[Figure : diagramme de Venn A et B]\n\nTexte après.';
+    expect(inferFigurePage(rawMd, 'diagramme de Venn A et B', 1)).toBe(3);
+
+    // 3. Remplacement d'un [Figure : ...] par un bloc :::figure avec SVG généré puis ajout de l'original
+    const withSvg = updateFigureInMarkdown(
+      rawMd,
+      { rawKind: 'placeholder', caption: 'Figure : diagramme de Venn A et B', desc: 'diagramme de Venn A et B' },
+      (old) => ({ ...old, active: 'svg', svg: sampleSvg }),
+    );
+    expect(withSvg.updated).toBe(true);
+    expect(withSvg.md).toContain(':::figure');
+    expect(withSvg.md).toContain('active: svg');
+
+    const withBoth = updateFigureInMarkdown(
+      withSvg.md,
+      { rawKind: 'block', blockIndex: 0, desc: 'diagramme de Venn A et B' },
+      (old) => ({ ...old, active: 'original', original: tinyPng }),
+    );
+    expect(withBoth.updated).toBe(true);
+    expect(withBoth.md).toContain('active: original');
+    expect(withBoth.md).toContain(tinyPng);
+
+    // checkMarkdown ignore le contenu de :::figure (pas de faux positifs KaTeX / lint)
+    expect(checkMarkdown(withBoth.md)).toEqual([]);
+
+    // 4. Parse / serialize roundtrip
+    const inner = withBoth.md.split(':::figure')[1].split(':::')[0].trim().split('\n');
+    const parsed = parseFigureBlock(inner);
+    expect(parsed.active).toBe('original');
+    expect(parsed.original).toBe(tinyPng);
+    expect(parsed.svg).toContain('viewBox="0 0 680 240"');
+    expect(serializeFigureBlock(parsed)).toContain('active: original');
+
+    // 5. Rendu interactif avec bascule Mon schéma ↔ Schéma généré
+    const onAction = vi.fn();
+    const root = document.createElement('div');
+    renderMarkdownPreview(root, withBoth.md, { onFigureAction: onAction, hasSource: true });
+    const fig = root.querySelector<HTMLElement>('figure[data-figure-kind="block"]');
+    expect(fig?.dataset.figureActive).toBe('original');
+    expect(fig?.querySelector('img.md-figure-img')).not.toBeNull();
+    const btns = [...root.querySelectorAll<HTMLButtonElement>('.md-figure-toggle button')];
+    expect(btns.map((b) => b.textContent)).toEqual(['Mon schéma', 'Schéma généré']);
+    btns[1].click();
+    expect(fig?.dataset.figureActive).toBe('svg');
+    expect(fig?.querySelector('svg')).not.toBeNull();
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ kind: 'switch', choice: 'svg', blockIndex: 0 }));
+
+    // 6. Export PDF (hidePageMarkers: true) masque les boutons d'action et garde le choix utilisateur
+    const pdfRoot = document.createElement('div');
+    renderMarkdownPreview(pdfRoot, withBoth.md, { hidePageMarkers: true });
+    expect(pdfRoot.querySelector('.md-figure-actions')).toBeNull();
+    expect(pdfRoot.querySelector('img.md-figure-img')).not.toBeNull();
+
+    // 7. generateFigureSvgWithGemini extrait et nettoie le SVG
+    expect(extractCleanSvg(`\`\`\`svg\n${sampleSvg.replace('<svg ', '<svg onclick="alert(1)" ')}\n\`\`\``)).not.toContain('onclick');
+    const fetchSvg = vi.fn(async () => new Response(
+      JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: `\`\`\`svg\n${sampleSvg}\n\`\`\`` }] } }] }),
+      { status: 200 },
+    ));
+    const gen = await generateFigureSvgWithGemini({
+      cfg: { key: 'K', models: ['gemini-3.5-flash-lite'], fetchImpl: fetchSvg as unknown as typeof fetch },
+      description: 'diagramme de Venn A et B',
+      matiere: 'maths',
+    });
+    expect(gen).toContain('<svg');
+    expect(gen).toContain('viewBox="0 0 680 240"');
+  });
+
+  it('applique le kit typographique CPGE (macros, micro-typo, doublons, équations larges et checklist PDF)', () => {
+    const raw = [
+      '# Arithmétique',
+      'Soit $x \\in \\mathbb{R}$, $n \\in \\mathbb{N}^*$, $\\operatorname{Card}(E) = \\varepsilon$.',
+      'Crible ($276$ av. J.-C. - $194$ av. J.-C.) : nombres de $1$ à $50$ !',
+      'Budget : $4000\\text{€}$.',
+      '## III. Nombres premiers',
+      '$$\\forall n \\ge 2, \\exists k \\in \\mathbb{N}^*, \\exists(a_1,\\dots,a_k) \\in (\\mathbb{N}^*)^k, \\exists!(p_1 < \\dots < p_k),\\; n = \\prod_{i=1}^k p_i^{a_i}$$',
+      '## III. Nombres premiers',
+      '```tex',
+      '\\mathbb{R}',
+      '```',
+      '## III. Nombres premiers',
+    ].join('\n');
+
+    expect(normalizeMathMacros(raw)).toContain('$x \\in \\R$');
+    expect(normalizeMathMacros(raw)).toContain('\\card(E) = \\eps');
+    expect(normalizeMathMacros(raw)).toContain('```tex\n\\mathbb{R}\n```');
+
+    const typo = applyFrenchMathTypography(raw);
+    expect(typo).toContain('276 av. J.-C.');
+    expect(typo).toContain('de 1 à 50\u00A0!');
+    expect(typo).toContain('4000 €');
+
+    const dups = detectDuplicateSections(raw);
+    expect(dups).toHaveLength(1);
+    expect(dups[0]).toMatchObject({ title: 'III. Nombres premiers', count: 3 });
+
+    const wide = findWideDisplayMath(raw);
+    expect(wide).toHaveLength(1);
+    expect(findWideDisplayMath('$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$')).toEqual([]);
+
+    const report = runPdfRecipeChecklist(raw);
+    expect(report.duplicates).toHaveLength(1);
+    expect(report.wideMath).toHaveLength(1);
+    expect(checkMarkdown(raw).some((p) => p.message.includes('Section dupliquée (3×)'))).toBe(true);
+
+    const layoutPrompt = buildPdfLayoutPrompt({ md: raw, title: 'Arithmétique', matiere: 'maths' });
+    expect(layoutPrompt).toContain('MÉTHODE EN 4 PASSES VERROUILLÉE');
+    expect(layoutPrompt).toContain('PASSE 2');
   });
 });
 

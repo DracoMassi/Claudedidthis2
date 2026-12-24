@@ -1,5 +1,6 @@
 import { renderRich } from '../render/rich';
-import { buildFigureEl, descriptionToFigureSvg, renderCodeFigure } from './figureSvg';
+import { parseFigureBlock, type FigureActionPayload } from './figureBlocks';
+import { buildDualFigureEl, buildFigureEl, descriptionToFigureSvg, renderCodeFigure, type FigureRenderContext } from './figureSvg';
 import { isWikipediaFriendlyMatiere, splitTextWithWikipediaLinks } from './wikipedia';
 
 const sansFrontMatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
@@ -105,7 +106,8 @@ const CALLOUT_PREFIXES: { kind: string; re: RegExp }[] = [
   { kind: 'definition', re: /^(?:\[!(?:definition|def)\]|definition\b)/i },
   { kind: 'theoreme', re: /^(?:theoreme|proposition|lemme|corollaire)\b/i },
   { kind: 'propriete', re: /^(?:propriete|proprietes)\b/i },
-  { kind: 'methode', re: /^(?:methode|demonstration|preuve|algorithme)\b/i },
+  { kind: 'demonstration', re: /^(?:demonstration|demo|preuve)\b/i },
+  { kind: 'methode', re: /^(?:methode|algorithme)\b/i },
   { kind: 'exemple', re: /^(?:exemple|exercice|application|\[!tip\])/i },
   { kind: 'piege', re: /^(?:piege|attention|erreur|\[!(?:warning|caution|important)\])/i },
   { kind: 'remarque', re: /^(?:remarque|note|rappel|\[!note\])/i },
@@ -354,8 +356,17 @@ export function extractCoursToc(md: string): CoursTocEntry[] {
   const toc: CoursTocEntry[] = [];
   const lines = sansFrontMatter(md).split(/\r?\n/);
   let inCode = false;
+  let inFigure = false;
   for (const line of lines) {
     const t = line.trim();
+    if (!inCode && /^:::figure\s*$/i.test(t)) {
+      inFigure = true;
+      continue;
+    }
+    if (inFigure) {
+      if (t === ':::') inFigure = false;
+      continue;
+    }
     if (t.startsWith('```')) {
       inCode = !inCode;
       continue;
@@ -384,6 +395,12 @@ export type RenderMarkdownPreviewOptions = {
   maskDefaultOpen?: boolean;
   /** Mode export PDF « Entraînement vierge » : remplace le contenu masqué par un espace à rédiger. */
   maskForPrint?: boolean;
+  /** Active les boutons d'action sur les schémas (générer SVG / découper l'original). */
+  onFigureAction?: (action: FigureActionPayload) => void;
+  /** Indique si les pages PDF / photos source sont disponibles pour le découpage. */
+  hasSource?: boolean;
+  /** Clé du schéma en cours de génération via Gemini. */
+  generatingFigureKey?: string | null;
 };
 
 /**
@@ -424,6 +441,13 @@ export function renderMarkdownPreview(
   let list: HTMLUListElement | HTMLOListElement | null = null;
   let quoteLines: string[] = [];
   let headingIdx = 0;
+  let figureBlockIdx = 0;
+  const figCtx: FigureRenderContext = {
+    interactive: !opts?.hidePageMarkers && !opts?.maskForPrint,
+    onFigureAction: opts?.onFigureAction,
+    hasSource: opts?.hasSource,
+    generatingKey: opts?.generatingFigureKey,
+  };
 
   const appendTextWithFigures = (target: HTMLElement, tag: 'p' | 'li', text: string) => {
     const matches = [...text.matchAll(FIGURE_INLINE_RE)];
@@ -438,7 +462,7 @@ export function renderMarkdownPreview(
         const idx = m.index ?? 0;
         const before = text.slice(cursor, idx).trim();
         if (before) li.append(renderRichMarkdown(`${before} `, errors, bodyWiki));
-        li.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1]));
+        li.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1], { rawKind: 'placeholder', desc: m[2], ctx: figCtx }));
         cursor = idx + m[0].length;
       }
       const tail = text.slice(cursor).trim();
@@ -451,7 +475,7 @@ export function renderMarkdownPreview(
       const idx = m.index ?? 0;
       const before = text.slice(cursor, idx).trim();
       if (before) target.append(el('p', before));
-      target.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1]));
+      target.append(buildFigureEl(descriptionToFigureSvg(m[2]), m[1], { rawKind: 'placeholder', desc: m[2], ctx: figCtx }));
       cursor = idx + m[0].length;
     }
     const tail = text.slice(cursor).trim();
@@ -572,6 +596,20 @@ export function renderMarkdownPreview(
       continue;
     }
 
+    // Bloc figure double choix (schéma original découpé ↔ SVG généré) :::figure ... :::
+    if (/^:::figure\s*$/i.test(trimmed)) {
+      flushAll();
+      const innerLines: string[] = [];
+      idx++;
+      while (idx < lines.length && lines[idx].trim() !== ':::') {
+        innerLines.push(lines[idx]);
+        idx++;
+      }
+      const parsed = parseFigureBlock(innerLines);
+      root.append(buildDualFigureEl(parsed, figureBlockIdx++, figCtx));
+      continue;
+    }
+
     // Bloc de code ``` (graphe, circuit, schema, svg ou code brut)
     if (trimmed.startsWith('```')) {
       flushAll();
@@ -583,7 +621,7 @@ export function renderMarkdownPreview(
         idx++;
       }
       const rawCode = codeLines.join('\n');
-      const fig = lang ? renderCodeFigure(lang, rawCode) : null;
+      const fig = lang ? renderCodeFigure(lang, rawCode, figCtx) : null;
       if (fig) {
         root.append(fig);
       } else {
@@ -667,13 +705,13 @@ export function renderMarkdownPreview(
     const figMatch = trimmed.match(FIGURE_LINE_RE);
     if (figMatch) {
       flushAll();
-      root.append(buildFigureEl(descriptionToFigureSvg(figMatch[2]), figMatch[1]));
+      root.append(buildFigureEl(descriptionToFigureSvg(figMatch[2]), figMatch[1], { rawKind: 'placeholder', desc: figMatch[2], ctx: figCtx }));
       continue;
     }
     const bareFigMatch = trimmed.match(BARE_FIGURE_RE);
     if (bareFigMatch) {
       flushAll();
-      root.append(buildFigureEl(descriptionToFigureSvg(bareFigMatch[1]), bareFigMatch[1]));
+      root.append(buildFigureEl(descriptionToFigureSvg(bareFigMatch[1]), bareFigMatch[1], { rawKind: 'placeholder', desc: bareFigMatch[1], ctx: figCtx }));
       continue;
     }
 

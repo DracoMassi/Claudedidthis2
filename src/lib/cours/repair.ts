@@ -5,6 +5,7 @@ import { robustPost, type RobustCfg } from '../gemini/robust';
 import type { Problem } from '../types';
 import { checkMarkdown } from './checks';
 import type { Lot } from './chunk';
+import { applyFrenchMathTypography, FOUR_PASS_PDF_RULES } from './mathPdfKit';
 import { captureCoursRenderSnapshot, type RenderedPageImage } from './renderSnapshot';
 import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
 import { MAX_INLINE_BYTES } from './transcribe';
@@ -76,6 +77,7 @@ export function quickCleanCoursMarkdown(md: string, fallbackTitle?: string): str
   }
 
   let res = cleanedLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  res = applyFrenchMathTypography(res);
   const title = fallbackTitle?.trim();
   if (title && !/^#\s+\S/m.test(res)) {
     res = `# ${title}\n\n${res}`.trim();
@@ -312,7 +314,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
       ? '3. TYPOGRAPHIE & UNITÉS : ne mets JAMAIS des montants ou mots ordinaires (`4000 €`, dates, pourcentages) entre délimiteurs LaTeX `$...$` ; réserve `$...$` uniquement à d’éventuelles notations formelles et supprime tout `\\text{...}` hors maths.'
       : '3. FORMULES & LATEX : corrige toutes les erreurs de syntaxe LaTeX / KaTeX (délimiteurs $...$ / $$...$$, accolades manquantes, commandes inconnues ; supprime les `\\text{...}` hors des `$`, sans entourer des mots ou prix courants comme `€` dans `$...$`) sans modifier le sens des équations.',
     '4. STRUCTURE & PLAN STRICT : supprime les lignes parasites du type `de 15 à 15`, assure la hiérarchie exacte `# Chapitre`, `## I. Grande partie`, `### A. Sous-partie`, `#### 1. Sous-section` sans déplacer ni fusionner les parties, préserve la numérotation des définitions/théorèmes et conserve tous les repères `<!-- page N -->` existants sans couper les phrases.',
-    '5. SCHÉMAS & NOTES : préserve et améliore au besoin les schémas sous forme de blocs ```circuit { ... }```, ```graphe { ... }```, `[Figure : description précise]` ou `[Note en marge : ...]`.',
+    '5. SCHÉMAS & NOTES : préserve intacts tous les blocs `:::figure ... :::` (choix schéma original / généré) ; pour les autres schémas, utilise ```circuit { ... }```, ```graphe { ... }```, un bloc ```svg propre (`viewBox="0 0 680 H"`, fond `#FFFFFF`, sans script ni style) ou `[Figure : description précise]` si le schéma est trop complexe ; préserve `[Note en marge : ...]`.',
   ];
 
   if (o.hasRenderedImages) {
@@ -656,6 +658,9 @@ export function buildPdfLayoutPrompt(o: PdfLayoutOptions): string {
   );
 
   const parts: string[] = [roleLine, rules.join('\n')];
+  if (!isHumanities) {
+    parts.push(`=== MÉTHODE EN 4 PASSES VERROUILLÉE ===\n${FOUR_PASS_PDF_RULES}`);
+  }
 
   if (o.problems?.length) {
     parts.push(`=== POINTS TECHNIQUES DÉTECTÉS ===\n${o.problems.map((p) => `- [${p.code}] ${p.message}`).join('\n')}`);

@@ -9,6 +9,13 @@ import {
 import { printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
+import {
+  extractFigureContext,
+  generateFigureSvgWithGemini,
+  inferFigurePage,
+  updateFigureInMarkdown,
+  type FigureActionPayload,
+} from '../lib/cours/figureBlocks';
 import { extractCoursTitle, extractCoursToc, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
 import { ImportQueue, type LotInfo } from '../lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
@@ -37,6 +44,7 @@ import ActionsMenu from './ActionsMenu';
 import AnnotationPdfBar from './AnnotationPdfBar';
 import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
 import PdfExportModal from './PdfExportModal';
+import { FigureCropModal } from './FigureCropModal';
 import DocumentScanner from './DocumentScanner';
 import DrivePickerPanel from './DrivePickerPanel';
 import { TextArea, TextField } from './Field';
@@ -108,6 +116,37 @@ async function renderPdfPage(canvas: HTMLCanvasElement, data: Uint8Array, pageNu
   await page.render({ canvas, canvasContext: canvas.getContext('2d') as CanvasRenderingContext2D, viewport }).promise;
 }
 
+async function captureSourcePageForGemini(
+  lots: Lot[],
+  pageNumber: number,
+): Promise<{ mime: string; data: Uint8Array } | undefined> {
+  const lot = lots.find((l) => pageNumber >= l.fromPage && pageNumber <= l.toPage);
+  if (!lot) return undefined;
+  if (lot.mime?.startsWith('image/')) {
+    return { mime: lot.mime, data: lot.data };
+  }
+  try {
+    const { loadPdfJs } = await import('../lib/pdfjs');
+    const pdfjs = await loadPdfJs();
+    const doc = await pdfjs.getDocument({ data: lot.data.slice() }).promise;
+    const pdfPage = await doc.getPage(pageNumber - lot.fromPage + 1);
+    const viewport = pdfPage.getViewport({ scale: 1.4 });
+    const c = document.createElement('canvas');
+    c.width = Math.round(viewport.width);
+    c.height = Math.round(viewport.height);
+    const ctx = c.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, c.width, c.height);
+    await pdfPage.render({ canvas: c, canvasContext: ctx, viewport }).promise;
+    const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.84));
+    if (!blob) return undefined;
+    return { mime: 'image/jpeg', data: new Uint8Array(await blob.arrayBuffer()) };
+  } catch {
+    return undefined;
+  }
+}
+
 export default function Cours({
   repo,
   db,
@@ -155,6 +194,14 @@ export default function Cours({
   const [showEditorScanner, setShowEditorScanner] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [pdfExportOpen, setPdfExportOpen] = useState(false);
+  const [generatingFigureKey, setGeneratingFigureKey] = useState<string | null>(null);
+  const [cropTarget, setCropTarget] = useState<{
+    caption: string;
+    desc: string;
+    rawKind: 'placeholder' | 'block' | 'svg';
+    blockIndex?: number;
+    initialPage: number;
+  } | null>(null);
   const [maskMode, setMaskMode] = useState(false);
   const [maskCount, setMaskCount] = useState(0);
   const [fontStep, setFontStep] = useCoursFontStep();
@@ -544,6 +591,116 @@ export default function Cours({
   const total = lots.length ? lots[lots.length - 1].toPage : 0;
   const lotOf = lots.find((l) => page >= l.fromPage && page <= l.toPage);
 
+  const handleFigureAction = useCallback(async (action: FigureActionPayload) => {
+    if (!view) return;
+
+    if (action.kind === 'switch') {
+      setView((prev) => {
+        if (!prev) return prev;
+        const next = updateFigureInMarkdown(
+          prev.md,
+          { rawKind: 'block', blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
+          (old) => ({ ...old, active: action.choice }),
+        );
+        return next.updated ? { ...prev, md: next.md } : prev;
+      });
+      return;
+    }
+
+    if (action.kind === 'crop') {
+      setCropTarget({
+        caption: action.caption,
+        desc: action.desc,
+        rawKind: action.rawKind,
+        blockIndex: action.blockIndex,
+        initialPage: inferFigurePage(view.md, action.desc, page),
+      });
+      return;
+    }
+
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour générer un schéma vectoriel.');
+      return;
+    }
+    const busyKey = action.rawKind === 'block' ? `block:${action.blockIndex}` : `${action.rawKind}:${action.desc}`;
+    setGeneratingFigureKey(busyKey);
+    setMsg('');
+    try {
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const r = resolveModelsForTask('layout', s);
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: r.models,
+        budget,
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+        onEvent: (e) => setMsg(`Schéma SVG — ${e.message}`),
+      };
+      const sourcePageImage = lots.length > 0
+        ? await captureSourcePageForGemini(lots, inferFigurePage(view.md, action.desc, page))
+        : undefined;
+      const svg = await generateFigureSvgWithGemini({
+        cfg,
+        description: action.desc || action.caption,
+        caption: action.caption,
+        matiere: view.meta.matiere,
+        surroundingContext: extractFigureContext(view.md, action.desc),
+        sourcePageImage,
+      });
+      const u = budget.used();
+      setUsed(`${u.day}/${u.limit}`);
+      setUndoMd(view.md);
+      let applied = false;
+      setView((prev) => {
+        if (!prev) return prev;
+        const next = updateFigureInMarkdown(
+          prev.md,
+          { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
+          (old) => ({
+            ...old,
+            active: 'svg',
+            caption: old.caption || action.desc || action.caption,
+            svg,
+          }),
+        );
+        applied = next.updated;
+        return next.updated ? { ...prev, md: next.md } : prev;
+      });
+      setMsg(
+        applied
+          ? 'Schéma SVG généré. Tu peux aussi découper ton schéma original pour basculer librement.'
+          : 'Schéma généré, mais l’emplacement n’a pas pu être remplacé automatiquement.',
+      );
+    } catch (e) {
+      setMsg(messageFor(e));
+    } finally {
+      setGeneratingFigureKey(null);
+    }
+  }, [view, lots, page]);
+
+  const applyCroppedOriginal = (dataUrl: string) => {
+    if (!view || !cropTarget) return;
+    setUndoMd(view.md);
+    setView((prev) => {
+      if (!prev) return prev;
+      const next = updateFigureInMarkdown(
+        prev.md,
+        { rawKind: cropTarget.rawKind, blockIndex: cropTarget.blockIndex, caption: cropTarget.caption, desc: cropTarget.desc },
+        (old) => ({
+          ...old,
+          active: 'original',
+          caption: old.caption || cropTarget.desc || cropTarget.caption,
+          original: dataUrl,
+        }),
+      );
+      return next.updated ? { ...prev, md: next.md } : prev;
+    });
+    setCropTarget(null);
+    setMsg('Ton schéma original est enregistré. Tu peux basculer librement entre « Mon schéma » et « Schéma généré ».');
+  };
+
   useEffect(() => {
     if (!view) return;
     const baseChecks = checkMarkdown(view.md);
@@ -552,6 +709,9 @@ export default function Cours({
         wikipediaLinks: wikiLinksActive,
         matiere: view.meta.matiere,
         maskMode,
+        onFigureAction: (a) => { void handleFigureAction(a); },
+        hasSource: lots.length > 0,
+        generatingFigureKey,
       });
       setWikiLinkCount(r.wikiLinkCount);
       setMaskCount(r.maskableCount);
@@ -559,7 +719,7 @@ export default function Cours({
     } else {
       setProblems(baseChecks);
     }
-  }, [view, rightPane, mobilePane, desktopLayout, wikiLinksActive, maskMode]);
+  }, [view, rightPane, mobilePane, desktopLayout, wikiLinksActive, maskMode, handleFigureAction, lots.length, generatingFigureKey]);
 
   useEffect(() => {
     if (!view || !readerOpen || !modalPreview.current) return;
@@ -567,10 +727,13 @@ export default function Cours({
       wikipediaLinks: wikiLinksActive,
       matiere: view.meta.matiere,
       maskMode,
+      onFigureAction: (a) => { void handleFigureAction(a); },
+      hasSource: lots.length > 0,
+      generatingFigureKey,
     });
     setWikiLinkCount(r.wikiLinkCount);
     setMaskCount(r.maskableCount);
-  }, [view, readerOpen, wikiLinksActive, maskMode]);
+  }, [view, readerOpen, wikiLinksActive, maskMode, handleFigureAction, lots.length, generatingFigureKey]);
 
   useEffect(() => {
     setImgUrl('');
@@ -965,6 +1128,14 @@ export default function Cours({
               : null
           }
           onClose={() => setPdfExportOpen(false)}
+        />
+        <FigureCropModal
+          open={cropTarget !== null}
+          title={cropTarget?.caption || cropTarget?.desc || 'Figure du cours'}
+          lots={lots}
+          initialPage={cropTarget?.initialPage ?? page}
+          onCrop={applyCroppedOriginal}
+          onClose={() => setCropTarget(null)}
         />
       </div>
     );

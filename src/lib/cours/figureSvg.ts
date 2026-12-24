@@ -1,5 +1,12 @@
 import { graphProblems, graphToSvg, type Graphe } from '../graph/plot';
 import { sanitizeSvg } from '../render/sanitizeSvg';
+import {
+  extractSvgLabel,
+  isSafeRasterDataUrl,
+  type FigureActionPayload,
+  type FigureChoice,
+  type ParsedFigureBlock,
+} from './figureBlocks';
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -801,6 +808,129 @@ function mathCurveFromDesc(desc: string): string | null {
   return sanitizeSvg(graphToSvg(g));
 }
 
+function sieveOfEratosthenesToSvg(desc: string): string {
+  const d = norm(desc).replace(/\$/g, '');
+  const rangeMatch =
+    d.match(/\bde\s+\d+\s*(?:a|-|–|au)\s*(\d+)\b/) ??
+    d.match(/\b1\s*[-–]\s*(\d+)\b/) ??
+    d.match(/(?:jusqu'?\s*a|limite|inferieurs?\s+a|moins\s+de)\s*(\d+)\b/) ??
+    d.match(/\b(\d{2,3})\b/);
+  const rawN = rangeMatch ? Number.parseInt(rangeMatch[1], 10) : 50;
+  const n = Number.isFinite(rawN) ? Math.min(120, Math.max(10, rawN)) : 50;
+
+  const smallestFactor = new Int32Array(n + 1);
+  for (let p = 2; p * p <= n; p++) {
+    if (smallestFactor[p] === 0) {
+      for (let m = p * p; m <= n; m += p) {
+        if (smallestFactor[m] === 0) smallestFactor[m] = p;
+      }
+    }
+  }
+
+  let primeCount = 0;
+  for (let k = 2; k <= n; k++) {
+    if (smallestFactor[k] === 0) primeCount++;
+  }
+  const maxFactor = Math.floor(Math.sqrt(n));
+  const sievePrimes: number[] = [];
+  for (let p = 2; p <= maxFactor; p++) {
+    if (smallestFactor[p] === 0) sievePrimes.push(p);
+  }
+
+  const factorColor = (f: number): string => {
+    if (f === 2) return '#3B82F6';
+    if (f === 3) return '#D97706';
+    if (f === 5) return '#059669';
+    return '#64748B';
+  };
+
+  const cols = 10;
+  const rows = Math.ceil(n / cols);
+  const cellW = 54;
+  const cellH = 44;
+  const gap = 6;
+  const gridW = cols * cellW + (cols - 1) * gap;
+  const W = 680;
+  const padX = Math.round((W - gridW) / 2);
+  const headerH = 66;
+  const gridH = rows * cellH + (rows - 1) * gap;
+  const legendY = headerH + gridH + 18;
+  const H = legendY + 46;
+
+  const cells: string[] = [];
+  for (let k = 1; k <= n; k++) {
+    const idx = k - 1;
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = padX + col * (cellW + gap);
+    const y = headerH + row * (cellH + gap);
+    const cx = x + cellW / 2;
+    const cy = y + cellH / 2;
+
+    if (k === 1) {
+      cells.push(
+        `<rect x="${x}" y="${y}" width="${cellW}" height="${cellH}" rx="8" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4 3"/>`,
+        `<line x1="${x + 10}" y1="${y + cellH - 9}" x2="${x + cellW - 10}" y2="${y + 9}" stroke="#94A3B8" stroke-width="1.4" stroke-linecap="round"/>`,
+        `<text x="${cx}" y="${cy + 5.5}" text-anchor="middle" font-size="15" font-weight="600" fill="#64748B">1</text>`,
+      );
+    } else if (smallestFactor[k] === 0) {
+      cells.push(
+        `<rect x="${x}" y="${y}" width="${cellW}" height="${cellH}" rx="8" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>`,
+        `<circle cx="${cx}" cy="${cy}" r="16.5" fill="#DD0033"/>`,
+        `<text x="${cx}" y="${cy + 5.5}" text-anchor="middle" font-size="14.5" font-weight="700" fill="#FFFFFF">${k}</text>`,
+      );
+    } else {
+      const f = smallestFactor[k];
+      const sc = factorColor(f);
+      cells.push(
+        `<rect x="${x}" y="${y}" width="${cellW}" height="${cellH}" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>`,
+        `<text x="${cx}" y="${cy + 5.5}" text-anchor="middle" font-size="14.5" font-weight="500" fill="#94A3B8">${k}</text>`,
+        `<line x1="${x + 11}" y1="${y + cellH - 10}" x2="${x + cellW - 11}" y2="${y + 10}" stroke="${sc}" stroke-width="1.8" stroke-opacity="0.65" stroke-linecap="round"/>`,
+      );
+    }
+  }
+
+  const subtitle =
+    sievePrimes.length > 0
+      ? `${primeCount} nombres premiers — multiples barrés pour p ≤ ⌊√${n}⌋ (${sievePrimes.join(', ')})`
+      : `${primeCount} nombres premiers`;
+
+  const factorChips: string[] = [];
+  let fx = padX + 188;
+  const shownFactors = sievePrimes.filter((p) => p <= 5);
+  const hasHigher = sievePrimes.some((p) => p >= 7);
+  for (const p of shownFactors) {
+    const col = factorColor(p);
+    factorChips.push(
+      `<line x1="${fx}" y1="${legendY + 28}" x2="${fx + 14}" y2="${legendY + 18}" stroke="${col}" stroke-width="2" stroke-linecap="round"/>`,
+      `<text x="${fx + 19}" y="${legendY + 27}" font-size="11.5" font-weight="600" fill="#475569">×${p}</text>`,
+    );
+    fx += 48;
+  }
+  if (hasHigher) {
+    factorChips.push(
+      `<line x1="${fx}" y1="${legendY + 28}" x2="${fx + 14}" y2="${legendY + 18}" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>`,
+      `<text x="${fx + 19}" y="${legendY + 27}" font-size="11.5" font-weight="600" fill="#475569">×7+</text>`,
+    );
+  }
+
+  const inner = [
+    `<rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1"/>`,
+    `<text x="${W / 2}" y="28" text-anchor="middle" font-size="16" font-weight="700" fill="#0F172A">Crible d’Ératosthène (1 à ${n})</text>`,
+    `<text x="${W / 2}" y="48" text-anchor="middle" font-size="12.5" font-weight="500" fill="#475569">${esc(subtitle)}</text>`,
+    ...cells,
+    `<line x1="${padX}" y1="${legendY - 4}" x2="${W - padX}" y2="${legendY - 4}" stroke="#E2E8F0" stroke-width="1"/>`,
+    `<circle cx="${padX + 10}" cy="${legendY + 23}" r="7.5" fill="#DD0033"/>`,
+    `<text x="${padX + 24}" y="${legendY + 27}" font-size="11.5" font-weight="600" fill="#1E293B">Premiers (${primeCount})</text>`,
+    `<rect x="${padX + 120}" y="${legendY + 15}" width="16" height="16" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1" stroke-dasharray="3 2"/>`,
+    `<line x1="${padX + 123}" y1="${legendY + 28}" x2="${padX + 133}" y2="${legendY + 18}" stroke="#94A3B8" stroke-width="1.2"/>`,
+    `<text x="${padX + 142}" y="${legendY + 27}" font-size="11.5" font-weight="600" fill="#475569">1 (exclu)</text>`,
+    ...factorChips,
+  ].join('');
+
+  return wrapSvg(W, H, `Crible d’Ératosthène de 1 à ${n}`, inner);
+}
+
 function fallbackDiagramSvg(desc: string): string {
   const W = 680;
   const H = 148;
@@ -816,7 +946,10 @@ function fallbackDiagramSvg(desc: string): string {
     `<text x="118" y="64" font-size="13" font-weight="700" letter-spacing="0.04em" fill="#7C011D">SCHÉMA DU COURS</text>`,
     `<text x="118" y="90" font-size="14.5" font-weight="500" fill="#1E293B">${esc(short)}</text>`,
   ].join('');
-  return wrapSvg(W, H, `Schéma : ${desc}`, inner);
+  return wrapSvg(W, H, `Schéma : ${desc}`, inner).replace(
+    '<svg ',
+    '<svg data-figure-fallback="1" ',
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -845,16 +978,26 @@ export function descriptionToFigureSvg(description: string): string {
   ) {
     return circuitTextToSvg(description);
   }
+  if (/crible|eratosth|nombres?\s+premiers?\s+de\s+1/.test(d)) {
+    return sieveOfEratosthenesToSvg(description);
+  }
   const mathSvg = mathCurveFromDesc(description);
   if (mathSvg) return mathSvg;
   return fallbackDiagramSvg(description);
 }
 
+export type FigureRenderContext = {
+  interactive?: boolean;
+  onFigureAction?: (action: FigureActionPayload) => void;
+  hasSource?: boolean;
+  generatingKey?: string | null;
+};
+
 /**
  * Rend un bloc de code spécialisé (`graphe`, `circuit`, `schema`, `svg`) en élément `<figure class="md-figure">`,
  * ou `null` si le bloc n'est pas un schéma / contient du JSON invalide à afficher en code brut.
  */
-export function renderCodeFigure(langRaw: string, rawCode: string): HTMLElement | null {
+export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureRenderContext): HTMLElement | null {
   const lang = norm(langRaw);
   const code = rawCode.trim();
   if (!code) return null;
@@ -862,7 +1005,12 @@ export function renderCodeFigure(langRaw: string, rawCode: string): HTMLElement 
   if (lang === 'svg') {
     const clean = sanitizeSvg(code);
     if (!clean) return null;
-    return buildFigureEl(clean, 'Illustration vectorielle');
+    const caption = extractSvgLabel(clean) || 'Illustration vectorielle';
+    return buildFigureEl(clean, caption, {
+      rawKind: 'svg',
+      desc: caption,
+      ctx,
+    });
   }
 
   if (lang === 'graphe' || lang === 'graph') {
@@ -889,25 +1037,218 @@ export function renderCodeFigure(langRaw: string, rawCode: string): HTMLElement 
     } catch {
       // Si ce n'est pas du JSON, on interprète le texte du bloc comme description de schéma
       const svg = descriptionToFigureSvg(code);
-      if (svg) return buildFigureEl(svg, code.split('\n')[0] ?? 'Schéma');
+      if (svg) {
+        const cap = code.split('\n')[0] ?? 'Schéma';
+        return buildFigureEl(svg, cap, { rawKind: 'placeholder', desc: cap, ctx });
+      }
     }
   }
 
   return null;
 }
 
-export function buildFigureEl(svgMarkup: string, caption: string): HTMLElement {
+function makeActionBtn(label: string, onClick: () => void, opts?: { primary?: boolean; pressed?: boolean; disabled?: boolean; title?: string }): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = opts?.primary ? 'md-figure-btn is-primary' : opts?.pressed ? 'md-figure-btn is-active' : 'md-figure-btn';
+  btn.textContent = label;
+  if (typeof opts?.pressed === 'boolean') btn.setAttribute('aria-pressed', String(opts.pressed));
+  if (opts?.disabled) btn.disabled = true;
+  if (opts?.title) btn.title = opts.title;
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+const cleanFigureCaption = (caption: string): string =>
+  caption.replace(/\$\s*(\d+)\s*\$/g, '$1').trim();
+
+export function buildFigureEl(
+  svgMarkup: string,
+  caption: string,
+  meta?: { rawKind?: 'placeholder' | 'svg'; desc?: string; ctx?: FigureRenderContext },
+): HTMLElement {
   const fig = document.createElement('figure');
   fig.className = 'md-figure';
+  const clean = sanitizeSvg(svgMarkup);
+  const isFallback = /data-figure-fallback=["']1["']/.test(clean) || /SCHÉMA DU COURS/.test(clean);
+  if (isFallback) fig.dataset.figureFallback = '1';
+
   const canvas = document.createElement('div');
   canvas.className = 'md-figure-canvas';
-  canvas.innerHTML = sanitizeSvg(svgMarkup);
+  canvas.innerHTML = clean;
   fig.append(canvas);
-  if (caption.trim()) {
+
+  const niceCap = cleanFigureCaption(caption);
+  if (niceCap) {
     const cap = document.createElement('figcaption');
     cap.className = 'md-figure-cap';
-    cap.textContent = caption.trim();
+    cap.textContent = niceCap;
     fig.append(cap);
   }
+
+  const ctx = meta?.ctx;
+  if (ctx?.interactive && ctx.onFigureAction) {
+    const rawKind = meta?.rawKind ?? 'placeholder';
+    const desc = (meta?.desc || caption || '').trim();
+    const busyKey = `${rawKind}:${desc}`;
+    const isBusy = Boolean(ctx.generatingKey && ctx.generatingKey === busyKey);
+    const bar = document.createElement('div');
+    bar.className = 'md-figure-actions';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Actions sur le schéma');
+
+    if (isFallback) {
+      bar.append(
+        makeActionBtn(
+          isBusy ? 'Génération…' : 'Générer le schéma',
+          () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
+          { primary: true, disabled: isBusy, title: 'Générer un schéma vectoriel SVG propre via Gemini' },
+        ),
+        makeActionBtn(
+          ctx.hasSource ? 'Découper l’original' : 'Importer mon schéma',
+          () => ctx.onFigureAction?.({ kind: 'crop', caption: caption.trim(), desc, rawKind }),
+          { disabled: isBusy, title: ctx.hasSource ? 'Découper directement le schéma dans la page source' : 'Importer une image de ton schéma' },
+        ),
+      );
+      fig.append(bar);
+    } else if (rawKind === 'svg') {
+      bar.append(
+        makeActionBtn(
+          ctx.hasSource ? 'Ajouter mon schéma' : 'Importer mon schéma',
+          () => ctx.onFigureAction?.({ kind: 'crop', caption: caption.trim(), desc, rawKind }),
+          { disabled: isBusy, title: 'Ajouter ton schéma original pour pouvoir basculer entre les deux' },
+        ),
+        makeActionBtn(
+          isBusy ? 'Régénération…' : 'Régénérer',
+          () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
+          { disabled: isBusy, title: 'Demander à Gemini une nouvelle version SVG de ce schéma' },
+        ),
+      );
+      fig.append(bar);
+    }
+  }
+
+  return fig;
+}
+
+/** Construit un élément `<figure>` supportant le choix entre le schéma original (scan/image) et le SVG généré. */
+export function buildDualFigureEl(
+  block: ParsedFigureBlock,
+  blockIndex: number,
+  ctx?: FigureRenderContext,
+): HTMLElement {
+  const fig = document.createElement('figure');
+  fig.className = 'md-figure';
+  fig.dataset.figureKind = 'block';
+  fig.dataset.figureBlockIndex = String(blockIndex);
+
+  const safeOrig = isSafeRasterDataUrl(block.original) ? block.original : undefined;
+  const fallbackDesc = block.caption || 'Schéma du cours';
+  const cleanSvg = block.svg ? sanitizeSvg(block.svg) : '';
+  const hasBoth = Boolean(safeOrig && cleanSvg);
+
+  const canvas = document.createElement('div');
+  canvas.className = 'md-figure-canvas';
+
+  const paintChoice = (choice: FigureChoice) => {
+    fig.dataset.figureActive = choice;
+    canvas.innerHTML = '';
+    if (choice === 'original' && safeOrig) {
+      const img = document.createElement('img');
+      img.src = safeOrig;
+      img.alt = block.caption || 'Schéma original du cours';
+      img.className = 'md-figure-img';
+      canvas.append(img);
+    } else if (cleanSvg) {
+      canvas.innerHTML = cleanSvg;
+    } else {
+      canvas.innerHTML = sanitizeSvg(descriptionToFigureSvg(fallbackDesc));
+    }
+  };
+
+  paintChoice(block.active);
+  fig.append(canvas);
+
+  const niceCap = cleanFigureCaption(block.caption);
+  if (niceCap) {
+    const cap = document.createElement('figcaption');
+    cap.className = 'md-figure-cap';
+    cap.textContent = niceCap;
+    fig.append(cap);
+  }
+
+  const showControls = ctx?.interactive !== false;
+  if (showControls && (hasBoth || ctx?.onFigureAction)) {
+    const bar = document.createElement('div');
+    bar.className = 'md-figure-actions';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Choix du schéma');
+
+    if (hasBoth) {
+      const toggle = document.createElement('div');
+      toggle.className = 'md-figure-toggle';
+      const origBtn = makeActionBtn(
+        'Mon schéma',
+        () => {
+          paintChoice('original');
+          origBtn.classList.add('is-active');
+          origBtn.setAttribute('aria-pressed', 'true');
+          genBtn.classList.remove('is-active');
+          genBtn.setAttribute('aria-pressed', 'false');
+          ctx?.onFigureAction?.({
+            kind: 'switch',
+            choice: 'original',
+            caption: block.caption,
+            desc: fallbackDesc,
+            blockIndex,
+          });
+        },
+        { pressed: block.active === 'original', title: 'Afficher ton schéma original découpé' },
+      );
+      const genBtn = makeActionBtn(
+        'Schéma généré',
+        () => {
+          paintChoice('svg');
+          genBtn.classList.add('is-active');
+          genBtn.setAttribute('aria-pressed', 'true');
+          origBtn.classList.remove('is-active');
+          origBtn.setAttribute('aria-pressed', 'false');
+          ctx?.onFigureAction?.({
+            kind: 'switch',
+            choice: 'svg',
+            caption: block.caption,
+            desc: fallbackDesc,
+            blockIndex,
+          });
+        },
+        { pressed: block.active === 'svg', title: 'Afficher le schéma vectoriel généré' },
+      );
+      toggle.append(origBtn, genBtn);
+      bar.append(toggle);
+    }
+
+    if (ctx?.onFigureAction) {
+      const isBusy = ctx.generatingKey === `block:${blockIndex}`;
+      bar.append(
+        makeActionBtn(
+          isBusy ? 'Génération…' : cleanSvg ? 'Régénérer SVG' : 'Générer en SVG',
+          () => ctx.onFigureAction?.({ kind: 'generate', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
+          { primary: !cleanSvg, disabled: isBusy },
+        ),
+        makeActionBtn(
+          safeOrig ? 'Recadrer' : ctx.hasSource ? 'Découper l’original' : 'Importer mon schéma',
+          () => ctx.onFigureAction?.({ kind: 'crop', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
+          { disabled: isBusy },
+        ),
+      );
+    }
+
+    fig.append(bar);
+  }
+
   return fig;
 }
