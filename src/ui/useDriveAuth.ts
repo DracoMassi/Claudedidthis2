@@ -1,6 +1,6 @@
 import type { User } from 'firebase/auth';
 import { useCallback, useEffect, useState } from 'react';
-import { clearDriveToken, getAccessToken, getDriveUser, googleSignIn, initDriveAuth, logoutDrive } from '../lib/drive/auth';
+import { clearDriveToken, formatGoogleAuthError, getAccessToken, getDriveUser, googleSignIn, initDriveAuth, logoutDrive } from '../lib/drive/auth';
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -60,14 +60,7 @@ export function useDriveAuth(): DriveAuthState {
       notify();
       return res?.accessToken ?? null;
     } catch (e) {
-      const code = (e as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Connexion annulée.');
-      } else if (code === 'auth/popup-blocked') {
-        setError('La fenêtre de connexion Google a été bloquée par le navigateur.');
-      } else {
-        setError("Impossible de se connecter à Google Drive. Réessayer.");
-      }
+      setError(formatGoogleAuthError(e, 'Google Drive'));
       return null;
     } finally {
       setBusy(false);

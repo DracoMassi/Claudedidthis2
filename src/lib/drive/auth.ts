@@ -18,8 +18,37 @@ function ensureAuth(): Auth {
 
 function makeProvider(): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
   for (const scope of SCOPES) provider.addScope(scope);
   return provider;
+}
+
+/** Traduit précisément les erreurs Firebase Auth en français avec action concrète. */
+export function formatGoogleAuthError(e: unknown, label = 'Google'): string {
+  const code = (e as { code?: string })?.code ?? '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  console.error(`[Auth ${label}]`, code || e);
+  switch (code) {
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Connexion annulée (la fenêtre Google a été fermée).';
+    case 'auth/popup-blocked':
+      return 'La fenêtre Google a été bloquée par ton navigateur. Autorise les fenêtres pop-up pour ce site (surtout sur Safari/iPad) puis réessaie.';
+    case 'auth/unauthorized-domain':
+      return `Le domaine « ${host || 'actuel'} » n’est pas autorisé dans Firebase Auth. Ajoute-le dans Firebase Console → Authentication → Paramètres → Domaines autorisés.`;
+    case 'auth/operation-not-allowed':
+      return 'La connexion Google n’est pas activée dans la console Firebase de ce projet.';
+    case 'auth/network-request-failed':
+      return 'Erreur réseau vers Google/Firebase. Vérifie ta connexion Internet ou un éventuel bloqueur de publicités / VPN.';
+    case 'auth/web-storage-unsupported':
+      return 'Le stockage du navigateur est bloqué (navigation privée stricte ou cookies désactivés).';
+    case 'auth/internal-error':
+      return 'Erreur interne de connexion Google. Vérifie tes bloqueurs de scripts, autorise les pop-ups ou vérifie que le domaine est autorisé dans Firebase.';
+    default:
+      return code
+        ? `Impossible de se connecter à ${label} (${code}).`
+        : `Impossible de se connecter à ${label}. Réessaie.`;
+  }
 }
 
 /** Connexion Google simple (sans demander l'accès Drive) pour le compte unifié & la synchro Firestore. */
@@ -28,6 +57,7 @@ export async function signInGoogleAccount(): Promise<User> {
   isSigningIn = true;
   try {
     const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
     const result = await signInWithPopup(a, provider);
     cachedUser = result.user;
     return result.user;

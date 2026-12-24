@@ -324,7 +324,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .md-preview li { margin: 3px 0; }
 .md-preview hr { border: 0; border-top: 1px solid var(--hair); margin: 20px 0; }
 .md-preview a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
-.md-preview code { font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; padding: 1px 6px; border-radius: 6px; background: var(--tint); }
+.md-preview code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.88em; padding: 1px 6px; border-radius: 6px; background: var(--tint); }
 .md-preview pre { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--card)); border: 1px solid var(--hair); overflow-x: auto; font-size: 14px; line-height: 1.5; }
 .md-preview pre code { padding: 0; background: transparent; font-size: inherit; }
 .md-preview .md-math-block { margin: 12px 0; overflow-x: auto; }
@@ -485,7 +485,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   --warn: #8a5300;
   --pdf-font-body: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
   --pdf-font-head: 'IBM Plex Sans', 'Inter Variable', system-ui, -apple-system, sans-serif;
-  --pdf-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --pdf-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-family: var(--pdf-font-body);
 }
 .cours-pdf-page[data-pdf-theme="serif"],
@@ -764,7 +764,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   width: 100%; min-height: 380px; padding: 14px; resize: vertical;
   border-radius: var(--r-field); border: 1.5px solid var(--sep);
   background: color-mix(in srgb, var(--page-bg) 35%, var(--card));
-  color: var(--text); font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 14px; line-height: 1.55;
 }
 .cours-live-pane { position: sticky; top: 16px; display: grid; gap: 12px; max-height: calc(100vh - 32px); overflow: auto; }
@@ -1640,7 +1640,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   border: 1px solid var(--sep);
   background: var(--card);
   color: var(--muted);
-  font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -2079,7 +2079,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   padding: 10px 12px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.06);
-  font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.84em;
   line-height: 1.45;
   overflow-x: auto;
@@ -3080,7 +3080,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   border-radius: 12px;
   background: color-mix(in srgb, var(--text) 5%, var(--page-bg));
   border: 1px solid var(--hair);
-  font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   line-height: 1.4;
   animation: surface-in 260ms var(--ease-precision) both;

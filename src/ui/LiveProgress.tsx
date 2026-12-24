@@ -98,9 +98,9 @@ export default function LiveProgress({ job, onResume, onCancel }: { job: Job; on
       )}
 
       <small className="liveprog-time" aria-hidden="true">
-        {job.step > 0 ? `${unit} ${job.step} sur ${job.steps} · ` : ''}étape en cours depuis {fmt(since)} · total {fmt(totalSec)}
-        {waiting ? ` · reprise dans ${fmt(left)}` : ''}
-        {!waiting && job.kind !== 'remote' && since >= 45 ? ' · Gemini met du temps à répondre, la requête est toujours en cours' : ''}
+        {job.step > 0 ? `${unit} ${job.step} sur ${job.steps}, ` : ''}étape en cours depuis {fmt(since)}, total {fmt(totalSec)}
+        {waiting ? ` — reprise dans ${fmt(left)}` : ''}
+        {!waiting && job.kind !== 'remote' && since >= 45 ? ' — Gemini met du temps à répondre, la requête est toujours en cours' : ''}
       </small>
 
       {waiting && (onResume || onCancel) && (

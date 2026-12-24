@@ -20,7 +20,7 @@ export default function OfflineIndicator() {
   if (online) return null;
   return (
     <div className="offline-pill" role="status" aria-live="polite">
-      Hors ligne · Tes fiches locales et tes flashcards restent accessibles
+      Hors ligne — Tes fiches locales et tes flashcards restent accessibles
     </div>
   );
 }

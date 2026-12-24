@@ -98,7 +98,7 @@ export default function OnboardingCard({
             {isSignedIn ? (
               <div className="muted" style={{ fontSize: 14 }}>
                 Connecté en tant que <b>{account?.user?.displayName || account?.user?.email}</b>
-                {' · '}
+                {' — '}
                 <span>
                   {account?.syncState === 'syncing'
                     ? 'Synchronisation…'

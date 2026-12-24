@@ -34,7 +34,7 @@ export default function JobBar({ entree, onGo }: { entree: Entree; onGo: (e: Ent
         return (
           <Notice key={j.kind} kind={j.outcome === 'ok' ? 'ok' : 'error'}
             action={<span className="jobacts"><button className="btn" onClick={() => onGo(tabOfJob(j))}>Ouvrir</button><button onClick={() => dismissJob(j.kind)}>Fermer</button></span>}>
-            <b>{label}</b> · {j.message}
+            <b>{label}</b> — {j.message}
           </Notice>
         );
       })}

@@ -3,13 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; font-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' https://gen-lang-client-0745402665.firebaseapp.com https://accounts.google.com; connect-src 'self' data: blob: https://api.github.com https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com https://firestore.googleapis.com wss://firestore.googleapis.com https://firebaseinstallations.googleapis.com" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; font-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' https://gen-lang-client-0745402665.firebaseapp.com https://accounts.google.com; connect-src 'self' data: blob: https://api.github.com https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com https://firestore.googleapis.com wss://firestore.googleapis.com https://firebaseinstallations.googleapis.com" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Séquentia" />
-    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <meta name="theme-color" content="#DD0033" />
     <meta name="description" content="Fiches de révision, cours Markdown et flashcards Anki hors ligne sur tous tes appareils." />
     <meta property="og:title" content="Séquentia" />
@@ -17,7 +17,30 @@
     <title>Séquentia</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <header>
+        <a href="#accueil" aria-label="Séquentia, retour en haut">Séquentia</a>
+        <nav aria-label="Navigation principale">
+          <a href="#generer">Générer</a>
+          <a href="#relire">Relire</a>
+          <a href="#bibliotheque">Bibliothèque</a>
+          <a href="#kholles">Khôlles et TD</a>
+          <a href="#cours">Cours</a>
+          <a href="#reglages">Réglages</a>
+        </nav>
+      </header>
+      <main id="accueil">
+        <h1>Séquentia</h1>
+        <p>Fiches de révision, cours Markdown, scans PDF et flashcards Anki hors ligne sur ordinateur et iPad.</p>
+        <section aria-labelledby="sec-outils">
+          <h2 id="sec-outils">Espace de révision</h2>
+          <p>Transforme tes PDF et photos en cours structurés, génère des fiches vérifiées, relis tes blocs et exporte en A4.</p>
+        </section>
+      </main>
+      <footer>
+        <p>Séquentia, outil de révision scientifique hors ligne et synchronisé.</p>
+      </footer>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

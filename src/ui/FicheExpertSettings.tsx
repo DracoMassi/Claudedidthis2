@@ -185,7 +185,7 @@ export default function FicheExpertSettings() {
 
   return (
     <div className="card">
-      <Section title="Studio Expert · Mise en page, espacements et logo" hint="Contrôle total sur la géométrie des fiches : colonnes, marges, densité, blocs, formules et identité visuelle.">
+      <Section title="Studio Expert : mise en page, espacements et logo" hint="Contrôle total sur la géométrie des fiches : colonnes, marges, densité, blocs, formules et identité visuelle.">
         <div className="expert-studio-grid">
           <div className="expert-controls">
             <h3 className="expert-subhead">1. Profils complets</h3>

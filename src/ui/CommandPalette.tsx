@@ -135,7 +135,7 @@ export default function CommandPalette({
         id: `doc-${d.path}`,
         group: 'Documents',
         label: itemDisplayTitle(d),
-        meta: `${d.kind === 'cours' ? 'Cours' : 'Fiche'} · ${d.matiere}`,
+        meta: `${d.kind === 'cours' ? 'Cours' : 'Fiche'} — ${d.matiere}`,
         kind: 'doc',
         onSelect: () => { onOpenDoc(d); onClose(); },
       });

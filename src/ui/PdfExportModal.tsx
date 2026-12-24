@@ -196,14 +196,14 @@ export default function PdfExportModal({
         });
         onExported?.(res.report);
         if (!res.bytes) {
-          setStatus({ kind: 'error', text: res.report.problems.join(' · ') || 'L’export PDF a échoué.' });
+          setStatus({ kind: 'error', text: res.report.problems.join(', ') || 'L’export PDF a échoué.' });
           return;
         }
         const suffix = `${maskForPrint ? '-vierge' : ''}${ecoInk ? '-eco' : ''}`;
         triggerDownload(res.bytes, `${slugify(target.title)}${suffix}.pdf`);
         setStatus({
           kind: 'ok',
-          text: `PDF prêt (${res.report.pages} page${res.report.pages > 1 ? 's' : ''} · ${formatFileSize(res.report.bytes)}).`,
+          text: `PDF prêt (${res.report.pages} page${res.report.pages > 1 ? 's' : ''}, ${formatFileSize(res.report.bytes)}).`,
         });
       } else {
         const format = target.fiche.meta.format ?? 'fiche';
@@ -212,13 +212,13 @@ export default function PdfExportModal({
         );
         onExported?.(res.report);
         if (!res.bytes) {
-          setStatus({ kind: 'error', text: res.report.problems.join(' · ') || 'L’export PDF a échoué.' });
+          setStatus({ kind: 'error', text: res.report.problems.join(', ') || 'L’export PDF a échoué.' });
           return;
         }
         triggerDownload(res.bytes, `${slugify(target.fiche.meta.titre)}${ecoInk ? '-eco' : ''}.pdf`);
         setStatus({
           kind: 'ok',
-          text: `PDF prêt (${res.report.pages} page${res.report.pages > 1 ? 's' : ''} · ${formatFileSize(res.report.bytes)}).`,
+          text: `PDF prêt (${res.report.pages} page${res.report.pages > 1 ? 's' : ''}, ${formatFileSize(res.report.bytes)}).`,
         });
       }
     } catch {
@@ -264,11 +264,11 @@ export default function PdfExportModal({
       <div className="pdf-export-modal">
         <div className="pdf-export-head">
           <div className="pdf-export-head-title">
-            <b>Exporter en PDF · {docTitle}</b>
+            <b>Exporter en PDF — {docTitle}</b>
             <small>
               {previewBusy
                 ? 'Mise en page A4…'
-                : `${pageCount} page${pageCount > 1 ? 's' : ''} ${target.kind === 'fiche' ? 'de fiche' : 'A4'} · aperçu fidèle`}
+                : `${pageCount} page${pageCount > 1 ? 's' : ''} ${target.kind === 'fiche' ? 'de fiche' : 'A4'}, aperçu fidèle`}
             </small>
           </div>
           <button type="button" className="btn ghost" disabled={exportBusy} onClick={onClose}>
@@ -428,7 +428,7 @@ export default function PdfExportModal({
           <div className="pdf-export-stage-wrap">
             <div className="pdf-export-pager">
               <span className="muted">
-                Aperçu {ecoInk ? 'éco-encre N&B' : 'couleur'} · zoom {Math.round(zoomScale * 100)} %
+                Aperçu {ecoInk ? 'éco-encre N&B' : 'couleur'} — zoom {Math.round(zoomScale * 100)} %
               </span>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button

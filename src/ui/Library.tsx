@@ -308,7 +308,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           titre: res.fiche.meta.titre,
           format: res.fiche.meta.format ?? 'fiche',
         });
-        setDriveOk(`Fiche reclassée : ${res.fiche.meta.matiere} · ${res.fiche.meta.niveau}`);
+        setDriveOk(`Fiche reclassée : ${res.fiche.meta.matiere}, ${res.fiche.meta.niveau}`);
       } else if (sel.kind === 'cours' && cours) {
         const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
         const nextMeta = {
@@ -335,7 +335,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
           path: savedPath,
           ...(sel.json ? { json: `corpus/cours-json/${nextMeta.matiere}/${nextSlug}.json` } : {}),
         });
-        setDriveOk(`Cours reclassé : ${nextMeta.matiere} · ${nextMeta.niveau}`);
+        setDriveOk(`Cours reclassé : ${nextMeta.matiere}, ${nextMeta.niveau}`);
       }
       setReclassOpen(false);
       reloadIndex();
@@ -362,7 +362,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       task: r.task,
       taskLabel: r.taskLabel,
       reason: r.reason,
-      onEvent: (e) => setCoursLayoutNote(`${r.taskLabel} · ${e.message}`),
+      onEvent: (e) => setCoursLayoutNote(`${r.taskLabel} — ${e.message}`),
     };
   };
 
@@ -1071,7 +1071,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                         <span>{i.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
                         {i.statut === 'verifie' && (
                           <>
-                            <span aria-hidden="true">·</span>
+                            <span aria-hidden="true">—</span>
                             <span className="lib-meta-ok">
                               <CheckCircle weight="fill" size={13} aria-hidden="true" />
                               <span>{i.kind === 'cours' ? 'Validé' : 'Validée'}</span>
@@ -1080,7 +1080,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                         )}
                         {i.statut === 'a_verifier' && (
                           <>
-                            <span aria-hidden="true">·</span>
+                            <span aria-hidden="true">—</span>
                             <span className="lib-meta-warn">
                               <Warning weight="fill" size={13} aria-hidden="true" />
                               <span>À vérifier</span>
@@ -1108,9 +1108,9 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                 <h2 className="h2" style={{ margin: 0 }}>{selectedTitle}</h2>
                 <p className="lib-doc-meta">
                   <span>{fiche?.meta.matiere ?? coursMeta?.matiere ?? sel.matiere}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true">—</span>
                   <span>{fiche?.meta.niveau ?? coursMeta?.niveau ?? 'cpge'}</span>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true">—</span>
                   <span>{sel.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
                 </p>
               </div>
@@ -1406,7 +1406,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
             {report && (
               <div className="report" role="status">
                 <StatusBadge state={report.ok ? 'ok' : 'failed'}>
-                  {report.ok ? `PDF créé · ${report.pages} page${report.pages > 1 ? 's' : ''} · ${Math.round(report.bytes / 1024)} Ko · aucune page vide` : 'PDF non créé'}
+                  {report.ok ? `PDF créé (${report.pages} page${report.pages > 1 ? 's' : ''}, ${Math.round(report.bytes / 1024)} Ko, aucune page vide)` : 'PDF non créé'}
                 </StatusBadge>
                 {report.problems.map((p, i) => <span key={i}>{p}</span>)}
               </div>

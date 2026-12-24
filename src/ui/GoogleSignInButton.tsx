@@ -25,7 +25,7 @@ export default function GoogleSignInButton({ drive, compact = false }: Props) {
               <div className="drive-user-text">
                 <b>{user.displayName || 'Compte Google'}</b>
                 {!compact && user.email && <small>{user.email}</small>}
-                <small className="drive-ok">Compte Google connecté · Drive &amp; coffre prêts</small>
+                <small className="drive-ok">Compte Google connecté — Drive et coffre prêts</small>
               </div>
             </div>
             <button type="button" className="btn ghost" disabled={busy} onClick={() => void signOut()}>

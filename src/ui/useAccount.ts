@@ -1,6 +1,6 @@
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { logoutDrive, signInGoogleAccount } from '../lib/drive/auth';
+import { formatGoogleAuthError, logoutDrive, signInGoogleAccount } from '../lib/drive/auth';
 import { getFirebaseAuth, testConnection } from '../lib/firebase/client';
 import {
   notifyCloudDraftDeleted,
@@ -165,14 +165,7 @@ export function useAccount(db: Db | null, onSynced?: () => void): AccountState {
       const u = await signInGoogleAccount();
       return u;
     } catch (e) {
-      const code = (e as { code?: string })?.code ?? '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Connexion annulée.');
-      } else if (code === 'auth/popup-blocked') {
-        setError('La fenêtre Google a été bloquée par le navigateur.');
-      } else {
-        setError('Impossible de se connecter à Google. Réessaie.');
-      }
+      setError(formatGoogleAuthError(e, 'Google'));
       return null;
     } finally {
       setBusy(false);

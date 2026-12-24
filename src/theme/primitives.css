@@ -1136,7 +1136,7 @@ button:hover > .menu-caret {
 /* Conserve le caractère éditorial de la marque et la police à chasse fixe du code */
 .app .md-preview code,
 .app .cours-md-editor {
-  font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /* Barre d'action principale (.actionbar) : zéro fond gris inutile, bouton principal carré et net */
