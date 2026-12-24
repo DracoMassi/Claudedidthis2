@@ -2,13 +2,14 @@ import { BlockedError, NetworkError, RateLimitError, TruncatedError } from '../e
 import { fromBase64, toBase64 } from '../bytes';
 import type { Db } from '../storage/db';
 import { splitPdf, type Lot } from './chunk';
-import type { LotCheck } from './verify';
+import { normalizeSinglePageMarker } from './transcribe';
+import { checkPageMarkers, findEmptyPages, splitByPage, type LotCheck } from './verify';
 
 type StoredLot = { index: number; fromPage: number; toPage: number; mime?: string; b64: string };
 export type LotStatus = {
   state: 'pending' | 'ok' | 'suspect' | 'failed';
   coverage?: number; missing?: number[]; notes?: string[];
-  /** Le lot a été redécoupé page par page après une réponse tronquée. */
+  /** Le lot a été redécoupé page par page après une réponse tronquée ou des pages manquantes/vides/décalées. */
   split?: boolean;
 };
 export type LotInfo = LotStatus & { index: number; fromPage: number; toPage: number };
@@ -29,6 +30,7 @@ const INDEX = 'import:index';
 
 const isPdf = (l: { mime?: string }) => !l.mime || l.mime.includes('pdf');
 const placeholder = (l: StoredLot) => `<!-- page ${l.fromPage} -->\n[lot non transcrit : pages ${l.fromPage} à ${l.toPage}]`;
+const singlePagePlaceholder = (p: number) => `<!-- page ${p} -->\n[page ${p} non transcrite]`;
 
 /** File d'import reprenable : la progression, les lots et le verdict de chaque lot sont enregistrés après chaque lot. */
 export class ImportQueue {
@@ -57,6 +59,41 @@ export class ImportQueue {
 
   private toLot(s: StoredLot): Lot { return { index: s.index, fromPage: s.fromPage, toPage: s.toPage, mime: s.mime, data: fromBase64(s.b64) }; }
 
+  /** Transcrit un lot page par page en isolant chaque échec (quota/réseau remontent toujours). */
+  private async transcribePagesIndividually(
+    lot: Lot,
+    keepByPage?: Map<number, string>,
+  ): Promise<{ md: string; failedPages: number[]; okCount: number }> {
+    const buf = lot.data.buffer.slice(lot.data.byteOffset, lot.data.byteOffset + lot.data.byteLength) as ArrayBuffer;
+    const singles = await splitPdf(buf, 1);
+    const parts: string[] = [];
+    const failedPages: number[] = [];
+    let okCount = 0;
+
+    for (const p of singles) {
+      const pageNum = lot.fromPage + p.fromPage - 1;
+      const existing = keepByPage?.get(pageNum);
+      if (existing !== undefined) {
+        parts.push(normalizeSinglePageMarker(existing, pageNum));
+        okCount++;
+        continue;
+      }
+      try {
+        const raw = await this.transcribe({ ...p, index: lot.index, fromPage: pageNum, toPage: pageNum });
+        parts.push(normalizeSinglePageMarker(raw, pageNum));
+        okCount++;
+      } catch (e) {
+        if (e instanceof TruncatedError || e instanceof BlockedError) {
+          failedPages.push(pageNum);
+          parts.push(singlePagePlaceholder(pageNum));
+          continue;
+        }
+        throw e;
+      }
+    }
+    return { md: parts.join('\n\n'), failedPages, okCount };
+  }
+
   /** Transcrit un lot, le contrôle, et enregistre résultat + verdict. Quota ou réseau : l'erreur remonte. */
   private async process(st: State, i: number): Promise<void> {
     const s = st.lots[i];
@@ -64,18 +101,17 @@ export class ImportQueue {
     st.status ??= [];
     let md: string;
     let split = false;
+    let failedPages: number[] = [];
     try {
       try {
         md = await this.transcribe(lot);
       } catch (e) {
         // Réponse coupée : on retranscrit page par page plutôt que d'accepter un texte incomplet.
         if (!(e instanceof TruncatedError) || lot.toPage <= lot.fromPage || !isPdf(lot)) throw e;
-        const buf = lot.data.buffer.slice(lot.data.byteOffset, lot.data.byteOffset + lot.data.byteLength) as ArrayBuffer;
-        const parts: string[] = [];
-        for (const p of await splitPdf(buf, 1)) {
-          parts.push(await this.transcribe({ ...p, index: lot.index, fromPage: lot.fromPage + p.fromPage - 1, toPage: lot.fromPage + p.toPage - 1 }));
-        }
-        md = parts.join('\n\n');
+        const rec = await this.transcribePagesIndividually(lot);
+        if (rec.okCount === 0) throw e;
+        md = rec.md;
+        failedPages = rec.failedPages;
         split = true;
       }
     } catch (e) {
@@ -86,12 +122,62 @@ export class ImportQueue {
       }
       throw e;
     }
+
+    if (lot.fromPage === lot.toPage && md.trim()) {
+      md = normalizeSinglePageMarker(md, lot.fromPage);
+    }
+
     let chk: LotCheck = { state: 'ok', missing: [], weak: [], notes: [] };
     if (this.verify) {
       try { chk = await this.verify(lot, md); } catch { chk = { state: 'ok', missing: [], weak: [], notes: ['Contrôle automatique impossible'] }; }
     }
+
+    // Reprise automatique page par page si un lot PDF multi-pages a sauté, vidé ou décalé des pages.
+    if (!split && lot.toPage > lot.fromPage && isPdf(lot)) {
+      const markers = checkPageMarkers(md, lot);
+      const emptyPages = chk.empty ?? findEmptyPages(md, lot);
+      const hasShiftedNumbering = markers.unexpected.length > 0 || markers.duplicated.length > 0 || !markers.ordered;
+      const needsRecovery = hasShiftedNumbering || markers.missing.length > 0 || emptyPages.length > 0;
+      if (needsRecovery) {
+        let keepByPage: Map<number, string> | undefined;
+        if (!hasShiftedNumbering) {
+          const badSet = new Set([...markers.missing, ...emptyPages]);
+          const byPage = splitByPage(md);
+          keepByPage = new Map();
+          for (let p = lot.fromPage; p <= lot.toPage; p++) {
+            const seg = byPage.get(p);
+            if (!badSet.has(p) && seg !== undefined) keepByPage.set(p, seg);
+          }
+        }
+        try {
+          const rec = await this.transcribePagesIndividually(lot, keepByPage);
+          if (rec.okCount > 0) {
+            md = rec.md;
+            failedPages = rec.failedPages;
+            split = true;
+            if (this.verify) {
+              try { chk = await this.verify(lot, md); } catch { /* conserve le dernier contrôle */ }
+            }
+          }
+        } catch (e) {
+          if (e instanceof RateLimitError || e instanceof NetworkError) throw e;
+          // Si le fichier n'est pas découpable (ex. PDF invalide), on conserve le résultat initial marqué suspect.
+        }
+      }
+    }
+
+    const extraNotes = failedPages.length
+      ? [`Page ${failedPages.join(', ')} non transcrite après découpage automatique`]
+      : [];
+    const finalState: LotStatus['state'] = failedPages.length ? 'suspect' : chk.state;
     st.results[i] = md;
-    st.status[i] = { state: chk.state, coverage: chk.coverage, missing: chk.missing, notes: chk.notes, ...(split ? { split: true } : {}) };
+    st.status[i] = {
+      state: finalState,
+      coverage: chk.coverage,
+      missing: chk.missing,
+      notes: [...(chk.notes ?? []), ...extraNotes],
+      ...(split ? { split: true } : {}),
+    };
   }
 
   /** Traite les lots restants. Quota ou réseau : s'arrête avec 'paused' sans perdre ce qui est fait. */

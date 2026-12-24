@@ -274,7 +274,7 @@ export default function Cours({
       const images = arr.filter((f) => f.type.startsWith('image/'));
       for (const f of arr.filter((x) => x.type === 'application/pdf' || x.name.toLowerCase().endsWith('.pdf'))) {
         const buf = await f.arrayBuffer();
-        const l = await splitPdf(buf, s.lotPages);
+        const l = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
         const id = `${slugify(f.name.replace(/\.pdf$/i, ''))}-${Date.now().toString(36)}`;
         await q.enqueue(id, l);
         await db.put(`import-meta:${id}`, { ...meta, chapitre: meta.chapitre || f.name.replace(/\.pdf$/i, ''), source: `${f.name} (p. 1-${l[l.length - 1].toPage})` });

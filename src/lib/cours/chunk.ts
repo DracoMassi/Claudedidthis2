@@ -2,18 +2,38 @@ import { PDFDocument } from 'pdf-lib';
 
 export type Lot = { index: number; fromPage: number; toPage: number; data: Uint8Array; mime?: string };
 
-/** Découpe un PDF en lots de `pagesPerLot` pages (le dernier peut être plus court) ; pages numérotées à partir de 1. */
-export async function splitPdf(data: ArrayBuffer, pagesPerLot: number): Promise<Lot[]> {
+export type SplitPdfOptions = {
+  /** Taille maximale cible d'un lot PDF en octets (ex. 8 Mo pour éviter les dépassements payload/timeout sur les gros scans). */
+  maxLotBytes?: number;
+};
+
+/**
+ * Découpe un PDF en lots d'au plus `pagesPerLot` pages (le dernier peut être plus court) ; pages numérotées à partir de 1.
+ * Si `opts.maxLotBytes` est renseigné et qu'un lot le dépasse, réduit automatiquement le nombre de pages de ce lot.
+ */
+export async function splitPdf(data: ArrayBuffer, pagesPerLot: number, opts?: SplitPdfOptions): Promise<Lot[]> {
   if (!Number.isInteger(pagesPerLot) || pagesPerLot < 1) throw new Error('pagesPerLot doit être un entier au moins égal à 1');
   const src = await PDFDocument.load(data);
   const n = src.getPageCount();
+  const maxBytes = opts?.maxLotBytes && opts.maxLotBytes > 0 ? opts.maxLotBytes : Infinity;
   const lots: Lot[] = [];
-  for (let from = 0, index = 0; from < n; from += pagesPerLot, index++) {
-    const to = Math.min(from + pagesPerLot, n);
-    const doc = await PDFDocument.create();
-    const pages = await doc.copyPages(src, Array.from({ length: to - from }, (_, k) => from + k));
-    pages.forEach((p) => doc.addPage(p));
-    lots.push({ index, fromPage: from + 1, toPage: to, data: await doc.save() });
+
+  let from = 0;
+  let index = 0;
+  while (from < n) {
+    let take = Math.min(pagesPerLot, n - from);
+    let bytes: Uint8Array;
+    while (true) {
+      const doc = await PDFDocument.create();
+      const pages = await doc.copyPages(src, Array.from({ length: take }, (_, k) => from + k));
+      pages.forEach((p) => doc.addPage(p));
+      bytes = await doc.save();
+      if (take <= 1 || bytes.byteLength <= maxBytes) break;
+      take = Math.max(1, Math.floor(take * (maxBytes / bytes.byteLength)));
+    }
+    lots.push({ index, fromPage: from + 1, toPage: from + take, data: bytes });
+    from += take;
+    index++;
   }
   return lots;
 }

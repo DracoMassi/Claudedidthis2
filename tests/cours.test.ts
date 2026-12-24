@@ -43,8 +43,8 @@ import {
   splitCoursIntoChunks,
 } from '../src/lib/cours/repair';
 import { saveCours } from '../src/lib/cours/save';
-import { transcribeLot, transcriptionPrompt, transcribeWithGemini } from '../src/lib/cours/transcribe';
-import { checkPageMarkers, coverage, splitByPage, verifyLot } from '../src/lib/cours/verify';
+import { normalizeSinglePageMarker, transcribeLot, transcriptionContextSignature, transcriptionPrompt, transcribeWithGemini } from '../src/lib/cours/transcribe';
+import { checkPageMarkers, coverage, findEmptyPages, splitByPage, verifyLot } from '../src/lib/cours/verify';
 import {
   buildWikipediaLinkPrompt,
   enrichCoursWikipediaWithGemini,
@@ -1172,6 +1172,92 @@ describe('saveCours, cours JSON & loadSources', () => {
       const joinedSent = seenChunks.join('\n');
       expect(joinedSent.match(/^## III\. Nombres premiers$/gm)).toHaveLength(1);
       expect(detectDuplicateSections(repaired)).toEqual([]);
+    }
+  });
+
+  it('empêche le saut/décalage des pages 6–10 : mapping explicite, détection de pages vides, reprise page par page et plafond 8 Mo', async () => {
+    // 1. Prompt explicite pour les lots extraits (ex. pages 6 à 10) et pour les pages isolées
+    const pMulti = transcriptionPrompt(lot(1));
+    expect(pMulti).toContain('page 1 du fichier = <!-- page 6 -->');
+    expect(pMulti).toContain('page 5 du fichier = <!-- page 10 -->');
+    expect(pMulti).toContain('ne recommence JAMAIS à <!-- page 1 -->');
+
+    const pSingle = transcriptionPrompt({ index: 1, fromPage: 7, toPage: 7, data: new Uint8Array([1]) });
+    expect(pSingle).toContain('UNIQUEMENT la page 7');
+
+    // 2. Normalisation déterministe d'un marqueur de page unique (corrige <!-- page 1 --> renvoyé à la place de 7)
+    expect(normalizeSinglePageMarker('<!-- page 1 -->\n## IV. Divisibilité', 7)).toBe('<!-- page 7 -->\n## IV. Divisibilité');
+    expect(await transcribeLot({ index: 1, fromPage: 8, toPage: 8, data: new Uint8Array([1]) }, { llm: async () => '<!-- page 3 -->\nPreuve.' })).toBe('<!-- page 8 -->\nPreuve.');
+
+    // 3. findEmptyPages & verifyLot détectent les pages vides même sans couche texte (scan)
+    const emptyLotMd = '<!-- page 6 -->\n<!-- page 7 -->\n<!-- page 8 -->\nContenu réel suffisant pour la page 8.';
+    expect(findEmptyPages(emptyLotMd, { fromPage: 6, toPage: 8 })).toEqual([6, 7]);
+    const chkEmpty = await verifyLot({ index: 1, fromPage: 6, toPage: 8, data: new Uint8Array([1]) }, emptyLotMd, { extractText: async () => null });
+    expect(chkEmpty.state).toBe('suspect');
+    expect(chkEmpty.empty).toEqual([6, 7]);
+
+    // 4. Reprise automatique page par page sur pages vides (ne relance que les pages vides)
+    const pdf3 = await splitPdf(await pdfDe(3), 3);
+    const shiftedLot: Lot = { ...pdf3[0], index: 1, fromPage: 6, toPage: 8 };
+    const seenRanges: [number, number][] = [];
+    const q1 = new ImportQueue(
+      await openDb(),
+      async (l) => {
+        seenRanges.push([l.fromPage, l.toPage]);
+        if (l.fromPage === 6 && l.toPage === 8) {
+          return '<!-- page 6 -->\n<!-- page 7 -->\n<!-- page 8 -->\nTexte valide et complet pour la page huit.';
+        }
+        return `<!-- page 1 -->\nContenu retranscrit pour la page ${l.fromPage}.`;
+      },
+      (l, md) => verifyLot(l, md, { extractText: async () => null }),
+    );
+    await q1.enqueue('recover-empty', [shiftedLot]);
+    expect(await q1.run('recover-empty')).toBe('done');
+    expect(seenRanges).toEqual([[6, 8], [6, 6], [7, 7]]);
+    const out1 = await q1.markdown('recover-empty');
+    expect(out1).toContain('<!-- page 6 -->\nContenu retranscrit pour la page 6.');
+    expect(out1).toContain('<!-- page 7 -->\nContenu retranscrit pour la page 7.');
+    expect(out1).toContain('<!-- page 8 -->\nTexte valide et complet pour la page huit.');
+    expect((await q1.lotInfos('recover-empty'))[0]).toMatchObject({ state: 'ok', split: true });
+
+    // 5. Reprise complète si numérotation décalée (ex. Gemini repart à <!-- page 1 -->) + isolation d'une page en échec
+    const seenShifted: [number, number][] = [];
+    const q2 = new ImportQueue(
+      await openDb(),
+      async (l) => {
+        seenShifted.push([l.fromPage, l.toPage]);
+        if (l.fromPage === 6 && l.toPage === 8) {
+          return '<!-- page 1 -->\nTexte décalé\n<!-- page 2 -->\nSuite décalée';
+        }
+        if (l.fromPage === 7 && l.toPage === 7) throw new BlockedError('SAFETY');
+        return `<!-- page 1 -->\nTexte récupéré pour la page ${l.fromPage}.`;
+      },
+      (l, md) => verifyLot(l, md, { extractText: async () => null }),
+    );
+    await q2.enqueue('recover-shifted', [shiftedLot]);
+    expect(await q2.run('recover-shifted')).toBe('done');
+    expect(seenShifted).toEqual([[6, 8], [6, 6], [7, 7], [8, 8]]);
+    const out2 = await q2.markdown('recover-shifted');
+    expect(out2).toContain('<!-- page 6 -->\nTexte récupéré pour la page 6.');
+    expect(out2).toContain('[page 7 non transcrite]');
+    expect(out2).toContain('<!-- page 8 -->\nTexte récupéré pour la page 8.');
+    expect((await q2.lotInfos('recover-shifted'))[0]).toMatchObject({ state: 'suspect', split: true });
+
+    // 6. Signature de cache v2 (invalide d'anciens lots potentiellement empoisonnés)
+    expect(await transcriptionContextSignature()).toContain('"v":2');
+
+    // 7. Plafonnement en octets sur le vrai PDF Polynômes (si présent dans le workspace)
+    const polyPath = 'public/assets/aistudio/Polyno_mes_a502517e.pdf';
+    if (existsSync(polyPath)) {
+      const buf = readFileSync(polyPath);
+      const ab = Uint8Array.from(buf).buffer;
+      const capped = await splitPdf(ab, 5, { maxLotBytes: 8 * 1024 * 1024 });
+      expect(capped.length).toBeGreaterThan(4);
+      expect(capped[0].fromPage).toBe(1);
+      expect(capped.at(-1)?.toPage).toBe(18);
+      for (const l of capped) {
+        expect(l.data.byteLength).toBeLessThanOrEqual(8 * 1024 * 1024);
+      }
     }
   });
 });

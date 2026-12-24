@@ -7,6 +7,10 @@ export type LotCheck = {
   coverage?: number;
   /** Pages attendues dont le repère <!-- page N --> manque. */
   missing: number[];
+  /** Pages attendues dont le repère <!-- page N --> est présent mais sans contenu. */
+  empty?: number[];
+  /** Repères <!-- page N --> hors de la plage attendue (ex. numérotation repartie à 1). */
+  unexpected?: number[];
   /** Pages dont le texte est très incomplet par rapport au PDF. */
   weak: number[];
   notes: string[];
@@ -29,6 +33,22 @@ export function checkPageMarkers(md: string, lot: Pick<Lot, 'fromPage' | 'toPage
     duplicated: [...new Set(found.filter((p, i) => found.indexOf(p) !== i))],
     ordered: found.every((p, i) => i === 0 || p >= found[i - 1]),
   };
+}
+
+/** Repère les pages présentes mais vides (ou réduites à un séparateur `---` / commentaire). */
+export function findEmptyPages(md: string, lot: Pick<Lot, 'fromPage' | 'toPage'>, minChars = 15): number[] {
+  const byPage = splitByPage(md);
+  const empty: number[] = [];
+  for (const p of range(lot.fromPage, lot.toPage)) {
+    const seg = byPage.get(p);
+    if (seg === undefined) continue;
+    const cleaned = seg
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/^\s*---\s*$/gm, '')
+      .replace(/\s+/g, '');
+    if (cleaned.length < minChars) empty.push(p);
+  }
+  return empty;
 }
 
 const norm = (s: string) => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -79,7 +99,7 @@ export type VerifyOpts = {
 
 /**
  * Contrôle un lot transcrit sans refaire appel à l'IA :
- * 1. repères de page présents, dans l'ordre, sans doublon ;
+ * 1. repères de page présents, dans l'ordre, sans doublon et non vides ;
  * 2. si le PDF a une couche texte : les mots du PDF se retrouvent dans la transcription, lot par lot et page par page.
  */
 export async function verifyLot(lot: Lot, md: string, o: VerifyOpts = {}): Promise<LotCheck> {
@@ -87,7 +107,9 @@ export async function verifyLot(lot: Lot, md: string, o: VerifyOpts = {}): Promi
   let suspect = false;
 
   const m = checkPageMarkers(md, lot);
+  const empty = findEmptyPages(md, lot);
   if (m.missing.length) { suspect = true; notes.push(`Repère manquant pour la page ${m.missing.join(', ')}`); }
+  if (empty.length) { suspect = true; notes.push(`Page ${empty.join(', ')} vide ou non transcrite`); }
   if (m.unexpected.length) { suspect = true; notes.push(`Repère inattendu : page ${m.unexpected.join(', ')}`); }
   if (m.duplicated.length) { suspect = true; notes.push(`Page ${m.duplicated.join(', ')} répétée`); }
   if (!m.ordered) { suspect = true; notes.push('Pages dans le désordre'); }
@@ -116,5 +138,13 @@ export async function verifyLot(lot: Lot, md: string, o: VerifyOpts = {}): Promi
   const n = (md.match(/\[illisible\]/g) ?? []).length;
   if (n) notes.push(`${n} passage${n > 1 ? 's' : ''} [illisible]`);
 
-  return { state: suspect ? 'suspect' : 'ok', ...(ratio !== undefined ? { coverage: ratio } : {}), missing: m.missing, weak, notes };
+  return {
+    state: suspect ? 'suspect' : 'ok',
+    ...(ratio !== undefined ? { coverage: ratio } : {}),
+    missing: m.missing,
+    ...(empty.length ? { empty } : {}),
+    ...(m.unexpected.length ? { unexpected: m.unexpected } : {}),
+    weak,
+    notes,
+  };
 }

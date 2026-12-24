@@ -2,7 +2,7 @@ import { computeLotCacheKey, getCachedLotMarkdown, setCachedLotMarkdown } from '
 import { ImportQueue } from '../lib/cours/queue';
 import { auditAndRepairFinalCours, quickCleanCoursMarkdown } from '../lib/cours/repair';
 import { transcribeLot, transcribeRobust, transcriptionContextSignature, type TranscriptionContext } from '../lib/cours/transcribe';
-import { verifyLot } from '../lib/cours/verify';
+import { checkPageMarkers, findEmptyPages, verifyLot } from '../lib/cours/verify';
 import { NetworkError, RateLimitError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
@@ -36,9 +36,14 @@ function buildQueue(
   return new ImportQueue(db, async (lot) => {
     try {
       const cacheKey = await computeLotCacheKey(lot, await getSig());
+      const hasValidPages = (candidate: string, target: { fromPage: number; toPage: number }) => {
+        const m = checkPageMarkers(candidate, target);
+        const empty = findEmptyPages(candidate, target);
+        return !m.missing.length && !m.unexpected.length && !m.duplicated.length && m.ordered && !empty.length;
+      };
       if (!opts?.bypassCache) {
         const cached = await getCachedLotMarkdown(db, cacheKey);
-        if (cached) {
+        if (cached && hasValidPages(cached, lot)) {
           onMessage(`Lot ${lot.index + 1} récupéré du cache local (0 token consommé)`);
           return cached;
         }
@@ -55,7 +60,9 @@ function buildQueue(
         onEvent: (e) => onMessage(`${r.taskLabel} · ${e.message}`),
       };
       const md = await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
-      await setCachedLotMarkdown(db, cacheKey, md);
+      if (hasValidPages(md, lot)) {
+        await setCachedLotMarkdown(db, cacheKey, md);
+      }
       return md;
     } catch (e) { onErr(e); throw e; }
   }, (lot, md) => verifyLot(lot, md));

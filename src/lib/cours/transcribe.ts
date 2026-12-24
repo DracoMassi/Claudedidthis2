@@ -27,9 +27,15 @@ export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): strin
   const glossary = ctx?.glossary ?? loadGlossary();
   const glossaryBlock = formatGlossaryForPrompt(glossary);
 
+  const pageCount = Math.max(1, lot.toPage - lot.fromPage + 1);
+  const pageMappingRule =
+    pageCount === 1
+      ? `- Ce fichier contient UNIQUEMENT la page ${lot.fromPage} du document d'origine (c'est sa seule et unique page). Commence impérativement ta réponse par <!-- page ${lot.fromPage} --> (format <!-- page N -->) et n'ajoute AUCUN autre marqueur. N'écris JAMAIS « de N à M » dans le texte visible du cours.`
+      : `- Commence chaque page par <!-- page N --> (N = numéro de la page dans le document d'origine). Ce PDF est un extrait de ${pageCount} pages, respecte exactement cette correspondance : ${Array.from({ length: pageCount }, (_, k) => `page ${k + 1} du fichier = <!-- page ${lot.fromPage + k} -->`).join(', ')}. Ne saute AUCUNE page, ne laisse AUCUN marqueur vide, ne recommence JAMAIS à <!-- page 1 --> (si ce lot ne commence pas à la page 1), et n'écris JAMAIS « de N à M » dans le texte visible du cours.`;
+
   const parts: string[] = [
     `Transcris fidèlement les pages de ${lot.fromPage} à ${lot.toPage} de ce cours en Markdown.
-- Commence chaque page par le commentaire <!-- page N --> (N = numéro de la page dans le document d'origine) et n'écris JAMAIS « de N à M » dans le texte visible du cours.
+${pageMappingRule}
 - PLAN & HIÉRARCHIE STRICTE (respect absolu du document source) :
   - # pour le titre du chapitre uniquement (une seule fois si présent sur la page)
   - ## pour les grandes parties romaines (ex. ## I. Espaces vectoriels)
@@ -74,12 +80,18 @@ export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): strin
   return parts.join('\n\n');
 }
 
+/** Force un unique repère `<!-- page N -->` fiable lorsqu'un lot ne contient qu'une seule page. */
+export function normalizeSinglePageMarker(md: string, pageNumber: number): string {
+  const withoutMarks = md.replace(/<!--\s*page\s+\d+\s*-->\s*/gi, '').trim();
+  return withoutMarks ? `<!-- page ${pageNumber} -->\n${withoutMarks}` : `<!-- page ${pageNumber} -->`;
+}
+
 export async function transcribeLot(lot: Lot, deps: { llm(lot: Lot): Promise<string> }): Promise<string> {
   const t = await deps.llm(lot);
   const cleaned = t.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
   const { cleanMd, candidates } = extractAbbreviationCandidates(cleaned);
   if (candidates.length) queuePendingCandidates(candidates);
-  return cleanMd;
+  return lot.fromPage === lot.toPage && cleanMd ? normalizeSinglePageMarker(cleanMd, lot.fromPage) : cleanMd;
 }
 
 function buildTranscriptionParts(lot: Lot, ctx?: TranscriptionContext): unknown[] {
@@ -130,12 +142,14 @@ async function buildTranscriptionPartsAsync(
   return parts;
 }
 
-/** Empreinte stable du contexte de transcription pour invalider le cache local si le lexique ou les références changent. */
+/** Empreinte stable du contexte de transcription pour invalider le cache local si le lexique, les consignes ou les références changent. */
 export async function transcriptionContextSignature(ctx?: TranscriptionContext): Promise<string> {
-  if (!ctx) return 'default';
+  const base = { v: 2 };
+  if (!ctx) return JSON.stringify(base);
   const refHashes = await Promise.all((ctx.referenceFiles ?? []).map((f) => sha256Hex(f.data)));
   const glossary = ctx.glossary ?? loadGlossary();
   return JSON.stringify({
+    ...base,
     p: ctx.programme?.trim() ?? '',
     l: ctx.referenceLabels ?? [],
     s: ctx.referenceSnippets ?? [],
