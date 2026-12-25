@@ -312,7 +312,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .vault-status { font-size: 14px; line-height: 1.4; }
 
 /* ───────── Rendu Markdown enrichi (.md-preview : Cours & Bibliothèque) ───────── */
-.md-preview { max-width: 78ch; font-size: 16px; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
+.md-preview { max-width: min(78ch, 100%); width: 100%; min-width: 0; font-size: 16px; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
 .md-preview > :first-child { margin-top: 0; }
 .md-preview > :last-child { margin-bottom: 0; }
 .md-preview h1 { font-family: var(--font-titre); font-size: clamp(24px, 3vw, 32px); line-height: 1.15; color: var(--accent-text); margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
@@ -325,10 +325,10 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .md-preview hr { border: 0; border-top: 1px solid var(--hair); margin: 20px 0; }
 .md-preview a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .md-preview code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.88em; padding: 1px 6px; border-radius: 6px; background: var(--tint); }
-.md-preview pre { margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--card)); border: 1px solid var(--hair); overflow-x: auto; font-size: 14px; line-height: 1.5; }
+.md-preview pre { max-width: 100%; min-width: 0; margin: 12px 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--text) 6%, var(--card)); border: 1px solid var(--hair); overflow-x: auto; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .md-preview pre code { padding: 0; background: transparent; font-size: inherit; }
-.md-preview .md-math-block { margin: 12px 0; overflow-x: auto; }
-.md-preview .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 4px; margin: 10px 0; }
+.md-preview .md-math-block { max-width: 100%; min-width: 0; margin: 12px 0; overflow-x: auto; }
+.md-preview .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding-block: 4px; margin: 10px 0; }
 .md-preview .page-marker { display: inline-flex; align-items: center; margin: 18px 0 8px; padding: 2px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; background: var(--badge-bg); color: var(--accent-dark); }
 .md-preview blockquote {
   margin: 18px 0;
@@ -866,8 +866,8 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 
 /* ───────── Éditeur Split-Screen Cours ───────── */
 .cours-mobile-tabs { display: flex; margin-bottom: 12px; }
-.cours-editor-split { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
-.cours-edit-pane { display: grid; gap: 12px; }
+.cours-editor-split { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; min-width: 0; }
+.cours-edit-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
 .cours-editor-exit-row {
   display: flex;
   align-items: center;
@@ -911,9 +911,9 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 14px; line-height: 1.55;
 }
-.cours-live-pane { position: sticky; top: 16px; display: grid; gap: 12px; max-height: calc(100vh - 32px); overflow: auto; }
-.cours-live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.cours-live-preview { min-height: 260px; }
+.cours-live-pane { position: sticky; top: max(16px, calc(env(safe-area-inset-top, 0px) + 12px)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; max-height: calc(100vh - 32px); overflow-x: hidden; overflow-y: auto; }
+.cours-live-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.cours-live-preview { min-height: 260px; min-width: 0; max-width: 100%; }
 
 @media (min-width: 960px) {
   .cours-mobile-tabs { display: none; }
@@ -1470,7 +1470,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   .review[data-layout="preview"] > .pane:last-child { position: static; max-height: none; overflow: visible; }
 }
 
-.cours-rendered-wrap { display: grid; gap: 12px; }
+.cours-rendered-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; max-width: 100%; }
 .cours-reader-bar {
   display: flex;
   align-items: center;

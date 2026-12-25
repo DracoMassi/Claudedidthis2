@@ -119,7 +119,7 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 /* Capsule flottante dans le coin droit : émerge progressivement au scroll sans aucun saut */
 .nav-dock {
   position: fixed;
-  top: 14px;
+  top: max(14px, calc(env(safe-area-inset-top, 0px) + 10px));
   right: var(--ui-gutter, 22px);
   z-index: 45;
   height: 44px;

@@ -60,7 +60,7 @@ export const UNIVERSAL_SVG_DRAWING_GUIDE = [
   '- Réutilise `<defs>` dès que pertinent : `<marker>` pour des pointes de flèches nettes et alignées, `<pattern>` pour des hachures fines (bâti, coupe, mur, masse), `<radialGradient>` pour les volumes/sphères/atomes.',
   '- Hiérarchie des traits : contours principaux `2–2.5px` (`#1E293B`), axes/repères `1.2–1.5px`, arêtes cachées ou traits de construction en pointillés (`stroke-dasharray="5 4"`), cotes et lignes de rappel fines `0.9–1.2px`.',
   '- Annotations sans collision : place chaque `<text>` à au moins `8–10px` des traits et des autres labels ; utilise `text-anchor` cohérent (`start`, `middle`, `end`) et `dominant-baseline="middle"` ou `dy` propres ; ajoute un fin halo blanc (`paint-order="stroke" stroke="#FFFFFF" stroke-width="3"`) si un label doit passer près d’une ligne.',
-  '- Si le schéma contient des codes couleur signifiants (ex. solides cinématiques distincts en SI, atomes différents en cristallo, rayons incidents/réfléchis, forces), conserve des teintes sobres et contrastées.',
+  '- Si le schéma contient des codes couleur signifiants (ex. solides cinématiques distincts en SI, atomes différents en cristallographie, rayons incidents/réfléchis, forces), conserve des teintes sobres et contrastées.',
   '- Laisse une marge intérieure d’au moins `28px` sur les 4 bords du `viewBox` pour éviter tout texte ou flèche rogné.',
   '- Respecte l’exactitude des relations géométriques, des angles, des parallélismes, des symboles normalisés (flèches de vecteurs, double barres, hachures, indices, lettres grecques) visibles sur l’original.',
   MATH_SVG_STYLE_RULES,
@@ -583,7 +583,9 @@ function buildGenerationPrompt(o: {
   lines.push(
     [
       UNIVERSAL_SVG_DRAWING_GUIDE,
-      'Format de réponse STRICT : réponds UNIQUEMENT par le bloc `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 H" width="100%" role="img" aria-label="...">...</svg>` (choisis H entre 240 et 560 selon le ratio réel du schéma), sans aucun texte avant ni après.',
+      'Format de réponse STRICT :',
+      '1. Écris d’abord 2 à 3 lignes maximum de cadrage géométrique (`Emprise / repères / éléments clés`) pour verrouiller les coordonnées et les alignements.',
+      '2. Donne ensuite le bloc ```svg complet : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="...">...</svg>` (`W` entre 420 et 680, `H` entre 240 et 560 selon le ratio réel du schéma), sans aucun texte après la fermeture du bloc.',
     ].join('\n\n'),
   );
   return lines.join('\n\n');
@@ -603,10 +605,11 @@ function buildVisualQaPrompt(o: {
     discHint,
     o.issues.length > 0
       ? `Défauts mesurés automatiquement côté navigateur :\n- ${o.issues.join('\n- ')}`
-      : 'Aucun défaut géométrique automatique, vérifie uniquement la fidélité visuelle (symboles, flèches, traits pointillés, proportions, labels, absence de chevauchement).',
+      : 'Aucun défaut géométrique automatique détecté : reste critique et contrôle la fidélité visuelle réelle.',
+    'Checklist binaire obligatoire (évalue chaque point par OUI ou NON) :\n1. Aucun texte ne touche ni ne traverse un trait ou un autre label ?\n2. Tous les symboles, cotes et notations de l’original sont présents ?\n3. Le sens de toutes les flèches / vecteurs / polarités est exact ?\n4. Les traits pleins, pointillés et hachures sont fidèles ?\n5. Rien n’est coupé ni collé aux bords du viewBox ?',
     'Consigne stricte :',
-    '- Si le SVG rendu est fidèle, lisible et sans défaut notable : réponds UNIQUEMENT par le mot `OK`.',
-    '- Sinon : corrige uniquement ce qui pose problème et réponds UNIQUEMENT par le bloc `<svg xmlns="http://www.w3.org/2000/svg" ...>...</svg>` complet corrigé (aucun commentaire ni texte hors du SVG).',
+    '- Si les 5 points sont **OUI** et qu’aucun défaut automatique n’est listé : réponds UNIQUEMENT par le mot `OK`.',
+    '- Si **au moins un point est NON** : écris d’abord 1 à 3 lignes de diagnostic précis (quel élément corriger et comment), puis renvoie le bloc ```svg complet corrigé en préservant tous les `<defs>` et `id` existants (`marker`, `pattern`, `gradient`) afin de ne casser aucune flèche ni hachure. Interdit : `&nbsp;`, `<script>`, `<style>`, `<foreignObject>`, `on*`, `url(...)` externes.',
     'SVG actuel à vérifier / corriger :',
     '```svg\n' + o.svg + '\n```',
   ]

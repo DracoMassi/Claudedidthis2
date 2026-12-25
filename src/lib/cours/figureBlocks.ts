@@ -25,11 +25,11 @@ const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-
 /** Consigne partagée par l'import (transcribe.ts) et la réparation (repair.ts) pour produire des schémas adaptés. */
 export const SVG_SCHEMA_PROMPT_RULE = [
   'Figures et schémas (ordre de priorité) :',
-  '1) Courbe/graphe mathématique → bloc ```graphe { "legende": "...", "axes": { "x": { "min": ..., "max": ..., "label": "x" }, "y": { "min": ..., "max": ..., "label": "y" }, "grille": true }, "courbes": [{ "expr": "...", "label": "..." }] }```.',
-  '2) Circuit électrique simple (RC, RL, RLC, pont, AOP…) → bloc ```circuit { "legende": "...", "composants": [...] }```.',
-  `3) Tout autre schéma structuré (crible d’Ératosthène, Venn, arbre, frise, géométrie, optique, bilan de forces, tableau visuel, diagramme) → génère directement un bloc \`\`\`svg autonome et propre (\`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 H" width="100%" role="img" aria-label="Légende courte">...</svg>\`). ${MATH_SVG_STYLE_RULES}`,
+  '1) Courbe/graphe mathématique → bloc ```graphe (seul sur la ligne d’ouverture, JSON strict sur les lignes suivantes : guillemets doubles droits `"..."`, aucune virgule finale, aucun commentaire `//`). Grammaire `expr` : variable unique `x`, multiplication `*` explicite (`2*x`, jamais `2x`), puissances `^`, fonctions autorisées (`sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, ln, log, sqrt, abs`), constantes (`pi, e`). En cas de pôle ou d’asymptote (ex. `1/x`), indique un `domaine` explicite évitant le pôle.\n```graphe\n{ "legende": "...", "axes": { "x": { "min": -3, "max": 3, "label": "x" }, "y": { "min": -2, "max": 4, "label": "y" }, "grille": true }, "courbes": [{ "expr": "x^2", "domaine": [-3, 3], "label": "f", "style": "plein" }] }\n```',
+  '2) Circuit électrique simple (RC, RL, RLC, pont, AOP…) → bloc ```circuit (seul sur la ligne d’ouverture, JSON strict sur les lignes suivantes). Clés autorisées : `type` (`"R" | "C" | "L" | "interrupteur_ouvert" | "interrupteur_ferme" | "fil" | "bloc"`), `position` (`"serie" | "parallele"`), `label`, et optionnellement `entree` / `sortie`.\n```circuit\n{ "legende": "...", "entree": "uₑ", "sortie": "uₛ", "composants": [{ "type": "R", "position": "serie", "label": "R" }, { "type": "C", "position": "parallele", "label": "C" }] }\n```',
+  `3) Tout autre schéma structuré (crible d’Ératosthène, Venn, arbre, frise, géométrie, optique, bilan de forces, liaison SI, maille cristalline, diagramme) → génère directement un bloc \`\`\`svg autonome et propre (\`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="Légende courte">...</svg>\`, avec \`W\` entre 420 et 680 et \`H\` entre 240 et 560 selon le ratio réel). ${MATH_SVG_STYLE_RULES}`,
   '4) Photo, carte géographique, dessin anatomique ou schéma manuscrit trop complexe pour du SVG → écris une légende entre crochets `[Figure : description précise]` (l’étudiant pourra découper l’extrait original ou générer un SVG à la demande).',
-].join(' ');
+].join('\n');
 
 export function isSafeRasterDataUrl(url: string | undefined | null): url is string {
   if (!url) return false;
@@ -322,9 +322,9 @@ export async function generateFigureSvgWithGemini(o: {
   promptLines.push(
     [
       'Règles techniques strictes :',
-      '- Réponds UNIQUEMENT par le bloc `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 H" width="100%" role="img" aria-label="...">...</svg>` (sans texte avant ni après).',
+      '- Commence par 2 lignes max de cadrage (`Emprise / repères / éléments clés`), puis donne le bloc ```svg (`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="...">...</svg>`, avec `W` entre 420 et 680 et `H` entre 240 et 560 selon le ratio réel).',
+      '- Structure en calques (`<defs>` → `<g id="fond">` → `<g id="geometrie">` → `<g id="annotations">`) et laisse au moins `28px` de marge intérieure sur les 4 bords.',
       `- ${MATH_SVG_STYLE_RULES}`,
-      '- Choisis une hauteur `H` proportionnée entre 220 et 520 selon la densité du schéma et vérifie que tous les textes et flèches tiennent dans le `viewBox` sans chevauchement ni débordement.',
     ].join('\n'),
   );
 

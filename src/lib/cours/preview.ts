@@ -731,15 +731,23 @@ export function renderMarkdownPreview(
     // Bloc de code ``` (graphe, circuit, schema, svg ou code brut)
     if (trimmed.startsWith('```')) {
       flushAll();
-      const lang = trimmed.slice(3).trim();
-      const codeLines: string[] = [];
-      idx++;
-      while (idx < lines.length && !lines[idx].trim().startsWith('```')) {
-        codeLines.push(lines[idx]);
+      const info = trimmed.slice(3).trim();
+      const inlineMatch = info.match(/^([a-zA-Zéèêà_-]+)?([\s\S]*)$/);
+      const lang = (inlineMatch?.[1] ?? '').trim();
+      let rest = (inlineMatch?.[2] ?? '').trim();
+      let rawCode = '';
+      if (rest.endsWith('```') && rest.length > 3) {
+        rawCode = rest.slice(0, -3).trim();
+      } else {
+        const codeLines: string[] = rest ? [rest] : [];
         idx++;
+        while (idx < lines.length && !lines[idx].trim().startsWith('```')) {
+          codeLines.push(lines[idx]);
+          idx++;
+        }
+        rawCode = codeLines.join('\n');
       }
-      const rawCode = codeLines.join('\n');
-      const fig = lang ? renderCodeFigure(lang, rawCode, figCtx) : null;
+      const fig = renderCodeFigure(lang, rawCode, figCtx);
       if (fig) {
         root.append(fig);
       } else {

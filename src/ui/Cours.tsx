@@ -7,7 +7,7 @@ import {
   withCurrentOption,
 } from '../lib/classification';
 import { printCours } from '../lib/export/coursPdf';
-import { splitPdf, type Lot } from '../lib/cours/chunk';
+import { mergePdfs, splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
 import { extractFigureContext, findFigureOriginalInMarkdown, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
 import { parseDataUrlBytes, runUniversalFigurePipeline, type PipelineDiscipline } from '../lib/cours/figureQuality';
@@ -179,6 +179,7 @@ export default function Cours({
   const [auditBusy, setAuditBusy] = useState(false);
   const [illisibleCursor, setIllisibleCursor] = useState(0);
   const [autoAuditFinal, setAutoAuditFinal] = useState(true);
+  const [mergeMultiPdfs, setMergeMultiPdfs] = useState(true);
   const [pasted, setPasted] = useState('');
   const [view, setView] = useState<View | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
@@ -280,12 +281,29 @@ export default function Cours({
       const arr = [...files];
       const q = queue();
       const images = arr.filter((f) => f.type.startsWith('image/'));
-      for (const f of arr.filter((x) => x.type === 'application/pdf' || x.name.toLowerCase().endsWith('.pdf'))) {
-        const buf = await f.arrayBuffer();
-        const l = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
-        const id = `${slugify(f.name.replace(/\.pdf$/i, ''))}-${Date.now().toString(36)}`;
+      const pdfs = arr.filter((x) => x.type === 'application/pdf' || x.name.toLowerCase().endsWith('.pdf'));
+      if (pdfs.length > 1 && mergeMultiPdfs) {
+        const buffers = await Promise.all(pdfs.map((f) => f.arrayBuffer()));
+        const merged = await mergePdfs(buffers);
+        const l = await splitPdf(merged, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
+        const totalPages = l[l.length - 1]?.toPage ?? 0;
+        const firstStem = pdfs[0].name.replace(/\.pdf$/i, '');
+        const id = `${slugify(firstStem)}-multi-${Date.now().toString(36)}`;
         await q.enqueue(id, l);
-        await db.put(`import-meta:${id}`, { ...meta, chapitre: meta.chapitre || f.name.replace(/\.pdf$/i, ''), source: `${f.name} (p. 1-${l[l.length - 1].toPage})` });
+        await db.put(`import-meta:${id}`, {
+          ...meta,
+          chapitre: meta.chapitre || firstStem,
+          source: `${pdfs.length} PDF fusionnés (${pdfs.map((f) => f.name).join(', ')}) — p. 1-${totalPages}`,
+        });
+        setMsg(`${pdfs.length} PDF fusionnés en un seul cours (${totalPages} pages, ${l.length} lot${l.length > 1 ? 's' : ''}).`);
+      } else {
+        for (const f of pdfs) {
+          const buf = await f.arrayBuffer();
+          const l = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
+          const id = `${slugify(f.name.replace(/\.pdf$/i, ''))}-${Date.now().toString(36)}`;
+          await q.enqueue(id, l);
+          await db.put(`import-meta:${id}`, { ...meta, chapitre: meta.chapitre || f.name.replace(/\.pdf$/i, ''), source: `${f.name} (p. 1-${l[l.length - 1].toPage})` });
+        }
       }
       if (images.length) {
         const l: Lot[] = [];
@@ -1388,6 +1406,20 @@ export default function Cours({
             <Quota used={used} />
           </div>
         </Section>
+
+        <label className="check-row" style={{ marginTop: 12 }}>
+          <input
+            type="checkbox"
+            checked={mergeMultiPdfs}
+            onChange={(e) => setMergeMultiPdfs(e.target.checked)}
+          />
+          <span>
+            <b>Fusionner plusieurs PDF en un seul cours</b>
+            <small className="muted" style={{ display: 'block' }}>
+              Si tu sélectionnes plusieurs PDF à la fois, leurs pages sont rassemblées à la suite (numérotation continue) dans un seul import.
+            </small>
+          </span>
+        </label>
 
         <label className="check-row" style={{ marginTop: 12 }}>
           <input

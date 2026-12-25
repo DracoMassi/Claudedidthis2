@@ -993,12 +993,62 @@ export type FigureRenderContext = {
   generatingKey?: string | null;
 };
 
+function parseLenientJson(raw: string): Record<string, unknown> | null {
+  const normalized = raw
+    .trim()
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/^\s*\/\/.*$/gm, '')
+    .replace(/,\s*([}\]])/g, '$1');
+  if (!normalized) return null;
+
+  const candidates = [normalized];
+  if (!normalized.startsWith('{') && normalized.endsWith('}') && /^"[^"]+"\s*:/.test(normalized)) {
+    candidates.push(`{\n${normalized}`);
+  }
+  const firstBrace = normalized.indexOf('{');
+  const lastBrace = normalized.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(normalized.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Essaie la variante suivante
+    }
+  }
+  return null;
+}
+
+function hasValidGraphAxes(parsed: Record<string, unknown>): boolean {
+  const axes = parsed.axes as { x?: { min?: unknown; max?: unknown }; y?: { min?: unknown; max?: unknown } } | undefined;
+  const xMin = Number(axes?.x?.min);
+  const xMax = Number(axes?.x?.max);
+  const yMin = Number(axes?.y?.min);
+  const yMax = Number(axes?.y?.max);
+  return Number.isFinite(xMin) && Number.isFinite(xMax) && Number.isFinite(yMin) && Number.isFinite(yMax) && xMin < xMax && yMin < yMax;
+}
+
+function hasGraphContent(parsed: Record<string, unknown>): boolean {
+  return (
+    (Array.isArray(parsed.courbes) && parsed.courbes.length > 0) ||
+    (Array.isArray(parsed.points) && parsed.points.length > 0) ||
+    (Array.isArray(parsed.droites) && parsed.droites.length > 0) ||
+    (Array.isArray(parsed.zones) && parsed.zones.length > 0)
+  );
+}
+
 /**
  * Rend un bloc de code spécialisé (`graphe`, `circuit`, `schema`, `svg`) en élément `<figure class="md-figure">`,
  * ou `null` si le bloc n'est pas un schéma / contient du JSON invalide à afficher en code brut.
  */
 export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureRenderContext): HTMLElement | null {
-  const lang = norm(langRaw);
+  const lang = norm(langRaw).split(/\s+/)[0] ?? '';
   const code = rawCode.trim();
   if (!code) return null;
 
@@ -1013,28 +1063,43 @@ export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureR
     });
   }
 
-  if (lang === 'graphe' || lang === 'graph') {
-    try {
-      const parsed = JSON.parse(code) as Partial<Graphe>;
-      const g: Graphe = { ...parsed, type: 'graphe' } as Graphe;
-      if (graphProblems(g).length === 0 || (g.axes && g.axes.x?.min < g.axes.x?.max && g.axes.y?.min < g.axes.y?.max)) {
+  const isExplicitGraph = lang === 'graphe' || lang === 'graph';
+  const isMaybeJson = lang === 'json' || lang === '';
+  if (isExplicitGraph || isMaybeJson) {
+    const parsed = parseLenientJson(code);
+    if (parsed && (isExplicitGraph || (parsed.type === 'graphe') || (hasValidGraphAxes(parsed) && hasGraphContent(parsed)))) {
+      const g: Graphe = {
+        ...(parsed as Partial<Graphe>),
+        type: 'graphe',
+        axes: {
+          ...((parsed.axes as Graphe['axes']) ?? ({} as Graphe['axes'])),
+          x: {
+            ...((parsed.axes as Graphe['axes'])?.x),
+            min: Number((parsed.axes as Graphe['axes'])?.x?.min),
+            max: Number((parsed.axes as Graphe['axes'])?.x?.max),
+          },
+          y: {
+            ...((parsed.axes as Graphe['axes'])?.y),
+            min: Number((parsed.axes as Graphe['axes'])?.y?.min),
+            max: Number((parsed.axes as Graphe['axes'])?.y?.max),
+          },
+        },
+      };
+      if (graphProblems(g).length === 0 || hasValidGraphAxes(g as unknown as Record<string, unknown>)) {
         const svg = sanitizeSvg(graphToSvg(g));
-        if (svg) return buildFigureEl(svg, parsed.legende ?? 'Graphe');
+        if (svg) return buildFigureEl(svg, typeof parsed.legende === 'string' ? parsed.legende : 'Graphe');
       }
-    } catch {
-      return null;
     }
-    return null;
+    if (isExplicitGraph) return null;
   }
 
-  if (lang === 'circuit' || lang === 'schema') {
-    try {
-      const parsed = JSON.parse(code) as CircuitSpec;
-      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.composants)) {
-        const svg = circuitSpecToSvg(parsed);
-        if (svg) return buildFigureEl(svg, parsed.legende ?? 'Schéma');
-      }
-    } catch {
+  if (lang === 'circuit' || lang === 'schema' || isMaybeJson) {
+    const parsed = parseLenientJson(code);
+    if (parsed && Array.isArray(parsed.composants)) {
+      const spec = parsed as unknown as CircuitSpec;
+      const svg = circuitSpecToSvg(spec);
+      if (svg) return buildFigureEl(svg, spec.legende ?? 'Schéma');
+    } else if (lang === 'circuit' || lang === 'schema') {
       // Si ce n'est pas du JSON, on interprète le texte du bloc comme description de schéma
       const svg = descriptionToFigureSvg(code);
       if (svg) {

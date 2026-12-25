@@ -80,7 +80,7 @@ describe('splitPdf & transcription', () => {
     expect(p).toContain('<!-- page N -->');
     expect(p).toContain('de 6 à 10');
     expect(p).toContain('[illisible]');
-    expect(p).toContain("N'invente rien");
+    expect(p).toContain('n’invente aucune hypothèse');
     expect(p).toContain('légende entre crochets');
     expect(p).toContain('$');
 
@@ -506,7 +506,7 @@ describe('renderMarkdownPreview', () => {
     // 1. Prompt de transcription demande désormais du ```svg pour les schémas structurés
     const p = transcriptionPrompt(lot(0));
     expect(p).toContain('```svg');
-    expect(p).toContain('viewBox="0 0 680 H"');
+    expect(p).toContain('viewBox="0 0 W H"');
 
     // 2. Sécurité URL raster et roundtrip :::figure
     const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -870,7 +870,7 @@ describe('saveCours, cours JSON & loadSources', () => {
   it('exige phrases compréhensibles, majuscules et correction des [illisible] lors de la relecture de scan', async () => {
     const tPrompt = transcriptionPrompt(lot(0));
     expect(tPrompt).toContain('majuscules');
-    expect(tPrompt).toContain('compréhensible');
+    expect(tPrompt).toContain('Corrige uniquement l’orthographe, la casse');
 
     const rPrompt = buildRepairPrompt({ md: 'texte sans majuscule [illisible].' });
     expect(rPrompt).toContain('RELECTURE PHRASE PAR PHRASE');
@@ -1493,6 +1493,86 @@ describe('Pipeline schémas universel (nettoyage polycopié & QA géométrique)'
     expect(diff.added).toBe(2);
     expect(diff.lines.some((l) => l.kind === 'del' && l.text === 'Ancienne ligne')).toBe(true);
     expect(diff.lines.some((l) => l.kind === 'add' && l.text === 'Nouvelle ligne 2')).toBe(true);
+  });
+
+  it('rend les blocs graphe même avec accolade sur la ligne d’ouverture, tag json ou pôle en x = 0', async () => {
+    const md = [
+      '```graphe {',
+      '  "legende": "Énergie d’interaction potentielle en fonction de la distance interatomique",',
+      '  "axes": {',
+      '    "x": { "min": 0, "max": 4, "label": "Distance A et B" },',
+      '    "y": { "min": -2, "max": 2, "label": "Énergie d’interaction" }',
+      '  },',
+      '  "courbes": [{',
+      '    "expr": "1 / (x^2) - 2 / x",',
+      '    "label": "Énergie potentielle",',
+      '  }]',
+      '}',
+      '```',
+      '',
+      '```json',
+      '{ "legende": "Parabole", "axes": { "x": { "min": -2, "max": 2 }, "y": { "min": 0, "max": 4 } }, "courbes": [{ "expr": "x^2" }] }',
+      '```',
+      '',
+      '```graphe { "legende": "Inline", "axes": { "x": { "min": -1, "max": 1 }, "y": { "min": -1, "max": 1 } }, "courbes": [{ "expr": "x" }] }```',
+      'Texte après le graphe inline.',
+      '',
+      '```json',
+      '{ "foo": "bar", "count": 42 }',
+      '```',
+    ].join('\n');
+
+    const { renderMarkdownPreview } = await import('../src/lib/cours/preview');
+    const root = document.createElement('div');
+    renderMarkdownPreview(root, md);
+    const figs = root.querySelectorAll('figure.md-figure');
+    expect(figs).toHaveLength(3);
+    figs.forEach((f) => {
+      const svg = f.querySelector('.md-figure-canvas svg');
+      expect(svg).not.toBeNull();
+      expect(svg?.querySelector('path')).not.toBeNull();
+    });
+    expect(root.textContent).toContain('Texte après le graphe inline.');
+    // Le JSON ordinaire reste affiché en bloc de code brut
+    const pres = root.querySelectorAll('pre');
+    expect(pres).toHaveLength(1);
+    expect(pres[0].textContent).toContain('"foo": "bar"');
+  });
+
+  it('fusionne plusieurs PDF en un seul cours continu et documente les schémas/JSON/QA dans les consignes Gemini', async () => {
+    const { PDFDocument } = await import('pdf-lib');
+    const { mergePdfs, splitPdf } = await import('../src/lib/cours/chunk');
+    const { SVG_SCHEMA_PROMPT_RULE } = await import('../src/lib/cours/figureBlocks');
+    const { SVG_XML_SAFETY_RULES, MATH_SVG_STYLE_RULES } = await import('../src/lib/cours/mathPdfKit');
+    const { transcriptionPrompt } = await import('../src/lib/cours/transcribe');
+
+    const makePdf = async (pages: number) => {
+      const doc = await PDFDocument.create();
+      for (let i = 0; i < pages; i++) doc.addPage([200, 200]);
+      const bytes = await doc.save();
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    };
+
+    const merged = await mergePdfs([await makePdf(2), await makePdf(3)]);
+    const lots = await splitPdf(merged, 4);
+    expect(lots).toHaveLength(2);
+    expect(lots[0].fromPage).toBe(1);
+    expect(lots[0].toPage).toBe(4);
+    expect(lots[1].fromPage).toBe(5);
+    expect(lots[1].toPage).toBe(5);
+
+    expect(SVG_SCHEMA_PROMPT_RULE).toContain('interrupteur_ouvert');
+    expect(SVG_SCHEMA_PROMPT_RULE).toContain('multiplication `*` explicite');
+    expect(SVG_SCHEMA_PROMPT_RULE).toContain('légende entre crochets');
+    expect(SVG_XML_SAFETY_RULES).toContain('&nbsp;');
+    expect(MATH_SVG_STYLE_RULES).toContain('Palette fonctionnelle étendue');
+
+    const prompt = transcriptionPrompt(lots[0], { detectAbbreviations: false });
+    expect(prompt).toContain('1. PAGES & FIDÉLITÉ');
+    expect(prompt).toContain('2. CONSIGNES ADRESSÉES À L’IA');
+    expect(prompt).toContain('3. STRUCTURE & LATEX');
+    expect(prompt).toContain('4. SCHÉMAS & JSON STRICT');
+    expect(prompt).toContain('Ne reformule JAMAIS');
   });
 });
 

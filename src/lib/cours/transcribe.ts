@@ -36,18 +36,22 @@ export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): strin
 
   const parts: string[] = [
     `Transcris fidèlement les pages de ${lot.fromPage} à ${lot.toPage} de ce cours en Markdown.
+
+1. PAGES & FIDÉLITÉ (priorité absolue)
 ${pageMappingRule}
-- PLAN & HIÉRARCHIE STRICTE (respect absolu du document source) :
-  - # pour le titre du chapitre uniquement (une seule fois si présent sur la page)
-  - ## pour les grandes parties romaines (ex. ## I. Espaces vectoriels)
-  - ### pour les sous-parties lettrées (ex. ### A. Familles libres)
-  - #### pour les sous-sections numérotées (ex. #### 1. Caractérisation)
-  - Préserve la numérotation exacte et les encadrés d'origine sans fusionner ni déplacer de sections.
-- Blocs pédagogiques en citation : > **Définition N.** / > **Théorème N (nom).** / > **Proposition N.** / > **Corollaire N.** / > **Démonstration.** / > **Exemple.** / > **Remarque.** / > **Piège.** / > **Méthode.**
-- Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n'utilise jamais \\text{...} hors des délimiteurs $…$).
-- Clarté, orthographe et typographie française : rends chaque phrase immédiatement compréhensible, rétablis les majuscules en début de phrase et sur les noms propres (sans majuscules aléatoires au milieu d'une phrase), corrige la ponctuation et les coupures de fin de ligne issues du scan sans dénaturer ni inventer le contenu.
-- Résolution des passages flous : N'invente rien ; exploite d'abord le sens de la phrase, le contexte mathématique/physique/littéraire et les documents d'appui pour déchiffrer les mots difficiles, et n'écris [illisible] qu'en tout dernier recours si un mot ou symbole reste véritablement indéchiffrable.
+- Ne reformule JAMAIS une définition, un théorème, une propriété, un quantificateur ni une démonstration ; n’invente aucune hypothèse ni suite hors de ces pages.
+- Corrige uniquement l’orthographe, la casse (majuscules de début de phrase et noms propres, sans majuscules aléatoires), la ponctuation et les coupures de fin de ligne issues du scan.
+- Passages flous : exploite d’abord le sens de la phrase, le contexte scientifique et les documents d’appui pour déchiffrer ; n’écris [illisible] qu’en tout dernier recours.
+
+2. CONSIGNES ADRESSÉES À L’IA DANS LE TEXTE
 - ${INLINE_AI_DIRECTIVE_RULE}
+
+3. STRUCTURE & LATEX
+- Plan strict fidèle au document source : # (chapitre unique si présent), ## (grandes parties romaines, ex. ## I. Espaces vectoriels), ### (sous-parties lettrées, ex. ### A. Familles libres), #### (sous-sections numérotées, ex. #### 1. Caractérisation). Préserve la numérotation et les encadrés sans fusionner ni déplacer de sections.
+- Blocs pédagogiques en citation : > **Définition N.** / > **Théorème N (nom).** / > **Proposition N.** / > **Corollaire N.** / > **Démonstration.** / > **Exemple.** / > **Remarque.** / > **Piège.** / > **Méthode.**
+- Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n’utilise jamais \\text{...} hors des délimiteurs $…$).
+
+4. SCHÉMAS & JSON STRICT
 - ${SVG_SCHEMA_PROMPT_RULE}`,
   ];
 

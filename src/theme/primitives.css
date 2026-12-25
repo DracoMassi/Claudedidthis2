@@ -1023,8 +1023,8 @@ button:hover > .menu-caret {
   .review > .pane:last-child,
   .expert-live-pane,
   .cours-live-pane {
-    top: 12px;
-    max-height: calc(100dvh - 12px);
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px));
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px) + 10px));
     border-bottom: 0;
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
@@ -1036,11 +1036,11 @@ button:hover > .menu-caret {
 @media (min-width: 960px) {
   .lib-workspace.has-sel .lib-list-pane {
     position: sticky;
-    top: 12px;
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px));
   }
   .lib-workspace.has-sel .lib-reader-pane {
-    top: 12px;
-    max-height: calc(100dvh - 12px);
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px));
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px) + 10px));
     border-bottom: 0;
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
@@ -2096,7 +2096,7 @@ button:hover > .menu-caret {
 .app[data-dock-side="left"] .nav-dock.nav-island,
 .app[data-dock-side="right"] .nav-dock.nav-island {
   position: fixed;
-  top: 12px !important;
+  top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px)) !important;
   left: 50% !important;
   right: auto !important;
   width: 0;
@@ -2109,6 +2109,16 @@ button:hover > .menu-caret {
   transform: translate3d(-50%, calc(-10px + 10px * var(--dock-p, 0)), 0) !important;
   transform-origin: center center !important;
   z-index: 80;
+}
+@media (display-mode: standalone) {
+  html {
+    scroll-padding-top: max(76px, calc(env(safe-area-inset-top, 0px) + 64px));
+  }
+  .app .nav-dock.nav-island,
+  .app[data-dock-side="left"] .nav-dock.nav-island,
+  .app[data-dock-side="right"] .nav-dock.nav-island {
+    top: max(34px, calc(env(safe-area-inset-top, 0px) + 10px)) !important;
+  }
 }
 .app .nav-dock.nav-island .nav-dock-summary,
 .app[data-dock-side="left"] .nav-dock.nav-island .nav-dock-summary,
@@ -3488,6 +3498,8 @@ button:hover > .menu-caret {
 .app .cours-shell,
 .app .cours-editor-shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 16px;
   animation: motion-rise 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -3588,24 +3600,33 @@ button:hover > .menu-caret {
   border-radius: 20px;
   border: 1px solid var(--ui-line);
   background: var(--ui-surface-1);
+  min-width: 0;
 }
 .app .cours-live-pane {
   padding: 16px 18px;
   border-radius: 20px;
   border: 1px solid var(--ui-line);
   background: color-mix(in srgb, var(--ui-surface-1) 84%, transparent);
+  min-width: 0;
+  overflow-x: hidden;
 }
 @media (min-width: 900px) {
   .app .cours-live-pane {
-    top: 72px;
-    max-height: calc(100vh - 90px);
+    top: max(72px, calc(env(safe-area-inset-top, 0px) + 64px));
+    max-height: calc(100vh - max(90px, env(safe-area-inset-top, 0px) + 80px));
   }
 }
 @supports (height: 100dvh) {
   @media (min-width: 900px) {
     .app .cours-live-pane {
-      max-height: calc(100dvh - 90px);
+      max-height: calc(100dvh - max(90px, env(safe-area-inset-top, 0px) + 80px));
     }
+  }
+}
+@media (display-mode: standalone) and (min-width: 900px) {
+  .app .cours-live-pane {
+    top: max(88px, calc(env(safe-area-inset-top, 0px) + 64px));
+    max-height: calc(100dvh - max(104px, env(safe-area-inset-top, 0px) + 80px));
   }
 }
 

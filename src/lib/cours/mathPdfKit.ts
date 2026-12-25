@@ -5,8 +5,11 @@ import type { Problem } from '../types';
  * Source unique partagée par l'import, la normalisation, les schémas SVG et la recette PDF A4.
  */
 
+export const SVG_XML_SAFETY_RULES =
+  'Sécurité & XML strict : interdit `<script>`, `<style>`, `<foreignObject>`, attributs `on*`, `url(...)` externes, entités HTML non-XML (comme `&nbsp;` : utilise de vraies espaces UTF-8), `font-size < 11`, et `marker-end`/`fill`/`stroke` pointant vers un `id` non déclaré dans `<defs>`.';
+
 export const MATH_SVG_STYLE_RULES =
-  'Palette verrouillée : fond `#FFFFFF` arrondi (`rx="12"`, bord `#E2E8F0`), texte `#0F172A`, axes/traits `#1E293B`, accent principal `#DD0033`, accent secondaire `#0A66C2`, police `Inter, system-ui, -apple-system, sans-serif`, `viewBox="0 0 680 H"` avec marges explicites sans texte collé ni débordement. Interdit : `<script>`, `<style>`, `<foreignObject>`, attributs `on*`.';
+  `Palette par défaut (maths et schémas sobres) : fond \`#FFFFFF\` arrondi (\`rx="12"\`, bord \`#E2E8F0\`), texte \`#0F172A\`, axes/traits \`#1E293B\`, accent principal \`#DD0033\`, accent secondaire \`#0A66C2\`. Palette fonctionnelle étendue autorisée (teintes sobres et contrastées) dès que l’original code plusieurs entités distinctes (solides en SI, atomes en cristallographie, rayons optiques, forces). Police \`Inter, system-ui, -apple-system, sans-serif\`. \`viewBox\` proportionnel au schéma réel (largeur \`420\` à \`680\`, hauteur \`240\` à \`560\`, marges explicites sans texte collé ni débordement). ${SVG_XML_SAFETY_RULES}`;
 
 export const FOUR_PASS_PDF_RULES = [
   'PASSE 1 — FIDÉLITÉ MATHÉMATIQUE : n’invente aucune hypothèse ni démonstration ; conserve les repères `<!-- page N -->` sans couper une phrase ; signale les passages vraiment flous par `[illisible]` ou en `> **Remarque.**`.',

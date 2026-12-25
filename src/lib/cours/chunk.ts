@@ -37,3 +37,21 @@ export async function splitPdf(data: ArrayBuffer, pagesPerLot: number, opts?: Sp
   }
   return lots;
 }
+
+/**
+ * Fusionne plusieurs PDF dans l'ordre fourni en un seul PDF continu.
+ * Retourne un ArrayBuffer prêt à être transmis à `splitPdf`.
+ */
+export async function mergePdfs(buffers: ArrayBuffer[]): Promise<ArrayBuffer> {
+  if (!buffers.length) throw new Error('Aucun PDF à fusionner');
+  if (buffers.length === 1) return buffers[0];
+  const merged = await PDFDocument.create();
+  for (const buf of buffers) {
+    const src = await PDFDocument.load(buf);
+    const indices = src.getPageIndices();
+    const pages = await merged.copyPages(src, indices);
+    pages.forEach((p) => merged.addPage(p));
+  }
+  const bytes = await merged.save();
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
