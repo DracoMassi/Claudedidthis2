@@ -249,6 +249,25 @@ export function updateFigureInMarkdown(
   return { md, updated: false };
 }
 
+/** Retourne la data URL raster (`original`) déjà attachée à un bloc `:::figure`, si elle existe. */
+export function findFigureOriginalInMarkdown(md: string, blockIndex?: number): string | undefined {
+  if (typeof blockIndex !== 'number' || blockIndex < 0) return undefined;
+  const lines = md.split(/\r?\n/);
+  let seenBlock = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^:::figure\s*$/i.test(lines[i].trim())) {
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() !== ':::') j++;
+      if (seenBlock === blockIndex) {
+        return parseFigureBlock(lines.slice(i + 1, j)).original;
+      }
+      seenBlock++;
+      i = j;
+    }
+  }
+  return undefined;
+}
+
 /** Trouve le numéro de page (`<!-- page N -->`) le plus proche avant une figure donnée. */
 export function inferFigurePage(md: string, desc: string, fallback = 1): number {
   const needle = desc.trim();

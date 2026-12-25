@@ -10,6 +10,8 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
+import { loadGlossary, runWithoutAbbreviationSyncHooks, saveGlossary } from '../cours/abbreviations';
+import type { GlossaryEntry } from '../gemini/router';
 import { sha256Text } from '../hash';
 import { readLocalCorpus, writeLocalCorpus, type CorpusFile } from '../storage/corpus';
 import { runWithoutDraftSyncHooks, type Db, type Draft } from '../storage/db';
@@ -59,6 +61,152 @@ export function isDraftSyncPath(path: string): boolean {
 export async function itemIdForPath(path: string): Promise<string> {
   const hash = await sha256Text(path);
   return `it_${hash.slice(0, 28)}`;
+}
+
+export type CloudAbbreviationDoc = {
+  ownerId: string;
+  abbr: string;
+  expansion: string;
+  context?: string;
+  source?: 'user' | 'gemini';
+  deleted: boolean;
+  clientUpdatedAt: number;
+};
+
+export type CloudTombstoneDoc = {
+  ownerId: string;
+  targetKind: 'item' | 'draft';
+  targetKey: string;
+  clientDeletedAt: number;
+};
+
+export async function abbreviationIdFor(abbr: string): Promise<string> {
+  const hash = await sha256Text(abbr.trim().toLowerCase());
+  return `ab_${hash.slice(0, 28)}`;
+}
+
+export async function tombstoneIdFor(kind: 'item' | 'draft', key: string): Promise<string> {
+  const hash = await sha256Text(`${kind}:${key}`);
+  return `tb_${hash.slice(0, 28)}`;
+}
+
+/** Fusion déterministe du lexique d'abréviations (last-write-wins par updatedAt avec support des tombstones deleted). */
+export function mergeAbbreviationLists(
+  local: GlossaryEntry[],
+  remote: CloudAbbreviationDoc[],
+): { merged: GlossaryEntry[]; toPush: GlossaryEntry[]; changedLocal: boolean } {
+  const byKey = new Map<string, { entry?: GlossaryEntry; deleted: boolean; updatedAt: number; origin: 'local' | 'remote' }>();
+
+  for (const l of local) {
+    const abbr = l.abbr.trim().replace(/\s+/g, ' ');
+    const expansion = l.expansion.trim();
+    if (!abbr || !expansion) continue;
+    const key = abbr.toLowerCase();
+    byKey.set(key, {
+      entry: {
+        abbr,
+        expansion,
+        ...(l.context?.trim() ? { context: l.context.trim() } : {}),
+        source: l.source === 'gemini' ? 'gemini' : 'user',
+        updatedAt: Number.isFinite(l.updatedAt) ? Number(l.updatedAt) : 0,
+      },
+      deleted: false,
+      updatedAt: Number.isFinite(l.updatedAt) ? Number(l.updatedAt) : 0,
+      origin: 'local',
+    });
+  }
+
+  let changedLocal = false;
+  for (const r of remote) {
+    if (!r || typeof r.abbr !== 'string' || !r.abbr.trim()) continue;
+    const abbr = r.abbr.trim().replace(/\s+/g, ' ');
+    const key = abbr.toLowerCase();
+    const rTime = Number.isFinite(r.clientUpdatedAt) ? Number(r.clientUpdatedAt) : 0;
+    const cur = byKey.get(key);
+    if (!cur || rTime > cur.updatedAt) {
+      if (r.deleted) {
+        if (cur && !cur.deleted) changedLocal = true;
+        byKey.set(key, { deleted: true, updatedAt: rTime, origin: 'remote' });
+      } else if (typeof r.expansion === 'string' && r.expansion.trim()) {
+        const nextEntry: GlossaryEntry = {
+          abbr,
+          expansion: r.expansion.trim(),
+          ...(typeof r.context === 'string' && r.context.trim() ? { context: r.context.trim() } : {}),
+          source: r.source === 'gemini' ? 'gemini' : 'user',
+          updatedAt: rTime,
+        };
+        if (
+          !cur ||
+          cur.deleted ||
+          cur.entry?.expansion !== nextEntry.expansion ||
+          cur.entry?.context !== nextEntry.context ||
+          cur.entry?.abbr !== nextEntry.abbr
+        ) {
+          changedLocal = true;
+        }
+        byKey.set(key, { entry: nextEntry, deleted: false, updatedAt: rTime, origin: 'remote' });
+      }
+    }
+  }
+
+  const merged: GlossaryEntry[] = [];
+  const toPush: GlossaryEntry[] = [];
+  for (const item of byKey.values()) {
+    if (!item.deleted && item.entry) {
+      merged.push(item.entry);
+      if (item.origin === 'local') toPush.push(item.entry);
+    }
+  }
+  merged.sort((a, b) => a.abbr.localeCompare(b.abbr, 'fr'));
+  return { merged, toPush, changedLocal };
+}
+
+/** Applique les tombstones de suppression au corpus local avant fusion (supprime tout fichier non modifié depuis la suppression). */
+export function applyTombstonesToCorpus(
+  local: Record<string, CorpusFile>,
+  tombstones: CloudTombstoneDoc[],
+): { cleaned: Record<string, CorpusFile>; removedPaths: string[]; deletedAtByPath: Map<string, number> } {
+  const deletedAtByPath = new Map<string, number>();
+  for (const t of tombstones) {
+    if (t.targetKind !== 'item' || !t.targetKey) continue;
+    const prev = deletedAtByPath.get(t.targetKey) ?? -1;
+    if (t.clientDeletedAt > prev) deletedAtByPath.set(t.targetKey, t.clientDeletedAt);
+  }
+  const cleaned: Record<string, CorpusFile> = {};
+  const removedPaths: string[] = [];
+  for (const [path, file] of Object.entries(local)) {
+    const delAt = deletedAtByPath.get(path);
+    if (delAt !== undefined && delAt >= (file.updatedAt ?? 0)) {
+      removedPaths.push(path);
+      continue;
+    }
+    cleaned[path] = file;
+  }
+  return { cleaned, removedPaths, deletedAtByPath };
+}
+
+/** Applique les tombstones de suppression aux brouillons locaux avant fusion. */
+export function applyTombstonesToDrafts(
+  local: Draft[],
+  tombstones: CloudTombstoneDoc[],
+): { kept: Draft[]; removedIds: string[]; deletedAtById: Map<string, number> } {
+  const deletedAtById = new Map<string, number>();
+  for (const t of tombstones) {
+    if (t.targetKind !== 'draft' || !t.targetKey) continue;
+    const prev = deletedAtById.get(t.targetKey) ?? -1;
+    if (t.clientDeletedAt > prev) deletedAtById.set(t.targetKey, t.clientDeletedAt);
+  }
+  const kept: Draft[] = [];
+  const removedIds: string[] = [];
+  for (const d of local) {
+    const delAt = deletedAtById.get(d.id);
+    if (delAt !== undefined && delAt >= (d.updatedAt ?? 0)) {
+      removedIds.push(d.id);
+      continue;
+    }
+    kept.push(d);
+  }
+  return { kept, removedIds, deletedAtById };
 }
 
 /** Fusion déterministe des brouillons locaux et distants (last-write-wins par updatedAt). */
@@ -366,7 +514,72 @@ export async function deleteCloudCorpusItem(uid: string, path: string): Promise<
   }
 }
 
-/** Synchronisation bidirectionnelle (pull + merge + push) du corpus et des brouillons avec Firestore. */
+export async function pushCloudAbbreviation(
+  uid: string,
+  entry: { abbr: string; expansion: string; context?: string; source?: 'user' | 'gemini'; updatedAt?: number },
+  deleted = false,
+): Promise<boolean> {
+  const cleanAbbr = entry.abbr.trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!uid || !cleanAbbr) return false;
+  const firestore = getFirebaseDb();
+  const id = await abbreviationIdFor(cleanAbbr);
+  const docPath = `users/${uid}/abbreviations/${id}`;
+  const ref = doc(firestore, 'users', uid, 'abbreviations', id);
+  try {
+    const existing = await getDoc(ref);
+    const payload = {
+      ownerId: uid,
+      abbr: cleanAbbr,
+      expansion: deleted ? '' : entry.expansion.trim().slice(0, 200),
+      ...(entry.context?.trim() && !deleted ? { context: entry.context.trim().slice(0, 240) } : {}),
+      source: entry.source === 'gemini' ? 'gemini' : 'user',
+      deleted,
+      clientUpdatedAt: Number.isFinite(entry.updatedAt) && Number(entry.updatedAt) >= 0 ? Number(entry.updatedAt) : Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    if (existing.exists()) {
+      await setDoc(ref, { ...payload, createdAt: existing.data().createdAt });
+    } else {
+      await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function recordCloudTombstone(
+  uid: string,
+  targetKind: 'item' | 'draft',
+  targetKey: string,
+  clientDeletedAt = Date.now(),
+): Promise<void> {
+  const cleanKey = targetKey.trim().slice(0, 240);
+  if (!uid || !cleanKey) return;
+  const firestore = getFirebaseDb();
+  const id = await tombstoneIdFor(targetKind, cleanKey);
+  const docPath = `users/${uid}/tombstones/${id}`;
+  const ref = doc(firestore, 'users', uid, 'tombstones', id);
+  try {
+    const existing = await getDoc(ref);
+    const payload = {
+      ownerId: uid,
+      targetKind,
+      targetKey: cleanKey,
+      clientDeletedAt: Math.max(0, Math.floor(clientDeletedAt)),
+      updatedAt: serverTimestamp(),
+    };
+    if (existing.exists()) {
+      await setDoc(ref, { ...payload, createdAt: existing.data().createdAt });
+    } else {
+      await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+/** Synchronisation bidirectionnelle (tombstones + corpus + brouillons + abréviations) avec Firestore. */
 export async function syncCloudCorpus(db: Db, uid: string): Promise<{ pulled: number; pushed: number }> {
   const firestore = getFirebaseDb();
   const colPath = `users/${uid}/items`;
@@ -383,12 +596,33 @@ export async function syncCloudCorpus(db: Db, uid: string): Promise<{ pulled: nu
     handleFirestoreError(error, OperationType.LIST, colPath);
   }
 
-  const corpusRemote = remoteDocs.filter((r) => !isDraftSyncPath(r.path));
-  const draftRemote = remoteDocs.filter((r) => isDraftSyncPath(r.path));
+  // Tombstones de suppression multi-appareils
+  let tombstones: CloudTombstoneDoc[] = [];
+  const tombColPath = `users/${uid}/tombstones`;
+  try {
+    const tq = query(
+      collection(firestore, tombColPath),
+      where('ownerId', '==', uid),
+      limit(MAX_SYNC_ITEMS_QUERY),
+    );
+    const tSnap = await getDocs(tq);
+    tombstones = tSnap.docs.map((d) => d.data() as CloudTombstoneDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, tombColPath);
+  }
 
-  const local = await readLocalCorpus(db);
+  const corpusRemoteAll = remoteDocs.filter((r) => !isDraftSyncPath(r.path));
+  const draftRemoteAll = remoteDocs.filter((r) => isDraftSyncPath(r.path));
+
+  const rawLocal = await readLocalCorpus(db);
+  const { cleaned: local, removedPaths: removedLocalPaths, deletedAtByPath } = applyTombstonesToCorpus(rawLocal, tombstones);
+  const corpusRemote = corpusRemoteAll.filter((r) => {
+    const delAt = deletedAtByPath.get(r.path);
+    return delAt === undefined || r.clientUpdatedAt > delAt;
+  });
+
   const { merged, toPull, toPush } = mergeCorpusMaps(local, corpusRemote);
-  if (toPull.length > 0) {
+  if (toPull.length > 0 || removedLocalPaths.length > 0) {
     await writeLocalCorpus(db, merged);
   }
 
@@ -400,9 +634,19 @@ export async function syncCloudCorpus(db: Db, uid: string): Promise<{ pulled: nu
     }
   }
 
-  const localDrafts = await db.listDrafts();
+  const rawLocalDrafts = await db.listDrafts();
+  const { kept: localDrafts, removedIds: removedDraftIds, deletedAtById } = applyTombstonesToDrafts(rawLocalDrafts, tombstones);
+  const draftRemote = draftRemoteAll.filter((r) => {
+    const rawName = r.path.slice(DRAFT_SYNC_PREFIX.length, -'.json'.length);
+    const id = decodeURIComponent(rawName);
+    const delAt = deletedAtById.get(id);
+    return delAt === undefined || r.clientUpdatedAt > delAt;
+  });
   const { toPull: draftsToPull, toPush: draftsToPush } = mergeDraftLists(localDrafts, draftRemote);
   await runWithoutDraftSyncHooks(async () => {
+    for (const id of removedDraftIds) {
+      await db.deleteDraft(id);
+    }
     for (const d of draftsToPull) {
       await db.putDraft(d);
     }
@@ -418,7 +662,37 @@ export async function syncCloudCorpus(db: Db, uid: string): Promise<{ pulled: nu
     if (ok) pushed++;
   }
 
-  return { pulled: toPull.length + draftsToPull.length, pushed };
+  // Synchronisation du lexique personnel d'abréviations
+  let remoteAbbrs: CloudAbbreviationDoc[] = [];
+  const abbrColPath = `users/${uid}/abbreviations`;
+  try {
+    const aq = query(
+      collection(firestore, abbrColPath),
+      where('ownerId', '==', uid),
+      limit(MAX_SYNC_ITEMS_QUERY),
+    );
+    const aSnap = await getDocs(aq);
+    remoteAbbrs = aSnap.docs.map((d) => d.data() as CloudAbbreviationDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, abbrColPath);
+  }
+
+  const abbrMerge = mergeAbbreviationLists(loadGlossary(), remoteAbbrs);
+  if (abbrMerge.changedLocal) {
+    runWithoutAbbreviationSyncHooks(() => {
+      saveGlossary(abbrMerge.merged);
+    });
+  }
+  for (const entry of abbrMerge.toPush) {
+    if (await pushCloudAbbreviation(uid, entry, false)) {
+      pushed++;
+    }
+  }
+
+  return {
+    pulled: toPull.length + draftsToPull.length + (abbrMerge.changedLocal ? 1 : 0) + removedLocalPaths.length + removedDraftIds.length,
+    pushed,
+  };
 }
 
 /** Aide non bloquante : envoie un fichier sauvegardé vers Firestore si un compte Google vérifié est actif. */
@@ -431,13 +705,16 @@ export function notifyCloudItemSaved(path: string, file: CorpusFile): void {
   } catch { /* firebase non initialisé en test unitaire */ }
 }
 
-/** Aide non bloquante : supprime un fichier de Firestore si un compte Google vérifié est actif. */
+/** Aide non bloquante : supprime un fichier de Firestore et écrit un tombstone multi-appareils. */
 export function notifyCloudItemDeleted(path: string): void {
   if (typeof window === 'undefined') return;
   try {
     const user = getFirebaseAuth().currentUser;
     if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
-    void deleteCloudCorpusItem(user.uid, path).catch(() => { /* ignoré hors ligne */ });
+    void Promise.all([
+      recordCloudTombstone(user.uid, 'item', path),
+      deleteCloudCorpusItem(user.uid, path),
+    ]).catch(() => { /* ignoré hors ligne */ });
   } catch { /* firebase non initialisé en test unitaire */ }
 }
 
@@ -457,12 +734,35 @@ export function notifyCloudDraftSaved(draft: Draft): void {
   } catch { /* firebase non initialisé en test unitaire */ }
 }
 
-/** Aide non bloquante : supprime un brouillon de Firestore si un compte Google vérifié est actif. */
+/** Aide non bloquante : supprime un brouillon de Firestore et écrit un tombstone multi-appareils. */
 export function notifyCloudDraftDeleted(id: string): void {
   if (typeof window === 'undefined' || !id) return;
   try {
     const user = getFirebaseAuth().currentUser;
     if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
-    void deleteCloudCorpusItem(user.uid, draftPathForId(id)).catch(() => { /* ignoré hors ligne */ });
+    void Promise.all([
+      recordCloudTombstone(user.uid, 'draft', id),
+      deleteCloudCorpusItem(user.uid, draftPathForId(id)),
+    ]).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : synchronise l'ajout ou la mise à jour d'une abréviation. */
+export function notifyCloudAbbreviationUpsert(entry: GlossaryEntry): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void pushCloudAbbreviation(user.uid, entry, false).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : marque une abréviation comme supprimée dans Firestore (tombstone multi-appareils). */
+export function notifyCloudAbbreviationDeleted(abbr: string): void {
+  if (typeof window === 'undefined' || !abbr.trim()) return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void pushCloudAbbreviation(user.uid, { abbr, expansion: '', updatedAt: Date.now() }, true).catch(() => { /* ignoré hors ligne */ });
   } catch { /* firebase non initialisé en test unitaire */ }
 }

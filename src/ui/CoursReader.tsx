@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoursTocEntry } from '../lib/cours/preview';
 
-export const COURS_FONT_SIZES = [14, 15, 16, 18, 20] as const;
+export const COURS_FONT_SIZES = [13, 14, 15, 17, 19] as const;
 
 export function useCoursFontStep(): [number, (next: number) => void] {
   const [step, setStep] = useState<number>(() => {
@@ -187,25 +187,33 @@ export function CoursReaderModal({
   previewRef: RefObject<HTMLDivElement>;
   onClose: () => void;
 }) {
+  const [focusMode, setFocusMode] = useState(false);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setFocusMode(false);
+      return;
+    }
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (focusMode) setFocusMode(false);
+        else onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open, focusMode, onClose]);
 
   if (!open) return null;
 
   const modal = (
     <div
-      className="reader-modal-overlay"
+      className={`reader-modal-overlay${focusMode ? ' is-focus' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={`Mode lecture : ${title}`}
@@ -213,63 +221,75 @@ export function CoursReaderModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="reader-modal">
+      <div className={`reader-modal${focusMode ? ' is-focus' : ''}`}>
         <div className="reader-modal-head">
           <div className="reader-modal-title">
             <b>{title}</b>
-            {subtitle && <span className="reader-meta-text">{subtitle}</span>}
+            {subtitle && !focusMode && <span className="reader-meta-text">{subtitle}</span>}
           </div>
+          {!focusMode && (
+            <div className="reader-zoom-group">
+              <button
+                type="button"
+                className="btn ghost"
+                aria-label="Réduire la taille du texte"
+                disabled={fontStep <= 0}
+                onClick={() => onFontStep(fontStep - 1)}
+              >
+                A−
+              </button>
+              <span className="reader-meta-text">{COURS_FONT_SIZES[fontStep]} px</span>
+              <button
+                type="button"
+                className="btn ghost"
+                aria-label="Agrandir la taille du texte"
+                disabled={fontStep >= 4}
+                onClick={() => onFontStep(fontStep + 1)}
+              >
+                A+
+              </button>
+              {onToggleMask && (
+                <>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    aria-pressed={Boolean(maskMode)}
+                    onClick={onToggleMask}
+                  >
+                    {maskMode ? `Tapotement (${maskCount ?? 0})` : 'Mode masque'}
+                  </button>
+                  {maskMode && (maskCount ?? 0) > 0 && onRevealAll && onHideAll && (
+                    <>
+                      <button type="button" className="btn ghost" onClick={onHideAll}>Tout masquer</button>
+                      <button type="button" className="btn ghost" onClick={onRevealAll}>Tout révéler</button>
+                    </>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                className="btn ghost"
+                aria-pressed={wikiActive}
+                onClick={onToggleWiki}
+              >
+                {wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+              </button>
+            </div>
+          )}
           <div className="reader-zoom-group">
             <button
               type="button"
               className="btn ghost"
-              aria-label="Réduire la taille du texte"
-              disabled={fontStep <= 0}
-              onClick={() => onFontStep(fontStep - 1)}
+              aria-pressed={focusMode}
+              onClick={() => setFocusMode((v) => !v)}
             >
-              A−
+              {focusMode ? 'Afficher outils' : 'Focus'}
             </button>
-            <span className="reader-meta-text">{COURS_FONT_SIZES[fontStep]} px</span>
-            <button
-              type="button"
-              className="btn ghost"
-              aria-label="Agrandir la taille du texte"
-              disabled={fontStep >= 4}
-              onClick={() => onFontStep(fontStep + 1)}
-            >
-              A+
-            </button>
-            {onToggleMask && (
-              <>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  aria-pressed={Boolean(maskMode)}
-                  onClick={onToggleMask}
-                >
-                  {maskMode ? `Tapotement (${maskCount ?? 0})` : 'Mode masque'}
-                </button>
-                {maskMode && (maskCount ?? 0) > 0 && onRevealAll && onHideAll && (
-                  <>
-                    <button type="button" className="btn ghost" onClick={onHideAll}>Tout masquer</button>
-                    <button type="button" className="btn ghost" onClick={onRevealAll}>Tout révéler</button>
-                  </>
-                )}
-              </>
-            )}
-            <button
-              type="button"
-              className="btn ghost"
-              aria-pressed={wikiActive}
-              onClick={onToggleWiki}
-            >
-              {wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
-            </button>
+            <button type="button" className="btn reader-close-btn" onClick={onClose}>Fermer</button>
           </div>
-          <button type="button" className="btn reader-close-btn" onClick={onClose}>Fermer</button>
         </div>
         <div className="reader-modal-body reader-cours-body">
-          <CoursToc entries={toc} containerRef={previewRef} />
+          {!focusMode && <CoursToc entries={toc} containerRef={previewRef} />}
           <div ref={previewRef} className="md-preview cours-reader-surface" data-font-step={fontStep} />
         </div>
       </div>

@@ -51,6 +51,37 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "path", "kind", "content", "sha", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "AbbreviationEntry": {
+      "title": "AbbreviationEntry",
+      "description": "Entrée du lexique personnel d'abréviations manuscrites synchronisée entre appareils (avec drapeau deleted pour la suppression multi-appareils).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "abbr": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "expansion": { "type": "string", "maxLength": 200 },
+        "context": { "type": "string", "maxLength": 240 },
+        "source": { "type": "string", "enum": ["user", "gemini"] },
+        "deleted": { "type": "boolean" },
+        "clientUpdatedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "abbr", "expansion", "deleted", "clientUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "SyncTombstone": {
+      "title": "SyncTombstone",
+      "description": "Marqueur de suppression horodaté pour propager la suppression d'une fiche, d'un cours ou d'un brouillon sur tous les appareils.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetKind": { "type": "string", "enum": ["item", "draft"] },
+        "targetKey": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "clientDeletedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "targetKind", "targetKey", "clientDeletedAt", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -65,6 +96,14 @@
     "/users/{userId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/CorpusItem" },
       "description": "Fiches et cours individuels synchronisés entre appareils (un document par fichier)."
+    },
+    "/users/{userId}/abbreviations/{abbrId}": {
+      "schema": { "$ref": "#/entities/AbbreviationEntry" },
+      "description": "Abréviations personnelles apprises et synchronisées entre appareils."
+    },
+    "/users/{userId}/tombstones/{tombId}": {
+      "schema": { "$ref": "#/entities/SyncTombstone" },
+      "description": "Tombstones de suppression pour éviter qu'un élément supprimé ne revienne depuis un autre appareil."
     }
   }
 }

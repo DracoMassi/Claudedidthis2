@@ -82,6 +82,7 @@ export default function App() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editPath, setEditPath] = useState<string | null>(null);
   const [coursEdit, setCoursEdit] = useState<CoursEditSeed | null>(null);
+  const [libraryOpenPath, setLibraryOpenPath] = useState<string | null>(null);
   const [kholleTargetPath, setKholleTargetPath] = useState<string | null>(null);
   const [kholleSeedMd, setKholleSeedMd] = useState<{ title: string; matiere: string; markdown: string } | null>(null);
   const [nbDrafts, setNbDrafts] = useState(0);
@@ -713,6 +714,8 @@ export default function App() {
                 if (editPath === deletedPath) setEditPath(null);
                 refreshCounts();
               }}
+              openDocPath={libraryOpenPath}
+              onOpenDocConsumed={() => setLibraryOpenPath(null)}
               refreshSignal={visitSeq['Bibliothèque']}
             />
           </section>
@@ -771,6 +774,7 @@ export default function App() {
         onNavigate={openTab}
         onOpenDoc={(item) => {
           if (item.kind === 'cours') {
+            setLibraryOpenPath(item.path);
             openTab('Bibliothèque');
           } else {
             setEditPath(item.path);

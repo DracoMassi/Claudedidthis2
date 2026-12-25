@@ -85,6 +85,8 @@ export function makeCoursPdfPageShell(o: {
   pageIndex: number;
   theme: ResolvedCoursPdfTheme;
   ecoInk?: boolean;
+  annotationMode?: CoursPdfAnnotationMode;
+  paper?: CoursPdfPaper;
 }): CoursPageShell {
   const page = document.createElement('div');
   page.className = `cours-pdf-page${o.pageIndex === 0 ? ' is-first-page' : ''}`;
@@ -100,7 +102,11 @@ export function makeCoursPdfPageShell(o: {
   head.textContent = [mat, o.title].filter(Boolean).join(' · ') || 'Cours';
 
   const body = document.createElement('div');
-  body.className = 'cours-pdf-body';
+  // IMPORTANT : appliquer pdf-cours-doc / data-annotation / data-paper AVANT la pagination
+  // pour que les marges (ex. mode « espaces » / « double ») et colonnes Cornell soient mesurées exactement.
+  body.className = 'cours-pdf-body pdf-cours-doc';
+  body.dataset.annotation = o.annotationMode ?? 'standard';
+  body.dataset.paper = o.paper ?? 'blanc';
 
   const flow = document.createElement('div');
   flow.className = 'cours-pdf-flow md-preview';
@@ -257,7 +263,14 @@ function splitParagraphToFit(
 export function paginateCoursNodes(
   nodes: HTMLElement[],
   pagesWrap: HTMLElement,
-  opts: { title: string; matiere?: string; theme: ResolvedCoursPdfTheme; ecoInk?: boolean },
+  opts: {
+    title: string;
+    matiere?: string;
+    theme: ResolvedCoursPdfTheme;
+    ecoInk?: boolean;
+    annotationMode?: CoursPdfAnnotationMode;
+    paper?: CoursPdfPaper;
+  },
 ): CoursPageShell[] {
   const shells: CoursPageShell[] = [];
   const newPage = () => {
@@ -267,6 +280,8 @@ export function paginateCoursNodes(
       pageIndex: shells.length,
       theme: opts.theme,
       ecoInk: opts.ecoInk,
+      annotationMode: opts.annotationMode,
+      paper: opts.paper,
     });
     shells.push(sh);
     pagesWrap.appendChild(sh.page);
@@ -276,7 +291,17 @@ export function paginateCoursNodes(
   let current = newPage();
   const bodyLimit = (sh: CoursPageShell) => sh.body.clientHeight || MAX_BODY_H;
   const flowHeight = (sh: CoursPageShell) => sh.flow.scrollHeight || sh.flow.getBoundingClientRect().height || 0;
-  const bodyOverflows = (sh: CoursPageShell) => flowHeight(sh) > bodyLimit(sh) + 2;
+  const bodyOverflows = (sh: CoursPageShell) => {
+    const limit = bodyLimit(sh);
+    if (flowHeight(sh) > limit + 1) return true;
+    // Vérifie le bord inférieur réel du dernier enfant (empêche toute coupe sous overflow:hidden)
+    const last = sh.flow.lastElementChild as HTMLElement | null;
+    if (!last) return false;
+    const bodyRect = sh.body.getBoundingClientRect();
+    if (bodyRect.height <= 0) return false;
+    const lastRect = last.getBoundingClientRect();
+    return lastRect.bottom - bodyRect.top > limit + 1;
+  };
 
   const appendBlock = (node: HTMLElement, idx: number): void => {
     const h = measureHeight(node);
@@ -426,7 +451,15 @@ export async function buildCoursPdfPages(
   const measureHost = document.createElement('div');
   measureHost.style.cssText = 'position:absolute;left:-99999px;top:0;width:max-content;visibility:hidden;pointer-events:none';
 
-  const measureShell = makeCoursPdfPageShell({ title: naturalTitle, matiere: o.matiere, pageIndex: 0, theme, ecoInk });
+  const measureShell = makeCoursPdfPageShell({
+    title: naturalTitle,
+    matiere: o.matiere,
+    pageIndex: 0,
+    theme,
+    ecoInk,
+    annotationMode,
+    paper,
+  });
   const measureBox = measureShell.flow;
   const contentW = annotationMode === 'cornell' || annotationMode === 'double'
     ? Math.round((COURS_A4_W - COURS_PAD_X * 2) * 0.65)
@@ -455,14 +488,12 @@ export async function buildCoursPdfPages(
       matiere: o.matiere,
       theme,
       ecoInk,
+      annotationMode,
+      paper,
     });
 
     const total = shells.length;
     shells.forEach((sh, idx) => {
-      sh.body.classList.add('pdf-cours-doc');
-      sh.body.dataset.annotation = annotationMode;
-      sh.body.dataset.paper = paper;
-      if (ecoInk) sh.page.dataset.ecoInk = '1';
       sh.footer.textContent = `${naturalTitle} · Page ${idx + 1} / ${total}`;
     });
 

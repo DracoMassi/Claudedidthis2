@@ -5,6 +5,7 @@ import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import { sha256Hex } from '../hash';
 import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
+import { INLINE_AI_DIRECTIVE_RULE } from './checks';
 import { SVG_SCHEMA_PROMPT_RULE } from './figureBlocks';
 import type { GlossaryEntry } from '../gemini/router';
 import type { Lot } from './chunk';
@@ -46,6 +47,7 @@ ${pageMappingRule}
 - Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n'utilise jamais \\text{...} hors des délimiteurs $…$).
 - Clarté, orthographe et typographie française : rends chaque phrase immédiatement compréhensible, rétablis les majuscules en début de phrase et sur les noms propres (sans majuscules aléatoires au milieu d'une phrase), corrige la ponctuation et les coupures de fin de ligne issues du scan sans dénaturer ni inventer le contenu.
 - Résolution des passages flous : N'invente rien ; exploite d'abord le sens de la phrase, le contexte mathématique/physique/littéraire et les documents d'appui pour déchiffrer les mots difficiles, et n'écris [illisible] qu'en tout dernier recours si un mot ou symbole reste véritablement indéchiffrable.
+- ${INLINE_AI_DIRECTIVE_RULE}
 - ${SVG_SCHEMA_PROMPT_RULE}`,
   ];
 
@@ -144,7 +146,7 @@ async function buildTranscriptionPartsAsync(
 
 /** Empreinte stable du contexte de transcription pour invalider le cache local si le lexique, les consignes ou les références changent. */
 export async function transcriptionContextSignature(ctx?: TranscriptionContext): Promise<string> {
-  const base = { v: 2 };
+  const base = { v: 2, aiDir: 1 };
   if (!ctx) return JSON.stringify(base);
   const refHashes = await Promise.all((ctx.referenceFiles ?? []).map((f) => sha256Hex(f.data)));
   const glossary = ctx.glossary ?? loadGlossary();

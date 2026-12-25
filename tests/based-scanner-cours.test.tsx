@@ -853,7 +853,11 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       { status: 200 },
     )));
 
-    const wikiAiBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Lier à Wikipédia (IA)')!;
+    const moreToolsBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Plus d’outils'))!;
+    await act(async () => {
+      moreToolsBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const wikiAiBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Lier à Wikipédia (IA)')!;
     await act(async () => {
       wikiAiBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });

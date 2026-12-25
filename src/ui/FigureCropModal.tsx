@@ -1,24 +1,19 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Lot } from '../lib/cours/chunk';
+import { cleanScanCanvas, encodeCanvasRaster, type ScanCleanupMode } from '../lib/cours/figureQuality';
 
 type CropRect = { x: number; y: number; w: number; h: number };
 
-const MAX_CROP_WIDTH = 1000;
+const CLEANUP_MODES: { value: ScanCleanupMode; label: string }[] = [
+  { value: 'raw', label: 'Brut' },
+  { value: 'color', label: 'Fond blanc' },
+  { value: 'mono', label: 'N&B net' },
+];
 
-function encodeCanvasCompact(src: HTMLCanvasElement): string {
-  const scale = src.width > MAX_CROP_WIDTH ? MAX_CROP_WIDTH / src.width : 1;
-  const out = document.createElement('canvas');
-  out.width = Math.max(1, Math.round(src.width * scale));
-  out.height = Math.max(1, Math.round(src.height * scale));
-  const ctx = out.getContext('2d');
-  if (!ctx) return src.toDataURL('image/png');
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, out.width, out.height);
-  ctx.drawImage(src, 0, 0, out.width, out.height);
-  const webp = out.toDataURL('image/webp', 0.86);
-  if (webp.startsWith('data:image/webp;base64,')) return webp;
-  return out.toDataURL('image/jpeg', 0.88);
+function encodeCanvasCompact(src: HTMLCanvasElement, mode: ScanCleanupMode): string {
+  const prepared = mode === 'raw' ? src : cleanScanCanvas(src, mode);
+  return encodeCanvasRaster(prepared, 1000).dataUrl;
 }
 
 async function drawSourcePageToCanvas(canvas: HTMLCanvasElement, lot: Lot, pageInLot: number): Promise<void> {
@@ -75,6 +70,7 @@ export function FigureCropModal({
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [rect, setRect] = useState<CropRect | null>(null);
+  const [cleanupMode, setCleanupMode] = useState<ScanCleanupMode>('color');
   const dragStart = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -175,7 +171,7 @@ export function FigureCropModal({
     const ctx = slice.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
-    onCrop(encodeCanvasCompact(slice));
+    onCrop(encodeCanvasCompact(slice, cleanupMode));
   };
 
   const handleFile = async (file: File | undefined) => {
@@ -195,7 +191,7 @@ export function FigureCropModal({
       const ctx = c.getContext('2d');
       if (!ctx) return;
       ctx.drawImage(img, 0, 0);
-      onCrop(encodeCanvasCompact(c));
+      onCrop(encodeCanvasCompact(c, cleanupMode));
     } catch {
       setErr('Impossible de lire ce fichier image.');
     } finally {
@@ -305,6 +301,19 @@ export function FigureCropModal({
           <button type="button" className="btn ghost" onClick={() => setRect(null)} disabled={!rect}>
             Effacer la zone
           </button>
+          <div className="schema-lab-seg-group" role="group" aria-label="Nettoyage polycopié">
+            {CLEANUP_MODES.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                className={`schema-lab-seg ${cleanupMode === m.value ? 'is-active' : ''}`}
+                onClick={() => setCleanupMode(m.value)}
+                title="Nettoie le fond papier et les ombres à l’enregistrement"
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
           <span className="sp" />
           <button type="button" className="btn ghost" onClick={onClose}>
             Annuler

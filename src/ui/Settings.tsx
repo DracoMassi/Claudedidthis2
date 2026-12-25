@@ -13,6 +13,7 @@ import AnnotationPdfBar from './AnnotationPdfBar';
 import { AVAILABLE_GEMINI_MODELS, GEMINI_TASK_LIST } from '../lib/gemini/router';
 import { Notice, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
+import { SchemaLabModal } from './SchemaLabModal';
 import SlidingGroup from './SlidingGroup';
 import { useDriveAuth } from './useDriveAuth';
 import type { AccountState } from './useAccount';
@@ -98,6 +99,7 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
   const [vaultLoading, setVaultLoading] = useState(false);
   const [vaultBusy, setVaultBusy] = useState(false);
   const [pendingDriveConfirm, setPendingDriveConfirm] = useState<PendingDriveConfirm | null>(null);
+  const [schemaLabOpen, setSchemaLabOpen] = useState(false);
   const drive = useDriveAuth();
 
   useEffect(() => {
@@ -473,6 +475,14 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
             {text('modelSecours', 'Modèle de secours (optionnel)')}
           </div>
           <ModelSwitch />
+          <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
+            <button type="button" className="btn ghost" onClick={() => setSchemaLabOpen(true)}>
+              Ouvrir le Labo schéma
+            </button>
+            <span className="muted" style={{ fontSize: 13 }}>
+              Teste une capture seule (nettoyage polycopié, SVG et contrôle visuel) sans importer un cours.
+            </span>
+          </div>
           <details className="settings-fold-inner" style={{ marginTop: 12 }} open={group === 'modele'}>
             <summary className="settings-fold-title">Personnaliser le modèle par tâche</summary>
             <div className="settings-router-list" style={{ marginTop: 10 }}>
@@ -786,6 +796,7 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
           </div>
         </div>
       )}
+      <SchemaLabModal open={schemaLabOpen} onClose={() => setSchemaLabOpen(false)} />
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { TruncatedError } from '../errors';
 import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import type { Problem } from '../types';
-import { checkMarkdown } from './checks';
+import { INLINE_AI_DIRECTIVE_RULE, checkMarkdown, detectInlineAiDirectives } from './checks';
 import type { Lot } from './chunk';
 import {
   applyFrenchMathTypography,
@@ -340,6 +340,14 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
   }
 
   parts.push(targets.join('\n'));
+  parts.push(INLINE_AI_DIRECTIVE_RULE);
+
+  const inlineDirs = detectInlineAiDirectives(o.md);
+  if (inlineDirs.length) {
+    parts.push(
+      `=== CONSIGNES IA TROUVÉES DANS LE TEXTE À EXÉCUTER PUIS SUPPRIMER ===\n${inlineDirs.map((d) => `- Ligne ${d.line} : « ${d.snippet} »`).join('\n')}`,
+    );
+  }
 
   const glossaryBlock = formatGlossaryForPrompt(loadGlossary());
   if (glossaryBlock) parts.push(glossaryBlock);

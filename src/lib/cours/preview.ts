@@ -403,6 +403,106 @@ export type RenderMarkdownPreviewOptions = {
   generatingFigureKey?: string | null;
 };
 
+const PROOF_TRANSITION_RE =
+  /^(?:En\s+effet\b|Par\s+l['’]absurde\b|Ainsi\b|Ou\s+bien\b|Sinon\b|D['’]une\s+part\b|D['’]autre\s+part\b|De\s+plus\b|De\s+m[eê]me\b|Par\s+cons[eé]quent\b|On\s+en\s+d[eé]duit\b|Ceci\s+contredit\b|Donc\b|Initialisation\b|H[eé]r[eé]dit[eé]\b|Conclusion\b|Analyse\b|Synth[eè]se\b|Sens\s+[⇒⇐=<>]|1er\s+cas\b|2e\s+cas\b|Cas\s+\d)/i;
+
+const ABBREV_END_RE = /(?:^|\s)(?:M|Mme|Mr|cf|ex|etc|fig|p|resp|env|approx|nb|n|vol|ch|chap|prop|def|th|rem|cor)\.\s*$/i;
+
+/**
+ * Découpe non destructivement un long paragraphe unique de démonstration / exemple / méthode
+ * en sous-paragraphes courts et lisibles (ne coupe jamais dans `$...$`, `$$...$$`, `` `...` `` ni `(...)`).
+ */
+export function splitDenseCalloutParagraph(
+  rawText: string,
+  kind: string | null,
+): { label: string | null; paragraphs: string[] } {
+  const text = rawText.trim();
+  const minLen = kind === 'demonstration' || kind === 'exemple' || kind === 'methode' ? 210 : 340;
+  if (!kind || !['demonstration', 'exemple', 'methode', 'remarque', 'piege'].includes(kind) || text.length < minLen) {
+    return { label: null, paragraphs: [text] };
+  }
+
+  let label: string | null = null;
+  let body = text;
+  const labelMatch = text.match(/^(\*\*(?:[^*]{2,48}?)\*\*\.?(?:\s*[:.]\s*|\s+))(.*)$/);
+  if (labelMatch && labelMatch[2].trim().length >= 80) {
+    label = labelMatch[1].trim().replace(/\s*:\s*$/, ' :');
+    body = labelMatch[2].trim();
+  }
+
+  const sentences: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let i = 0;
+  while (i < body.length) {
+    if (body.startsWith('$$', i)) {
+      const end = body.indexOf('$$', i + 2);
+      i = end === -1 ? body.length : end + 2;
+      continue;
+    }
+    if (body[i] === '$' && body[i - 1] !== '\\') {
+      const end = body.indexOf('$', i + 1);
+      i = end === -1 ? body.length : end + 1;
+      continue;
+    }
+    if (body[i] === '`') {
+      const end = body.indexOf('`', i + 1);
+      i = end === -1 ? body.length : end + 1;
+      continue;
+    }
+    if (body[i] === '(') parenDepth++;
+    else if (body[i] === ')' && parenDepth > 0) parenDepth--;
+
+    if (parenDepth === 0 && (body[i] === '.' || body[i] === '!' || body[i] === '?')) {
+      const next = body[i + 1];
+      if (next === ' ' || next === '\u00A0') {
+        const upToHere = body.slice(start, i + 1);
+        let j = i + 1;
+        while (j < body.length && (body[j] === ' ' || body[j] === '\u00A0')) j++;
+        const after = body[j];
+        const isSentenceStart = Boolean(after && (/[A-ZÉÈÊÀÂÎÏÔÙÛÇ«$0-9]/.test(after)));
+        if (isSentenceStart && !ABBREV_END_RE.test(upToHere + ' ')) {
+          sentences.push(body.slice(start, i + 1).trim());
+          start = j;
+          i = j;
+          continue;
+        }
+      }
+    }
+    i++;
+  }
+  const tail = body.slice(start).trim();
+  if (tail) sentences.push(tail);
+
+  if (sentences.length <= 1) {
+    return { label, paragraphs: [body] };
+  }
+
+  const paragraphs: string[] = [];
+  let buf = '';
+  for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
+    const s = sentences[sIdx];
+    const remaining = sentences.slice(sIdx).join(' ').length;
+    if (!buf) {
+      buf = s;
+      continue;
+    }
+    const isTransition = PROOF_TRANSITION_RE.test(s);
+    const shouldBreak =
+      (isTransition && buf.length >= 75 && remaining >= 40) ||
+      (buf.length >= 250 && remaining >= 45);
+    if (shouldBreak) {
+      paragraphs.push(buf);
+      buf = s;
+    } else {
+      buf = `${buf} ${s}`;
+    }
+  }
+  if (buf) paragraphs.push(buf);
+
+  return { label, paragraphs };
+}
+
 /**
  * Aperçu enrichi d'un cours Markdown : titres (# à ####), paragraphes, gras/italique/code/liens,
  * blocs de code, tableaux, listes ordonnées et à puces, citations/encadrés pédagogiques,
@@ -449,10 +549,10 @@ export function renderMarkdownPreview(
     generatingKey: opts?.generatingFigureKey,
   };
 
-  const appendTextWithFigures = (target: HTMLElement, tag: 'p' | 'li', text: string) => {
+  const appendTextWithFigures = (target: HTMLElement, tag: 'p' | 'li', text: string, className?: string) => {
     const matches = [...text.matchAll(FIGURE_INLINE_RE)];
     if (matches.length === 0) {
-      target.append(el(tag, text));
+      target.append(el(tag, text, className));
       return;
     }
     if (tag === 'li') {
@@ -527,11 +627,29 @@ export function renderMarkdownPreview(
     const kind = detectCallout(quoteLines);
     if (kind) bq.dataset.callout = kind;
 
+    const hasBlankBreak = quoteLines.some((l) => !l.trim());
+    const hasList = quoteLines.some((l) => /^\s*[-*]\s+/.test(l));
+
     let qPara: string[] = [];
     let qList: HTMLUListElement | null = null;
     const flushQPara = () => {
       if (!qPara.length) return;
-      appendTextWithFigures(bq, 'p', qPara.join(' '));
+      const joined = qPara.join(' ');
+      if (!hasBlankBreak && !hasList) {
+        const split = splitDenseCalloutParagraph(joined, kind);
+        if (split.label || split.paragraphs.length > 1) {
+          if (split.label) {
+            appendTextWithFigures(bq, 'p', split.label, 'md-callout-label');
+          }
+          for (const para of split.paragraphs) {
+            appendTextWithFigures(bq, 'p', para);
+          }
+          bq.classList.add('is-aerated');
+          qPara = [];
+          return;
+        }
+      }
+      appendTextWithFigures(bq, 'p', joined);
       qPara = [];
     };
     for (const ql of quoteLines) {

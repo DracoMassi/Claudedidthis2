@@ -81,7 +81,35 @@ function extractMathSegments(s: string): { segments: { expr: string; display: bo
   return { segments, orphelins };
 }
 
-/** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles. */
+/** Consigne partagée par l'import (transcribe.ts) et la réparation (repair.ts) pour exécuter et retirer les ordres écrits pour l'IA. */
+export const INLINE_AI_DIRECTIVE_RULE =
+  'CONSIGNES ADRESSÉES À L’IA DANS LE DOCUMENT : si le cours contient une note écrite par l’étudiant pour une IA (ex. « Gemini, fais… », « Gémini, écris… », « Claude, complète… », « si Gemini/Claude lit ça, démontre-le… », « [IA : …] »), EXÉCUTE réellement cette demande à l’endroit exact (rédige la démonstration, complète les cas triviaux, trace le schéma SVG, explique ou corrige le point demandé avec rigueur) et SUPPRIME intégralement la phrase-consigne : elle ne doit JAMAIS être recopiée dans le cours final.';
+
+const INLINE_AI_DIRECTIVE_PATTERNS: RegExp[] = [
+  /si\s+(?:gemini|g[eé]mini|claude|l['’]?ia|chatgpt)\s*[»"']?\s+lit\s+(?:ça|ca|ceci|ce\s+cours)/i,
+  /\b(?:gemini|g[eé]mini|claude)\s*[»"']?\s*[:,]\s*(?:fais|fait|ecris|écris|ecrit|écrit|complete|complète|redige|rédige|demontre|démontre|montre|ajoute|trace|dessine|corrige|explique|detaille|détaille|donne|mets|fais-le|fais-moi)/i,
+  /\b(?:gemini|g[eé]mini|claude)\s*[»"']?\s+(?:fais|fait|ecris|écris|ecrit|écrit|complete|complète|redige|rédige|demontre|démontre|trace|dessine|corrige|explique|detaille|détaille)\b/i,
+  /\[\s*(?:gemini|g[eé]mini|claude|ia)\s*[:,-][^\]]{3,}\]/i,
+];
+
+/** Repère les consignes adressées à Gemini/Claude/IA restées recopiées dans le Markdown d'un cours. */
+export function detectInlineAiDirectives(md: string): { line: number; snippet: string }[] {
+  const prose = stripMarkdownCode(md);
+  const lines = prose.split('\n');
+  const hits: { line: number; snippet: string }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].trim();
+    if (!raw || /^<!--/.test(raw)) continue;
+    // Ignore le contenu à l'intérieur des formules $...$ / $$...$$
+    const withoutMath = raw.replace(/\$\$[\s\S]*?\$\$/g, ' ').replace(/\$[^$\n]+\$/g, ' ');
+    if (INLINE_AI_DIRECTIVE_PATTERNS.some((re) => re.test(withoutMath))) {
+      hits.push({ line: i + 1, snippet: raw.length > 90 ? `${raw.slice(0, 89)}…` : raw });
+    }
+  }
+  return hits;
+}
+
+/** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles, consignes IA restées en clair. */
 export function checkMarkdown(md: string): Problem[] {
   const out: Problem[] = [];
   const prose = stripMarkdownCode(md);
@@ -105,6 +133,12 @@ export function checkMarkdown(md: string): Problem[] {
   if (n > 0) out.push({ code: 'lint', message: `${n} passage${n > 1 ? 's' : ''} [illisible] à relire` });
   const nl = (prose.match(/\[lot non transcrit/g) ?? []).length;
   if (nl > 0) out.push({ code: 'lint', message: `${nl} lot${nl > 1 ? 's' : ''} non transcrit${nl > 1 ? 's' : ''} : relance-le dans Imports en cours` });
+  for (const dir of detectInlineAiDirectives(md)) {
+    out.push({
+      code: 'lint',
+      message: `Consigne IA restée recopiée (ligne ${dir.line}) : « ${dir.snippet} » — lance « Réparer / Enrichir avec Gemini » pour l’exécuter et la supprimer.`,
+    });
+  }
   for (const dup of detectDuplicateSections(md)) {
     out.push({
       code: 'lint',

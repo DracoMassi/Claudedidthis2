@@ -19,6 +19,30 @@ export function loadGlossary(): GlossaryEntry[] {
   return Array.isArray(raw) ? raw.filter((e) => e && typeof e.abbr === 'string' && typeof e.expansion === 'string') : [];
 }
 
+export type AbbreviationSyncHooks = {
+  onUpsert?: (entry: GlossaryEntry) => void;
+  onDelete?: (abbr: string) => void;
+};
+
+let abbrSyncHooks: AbbreviationSyncHooks = {};
+let suppressAbbrHooks = false;
+
+/** Branche la synchronisation cloud (Firestore) sans créer de dépendance circulaire. */
+export function setAbbreviationSyncHooks(hooks: AbbreviationSyncHooks): void {
+  abbrSyncHooks = hooks;
+}
+
+/** Exécute une mise à jour locale du lexique sans redéclencher d'envoi cloud (lors d'un pull). */
+export function runWithoutAbbreviationSyncHooks<T>(fn: () => T): T {
+  const prev = suppressAbbrHooks;
+  suppressAbbrHooks = true;
+  try {
+    return fn();
+  } finally {
+    suppressAbbrHooks = prev;
+  }
+}
+
 /** Sauvegarde le lexique d'abréviations et notifie l'interface. */
 export function saveGlossary(entries: GlossaryEntry[]): void {
   const cleaned: GlossaryEntry[] = [];
@@ -41,6 +65,7 @@ export function saveGlossary(entries: GlossaryEntry[]): void {
   saveSettings({ abbreviations: cleaned });
   try {
     window.dispatchEvent(new Event('sequentia-settings-changed'));
+    window.dispatchEvent(new Event('sequentia-abbr-changed'));
   } catch { /* environnement Node / test */ }
 }
 
@@ -51,24 +76,28 @@ export function upsertGlossaryEntry(entry: GlossaryEntry): GlossaryEntry[] {
   if (!abbr || !expansion) return loadGlossary();
   const cur = loadGlossary();
   const key = abbr.toLowerCase();
-  const next = cur.filter((e) => e.abbr.trim().toLowerCase() !== key);
-  next.push({
+  const saved: GlossaryEntry = {
     abbr,
     expansion,
     ...(entry.context?.trim() ? { context: entry.context.trim() } : {}),
     source: entry.source ?? 'user',
     updatedAt: Date.now(),
-  });
+  };
+  const next = cur.filter((e) => e.abbr.trim().toLowerCase() !== key);
+  next.push(saved);
   next.sort((a, b) => a.abbr.localeCompare(b.abbr, 'fr'));
   saveGlossary(next);
+  if (!suppressAbbrHooks) abbrSyncHooks.onUpsert?.(saved);
   return next;
 }
 
 /** Supprime une abréviation du lexique. */
 export function removeGlossaryEntry(abbr: string): GlossaryEntry[] {
-  const key = normalizeAbbr(abbr).toLowerCase();
+  const normalized = normalizeAbbr(abbr);
+  const key = normalized.toLowerCase();
   const next = loadGlossary().filter((e) => e.abbr.trim().toLowerCase() !== key);
   saveGlossary(next);
+  if (!suppressAbbrHooks && normalized) abbrSyncHooks.onDelete?.(normalized);
   return next;
 }
 

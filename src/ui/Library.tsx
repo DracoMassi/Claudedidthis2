@@ -81,10 +81,12 @@ type Props = {
   onRedo?: (brief: Brief) => void;
   onSendRefs?: (ref: Ref) => void;
   onItemDeleted?: (deletedPath: string) => void;
+  openDocPath?: string | null;
+  onOpenDocConsumed?: () => void;
   refreshSignal?: number;
 };
 
-export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, onItemDeleted, refreshSignal }: Props) {
+export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, onItemDeleted, openDocPath, onOpenDocConsumed, refreshSignal }: Props) {
   const corpus = useCorpus(db, repo);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [msg, setMsg] = useState('');
@@ -148,6 +150,16 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   useEffect(() => {
     reloadIndex();
   }, [reloadIndex, refreshSignal]);
+
+  useEffect(() => {
+    if (!openDocPath || !items.length) return;
+    const match = items.find((i) => i.path === openDocPath);
+    if (match) {
+      void open(match);
+      onOpenDocConsumed?.();
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDocPath, items]);
 
   const shown = useMemo(() => {
     const filtered = filterItems(items, {

@@ -107,22 +107,22 @@ async function runPostScanFinalAudit(
       compareMode: context?.compareMode,
     });
 
+    const status: 'corrected' | 'partial' = audit.problemsAfter.length > 0 ? 'partial' : 'corrected';
     const summary = audit.aiCorrected
       ? `Rendu final inspecté (${audit.snapshotCount > 0 ? `${audit.snapshotCount} page${audit.snapshotCount > 1 ? 's' : ''} visuelle${audit.snapshotCount > 1 ? 's' : ''}` : 'Markdown & KaTeX'}) et auto-corrigé par Gemini avant affichage.`
-      : 'Rendu final contrôlé par Gemini : aucune anomalie majeure restante.';
+      : audit.problemsAfter.length > 0
+        ? `Rendu final contrôlé : ${audit.problemsAfter.length} point${audit.problemsAfter.length > 1 ? 's' : ''} reste${audit.problemsAfter.length > 1 ? 'nt' : ''} à vérifier.`
+        : 'Rendu final contrôlé par Gemini : aucune anomalie majeure restante.';
 
-    if (audit.changed) {
-      await q.saveFinalResult(id, audit.md, {
-        beforeMd: rawMd,
-        note: summary,
-      });
-    } else if (audit.aiCorrected) {
-      await q.saveFinalResult(id, audit.md, { note: summary });
-    }
+    await q.saveFinalResult(id, audit.md, {
+      ...(audit.changed ? { beforeMd: rawMd } : {}),
+      note: summary,
+      status,
+    });
 
     if (audit.problemsAfter.length > 0) {
       return {
-        outcome: 'ok',
+        outcome: 'warn',
         message: `Transcription terminée et relue par Gemini (${audit.problemsAfter.length} point${audit.problemsAfter.length > 1 ? 's' : ''} à vérifier dans Relire).`,
       };
     }
@@ -134,15 +134,14 @@ async function runPostScanFinalAudit(
     };
   } catch {
     const cleaned = quickCleanCoursMarkdown(rawMd, meta?.chapitre || title);
-    if (cleaned !== rawMd) {
-      await q.saveFinalResult(id, cleaned, {
-        beforeMd: rawMd,
-        note: 'Nettoyage automatique appliqué (l’audit visuel Gemini n’a pas pu aboutir).',
-      });
-    }
+    await q.saveFinalResult(id, cleaned, {
+      ...(cleaned !== rawMd ? { beforeMd: rawMd } : {}),
+      note: 'Nettoyage local appliqué : l’audit visuel Gemini n’a pas abouti. Tu peux le relancer dans l’éditeur.',
+      status: 'failed',
+    });
     return {
-      outcome: 'ok',
-      message: 'Transcription terminée. Relis les lots marqués « À contrôler »',
+      outcome: 'warn',
+      message: 'Transcription terminée, mais l’audit visuel Gemini a échoué. Tu peux le relancer dans Relire.',
     };
   }
 }

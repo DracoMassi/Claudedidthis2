@@ -24,6 +24,7 @@ type State = {
   finalMd?: string;
   finalBeforeMd?: string;
   finalAuditNote?: string;
+  finalAuditStatus?: 'corrected' | 'partial' | 'failed';
 };
 const key = (id: string) => `import:${id}`;
 const INDEX = 'import:index';
@@ -222,22 +223,29 @@ export class ImportQueue {
   async saveFinalResult(
     id: string,
     finalMd: string,
-    meta?: { beforeMd?: string; note?: string },
+    meta?: { beforeMd?: string; note?: string; status?: 'corrected' | 'partial' | 'failed' },
   ): Promise<void> {
     const st = await this.load(id);
     st.finalMd = finalMd;
     if (meta?.beforeMd !== undefined) st.finalBeforeMd = meta.beforeMd;
     if (meta?.note !== undefined) st.finalAuditNote = meta.note;
+    if (meta?.status !== undefined) st.finalAuditStatus = meta.status;
     await this.save(id, st);
   }
 
   /** Retourne les informations de contrôle/auto-correction IA effectuées avant ouverture dans Relire. */
-  async finalAuditInfo(id: string): Promise<{ audited: boolean; beforeMd?: string; note?: string }> {
+  async finalAuditInfo(id: string): Promise<{
+    audited: boolean;
+    beforeMd?: string;
+    note?: string;
+    status?: 'corrected' | 'partial' | 'failed';
+  }> {
     const st = await this.load(id);
     return {
       audited: Boolean(st.finalMd || st.finalAuditNote),
       beforeMd: st.finalBeforeMd,
       note: st.finalAuditNote,
+      status: st.finalAuditStatus,
     };
   }
 

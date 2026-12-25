@@ -208,5 +208,76 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['kind', 'content', 'sha', 'clientUpdatedAt', 'updatedAt']);
       allow delete: if isValidId(userId) && isValidId(itemId) && isOwner(userId) && existing().ownerId == request.auth.uid;
     }
+
+    function isValidAbbreviationEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'abbr', 'expansion', 'deleted', 'clientUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'abbr', 'expansion', 'context', 'source', 'deleted', 'clientUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.abbr is string && data.abbr.size() >= 1 && data.abbr.size() <= 40 &&
+        data.expansion is string && data.expansion.size() <= 200 &&
+        isOptionalString(data, 'context', 240) &&
+        isOptionalEnum(data, 'source', ['user', 'gemini']) &&
+        data.deleted is bool &&
+        data.clientUpdatedAt is number && data.clientUpdatedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncTombstone(data, userId) {
+      return data.keys().hasAll(['ownerId', 'targetKind', 'targetKey', 'clientDeletedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'targetKind', 'targetKey', 'clientDeletedAt', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.targetKind is string && data.targetKind in ['item', 'draft'] &&
+        data.targetKey is string && data.targetKey.size() >= 1 && data.targetKey.size() <= 240 &&
+        data.clientDeletedAt is number && data.clientDeletedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Abréviations personnelles synchronisées (/users/{userId}/abbreviations/{abbrId})
+    match /users/{userId}/abbreviations/{abbrId} {
+      allow get: if isValidId(userId) && isValidId(abbrId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(abbrId) &&
+        isValidAbbreviationEntry(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(abbrId) &&
+        isValidAbbreviationEntry(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['abbr', 'expansion', 'context', 'source', 'deleted', 'clientUpdatedAt', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(abbrId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Tombstones de suppression multi-appareils (/users/{userId}/tombstones/{tombId})
+    match /users/{userId}/tombstones/{tombId} {
+      allow get: if isValidId(userId) && isValidId(tombId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(tombId) &&
+        isValidSyncTombstone(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(tombId) &&
+        isValidSyncTombstone(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().targetKind == existing().targetKind &&
+        incoming().targetKey == existing().targetKey &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['clientDeletedAt', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(tombId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
   }
 }

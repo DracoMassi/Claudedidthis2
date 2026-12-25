@@ -9,12 +9,14 @@ import {
 import { printCours } from '../lib/export/coursPdf';
 import { splitPdf, type Lot } from '../lib/cours/chunk';
 import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
-import { extractFigureContext, generateFigureSvgWithGemini, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
+import { extractFigureContext, findFigureOriginalInMarkdown, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
+import { parseDataUrlBytes, runUniversalFigurePipeline, type PipelineDiscipline } from '../lib/cours/figureQuality';
 import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { extractCoursTitle, extractCoursToc, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
 import { ImportQueue, type LotInfo } from '../lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
 import {
+  auditAndRepairFinalCours,
   findIllisibleOffsets,
   optimizeCoursLayoutForPdf,
   pickIllisibleLots,
@@ -37,9 +39,11 @@ import type { Problem } from '../lib/types';
 import AbbreviationBanner from './AbbreviationBanner';
 import ActionsMenu from './ActionsMenu';
 import AnnotationPdfBar from './AnnotationPdfBar';
+import { CoursAuditDiff, type AuditStatusKind } from './CoursAuditDiff';
 import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
 import PdfExportModal from './PdfExportModal';
 import { FigureCropModal } from './FigureCropModal';
+import { SchemaLabModal } from './SchemaLabModal';
 import DocumentScanner from './DocumentScanner';
 import DrivePickerPanel from './DrivePickerPanel';
 import { TextArea, TextField } from './Field';
@@ -170,6 +174,9 @@ export default function Cours({
   const [wikiLinkCount, setWikiLinkCount] = useState(0);
   const [repairInstruction, setRepairInstruction] = useState('');
   const [undoMd, setUndoMd] = useState<string | null>(null);
+  const [auditStatus, setAuditStatus] = useState<AuditStatusKind | null>(null);
+  const [auditNote, setAuditNote] = useState<string | undefined>(undefined);
+  const [auditBusy, setAuditBusy] = useState(false);
   const [illisibleCursor, setIllisibleCursor] = useState(0);
   const [autoAuditFinal, setAutoAuditFinal] = useState(true);
   const [pasted, setPasted] = useState('');
@@ -203,6 +210,7 @@ export default function Cours({
   const [desktopLayout, setDesktopLayout] = useState<'split' | 'edit' | 'preview'>('split');
   const [rightPane, setRightPane] = useState<'rendu' | 'source'>('rendu');
   const [mobilePane, setMobilePane] = useState<'editer' | 'rendu' | 'source'>('editer');
+  const [schemaLabOpen, setSchemaLabOpen] = useState(false);
   const drive = useDriveAuth();
 
   const activeMatiere = view ? view.meta.matiere : meta.matiere;
@@ -367,6 +375,8 @@ export default function Cours({
     setPage(1);
     setConflict(null);
     setUndoMd(audit.beforeMd && audit.beforeMd !== loadedMd ? audit.beforeMd : null);
+    setAuditStatus(audit.status ?? (audit.audited ? 'clean' : null));
+    setAuditNote(audit.note);
     setMsg(audit.note ?? '');
     setIllisibleCursor(0);
     setRightPane('rendu');
@@ -487,14 +497,83 @@ export default function Cours({
       }
       setUndoMd(view.md);
       setView((prev) => (prev ? { ...prev, md: repaired } : prev));
+      setAuditStatus('corrected');
+      setAuditNote('Réparation et relecture effectuées par Gemini.');
       setIllisibleCursor(0);
       const u = budget.used();
       setUsed(`${u.day}/${u.limit}`);
       setMsg('Cours réparé et vérifié avec Gemini. Tu peux annuler en un clic si besoin.');
     } catch (e) {
+      setAuditStatus('failed');
       setMsg(messageFor(e));
     } finally {
       setRepairBusy(false);
+    }
+  };
+
+  const runVisualAuditNow = async () => {
+    if (!view) return;
+    const s = getSettings();
+    if (!s.geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages pour relancer l’audit visuel.');
+      return;
+    }
+    setAuditBusy(true);
+    setMsg('');
+    try {
+      const ctx = await programCtrl.resolveContext();
+      const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
+      const r = resolveModelsForTask('layout', s);
+      const cfg: RobustCfg = {
+        key: s.geminiKey,
+        models: r.models,
+        budget,
+        task: r.task,
+        taskLabel: r.taskLabel,
+        reason: r.reason,
+        onEvent: (e) => setMsg(`${r.taskLabel} · ${e.message}`),
+      };
+      const res = await auditAndRepairFinalCours({
+        cfg,
+        md: view.md,
+        title: view.meta.chapitre || 'Cours Séquentia',
+        matiere: view.meta.matiere,
+        niveau: view.meta.niveau,
+        lots,
+        programme: ctx.programme,
+        referenceLabels: ctx.referenceLabels,
+        referenceSnippets: ctx.referenceSnippets,
+        referenceFiles: ctx.referenceFiles,
+        compareMode: ctx.compareMode,
+      });
+      const u = budget.used();
+      setUsed(`${u.day}/${u.limit}`);
+      const nextStatus: AuditStatusKind = res.problemsAfter.length > 0 ? 'partial' : res.aiCorrected ? 'corrected' : 'clean';
+      const note = res.aiCorrected
+        ? `Audit visuel terminé (${res.snapshotCount} page${res.snapshotCount > 1 ? 's' : ''}) : corrections appliquées.`
+        : res.problemsAfter.length > 0
+          ? `Audit visuel terminé : ${res.problemsAfter.length} point${res.problemsAfter.length > 1 ? 's' : ''} à vérifier.`
+          : 'Audit visuel terminé : aucune anomalie majeure.';
+      if (res.changed) {
+        setUndoMd(view.md);
+        setView((prev) => (prev ? { ...prev, md: res.md } : prev));
+      }
+      setAuditStatus(nextStatus);
+      setAuditNote(note);
+      if (view.id && db) {
+        await queue().saveFinalResult(view.id, res.md, {
+          ...(res.changed ? { beforeMd: view.md } : {}),
+          note,
+          status: nextStatus === 'clean' ? 'corrected' : nextStatus,
+        });
+      }
+      setMsg(note);
+    } catch (e) {
+      setAuditStatus('failed');
+      setAuditNote('L’audit visuel Gemini n’a pas abouti.');
+      setMsg(messageFor(e));
+    } finally {
+      setAuditBusy(false);
     }
   };
 
@@ -647,17 +726,36 @@ export default function Cours({
         reason: r.reason,
         onEvent: (e) => setMsg(`Schéma SVG — ${e.message}`),
       };
-      const sourcePageImage = lots.length > 0
-        ? await captureSourcePageForGemini(lots, inferFigurePage(view.md, action.desc, page))
-        : undefined;
-      const svg = await generateFigureSvgWithGemini({
+      const existingOriginalUrl =
+        action.rawKind === 'block' ? findFigureOriginalInMarkdown(view.md, action.blockIndex) : undefined;
+      const croppedBytes = parseDataUrlBytes(existingOriginalUrl);
+      const sourceImage = croppedBytes
+        ?? (lots.length > 0
+          ? await captureSourcePageForGemini(lots, inferFigurePage(view.md, action.desc, page))
+          : undefined);
+      const matNorm = (view.meta.matiere || '').toLowerCase();
+      const discipline: PipelineDiscipline = /sii|si\b|ing[eé]nieur|m[eé]ca|cin[eé]mat/.test(matNorm)
+        ? 'si'
+        : /chimie/.test(matNorm)
+          ? 'chimie'
+          : /physique|optique|cristal/.test(matNorm)
+            ? 'physique'
+            : /math/.test(matNorm)
+              ? 'maths'
+              : 'auto';
+      const result = await runUniversalFigurePipeline({
         cfg,
         description: action.desc || action.caption,
         caption: action.caption,
         matiere: view.meta.matiere,
+        discipline,
         surroundingContext: extractFigureContext(view.md, action.desc),
-        sourcePageImage,
+        sourceImage,
+        isCropped: Boolean(croppedBytes),
+        qaMode: 'auto',
+        onStatus: (m) => setMsg(m),
       });
+      const svg = result.svg;
       const u = budget.used();
       setUsed(`${u.day}/${u.limit}`);
       setUndoMd(view.md);
@@ -677,9 +775,14 @@ export default function Cours({
         applied = next.updated;
         return next.updated ? { ...prev, md: next.md } : prev;
       });
+      const detail = result.visualQaVerdict === 'corrected'
+        ? `vérifié et corrigé (${result.callsUsed} appels)`
+        : result.autoExpanded
+          ? `marges ajustées localement (${result.callsUsed} appel)`
+          : `${result.callsUsed} appel${result.callsUsed > 1 ? 's' : ''}`;
       setMsg(
         applied
-          ? 'Schéma SVG généré. Tu peux aussi découper ton schéma original pour basculer librement.'
+          ? `Schéma SVG généré · ${detail}.${croppedBytes ? ' Extrait original réutilisé.' : ''}`
           : 'Schéma généré, mais l’emplacement n’a pas pu être remplacé automatiquement.',
       );
     } catch (e) {
@@ -793,9 +896,27 @@ export default function Cours({
           { value: 'editer', label: 'Éditer' },
           { value: 'rendu', label: 'Rendu' },
         ] as const);
+    const closeEditor = () => {
+      setView(null);
+      setLots([]);
+      setUndoMd(null);
+      setAuditStatus(null);
+      setAuditNote(undefined);
+      setConflict(null);
+      setMsg('');
+    };
     return (
       <div className="cours-editor-shell">
         <div className="card cours-header-card">
+          <div className="cours-editor-exit-row">
+            <div className="cours-editor-exit-meta">
+              <b>Édition du cours</b>
+              <span className="muted">{view.meta.chapitre || 'Sans titre'}</span>
+            </div>
+            <button type="button" className="btn ghost cours-close-editor-btn" onClick={closeEditor}>
+              Fermer l’éditeur
+            </button>
+          </div>
           <RadialMatiereSelector
             compact
             value={view.meta.matiere}
@@ -822,6 +943,22 @@ export default function Cours({
           </div>
           {problems.length === 0 ? <Notice kind="ok">Tous les contrôles sont au vert.</Notice> : <Notice kind="error"><ul style={{ margin: 0, paddingLeft: 18 }}>{problems.map((p, i) => <li key={i}>{p.message}</li>)}</ul></Notice>}
 
+          <CoursAuditDiff
+            status={auditStatus}
+            note={auditNote}
+            beforeMd={undoMd}
+            afterMd={view.md}
+            busy={auditBusy || repairBusy || layoutBusy || wikiBusy}
+            onRerunAudit={() => void runVisualAuditNow()}
+            onRestoreBefore={undoMd !== null ? () => {
+              setView({ ...view, md: undoMd });
+              setUndoMd(null);
+              setAuditStatus('clean');
+              setAuditNote('Version précédente restaurée.');
+              setMsg('Version précédente restaurée.');
+            } : undefined}
+          />
+
           <div className="cours-repair-bar" role="region" aria-label="Outils de réparation et appui programme">
             <div className="cours-repair-row">
               <input
@@ -835,7 +972,7 @@ export default function Cours({
               <button
                 type="button"
                 className="btn"
-                disabled={repairBusy || layoutBusy || wikiBusy}
+                disabled={repairBusy || layoutBusy || wikiBusy || auditBusy}
                 onClick={() => void runRepairWithGemini()}
               >
                 {repairBusy ? 'Réparation Gemini…' : 'Réparer / Enrichir avec Gemini'}
@@ -851,31 +988,48 @@ export default function Cours({
                 <button
                   type="button"
                   className="btn ghost expert-mini-btn"
-                  disabled={repairBusy || layoutBusy || wikiBusy}
+                  disabled={repairBusy || layoutBusy || wikiBusy || auditBusy}
                   onClick={removeDuplicatesQuick}
                 >
                   Supprimer les doublons ({dupInfo.removedBlocks + dupInfo.removedSections + dupInfo.removedEmptyPages})
                 </button>
               )}
-              <button type="button" className="btn ghost expert-mini-btn" onClick={cleanCoursQuick}>
-                Nettoyer résidus
-              </button>
               <button
                 type="button"
                 className="btn ghost expert-mini-btn"
-                disabled={repairBusy || layoutBusy || wikiBusy}
+                disabled={repairBusy || layoutBusy || wikiBusy || auditBusy}
                 onClick={() => void runPdfLayoutWithGemini()}
               >
                 {layoutBusy ? 'Mise en page PDF…' : 'Mise en page PDF (IA)'}
               </button>
-              <button
-                type="button"
-                className="btn ghost expert-mini-btn"
-                disabled={repairBusy || layoutBusy || wikiBusy}
-                onClick={() => void runWikiEnrichWithGemini()}
-              >
-                {wikiBusy ? 'Liens Wikipédia…' : 'Lier à Wikipédia (IA)'}
-              </button>
+              <ActionsMenu label="Plus d’outils ▾" buttonClassName="btn ghost expert-mini-btn" align="left">
+                {(close) => (
+                  <div className="lib-menu-group">
+                    <span className="lib-menu-title">Nettoyage &amp; enrichissement</span>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        close();
+                        cleanCoursQuick();
+                      }}
+                    >
+                      Nettoyer résidus mécaniques
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={repairBusy || layoutBusy || wikiBusy || auditBusy}
+                      onClick={() => {
+                        close();
+                        void runWikiEnrichWithGemini();
+                      }}
+                    >
+                      {wikiBusy ? 'Liens Wikipédia…' : 'Lier à Wikipédia (IA)'}
+                    </button>
+                  </div>
+                )}
+              </ActionsMenu>
               {undoMd !== null && (
                 <button
                   type="button"
@@ -1017,6 +1171,9 @@ export default function Cours({
               )}
               <span className="sp" />
               {conflict && <button onClick={() => void save(conflict, true)}>Écraser le cours existant</button>}
+              <button type="button" className="btn ghost cours-close-editor-btn" onClick={closeEditor}>
+                Fermer l’éditeur
+              </button>
               <ActionsMenu label="Autres ▾">
                 {(close) => (
                   <div className="lib-menu-group">
@@ -1044,18 +1201,6 @@ export default function Cours({
                       }}
                     >
                       Mode lecture plein écran
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        close();
-                        setView(null);
-                        setLots([]);
-                        setUndoMd(null);
-                      }}
-                    >
-                      Fermer l’éditeur
                     </button>
                   </div>
                 )}
@@ -1210,6 +1355,9 @@ export default function Cours({
             <button type="button" className="btn ghost" onClick={() => setShowDrive((v) => !v)}>
               {showDrive ? 'Masquer Google Drive' : 'Importer depuis Google Drive'}
             </button>
+            <button type="button" className="btn ghost" onClick={() => setSchemaLabOpen(true)}>
+              Labo schéma
+            </button>
           </div>
           {showScanner && (
             <DocumentScanner
@@ -1317,7 +1465,16 @@ export default function Cours({
                     <StatusBadge state={stateOf(l, i)} />
                     <span>Lot {i + 1} (p. {l.fromPage}-{l.toPage})</span>
                     <span className="note">{describeLot(l)}</span>
-                    {(l.state === 'suspect' || l.state === 'failed') && <button className="btn ghost" style={{ minHeight: 36, padding: '0 16px', fontSize: 14 }} disabled={busy || jobBusy} onClick={() => void rerunLot(r.id, i, r.meta?.chapitre ?? r.id)}>Relancer ce lot</button>}
+                    {i < r.done && l.state !== 'pending' && (
+                      <button
+                        className="btn ghost"
+                        style={{ minHeight: 36, padding: '0 16px', fontSize: 14 }}
+                        disabled={busy || jobBusy}
+                        onClick={() => void rerunLot(r.id, i, r.meta?.chapitre ?? r.id)}
+                      >
+                        {l.state === 'suspect' || l.state === 'failed' ? 'Relancer ce lot' : 'Relancer'}
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -1327,6 +1484,7 @@ export default function Cours({
       })}
       </ul>
       <AttemptLog refreshKey={`${msg}|${rows.length}|${job?.state}|${job?.step}`} />
+      <SchemaLabModal open={schemaLabOpen} onClose={() => setSchemaLabOpen(false)} />
     </div>
   );
 }

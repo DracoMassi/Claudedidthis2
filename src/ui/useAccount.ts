@@ -2,7 +2,10 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatGoogleAuthError, logoutDrive, signInGoogleAccount } from '../lib/drive/auth';
 import { getFirebaseAuth, testConnection } from '../lib/firebase/client';
+import { setAbbreviationSyncHooks } from '../lib/cours/abbreviations';
 import {
+  notifyCloudAbbreviationDeleted,
+  notifyCloudAbbreviationUpsert,
   notifyCloudDraftDeleted,
   notifyCloudDraftSaved,
   pullCloudAccount,
@@ -110,9 +113,14 @@ export function useAccount(db: Db | null, onSynced?: () => void): AccountState {
         notifyCloudDraftDeleted(id);
       },
     });
+    setAbbreviationSyncHooks({
+      onUpsert: (entry) => notifyCloudAbbreviationUpsert(entry),
+      onDelete: (abbr) => notifyCloudAbbreviationDeleted(abbr),
+    });
     return () => {
       unsub();
       setDraftSyncHooks({});
+      setAbbreviationSyncHooks({});
       for (const timer of draftTimers.values()) window.clearTimeout(timer);
       draftTimers.clear();
       if (pushTimerRef.current !== null) window.clearTimeout(pushTimerRef.current);

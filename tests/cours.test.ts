@@ -1261,3 +1261,240 @@ describe('saveCours, cours JSON & loadSources', () => {
     }
   });
 });
+
+describe('Pipeline schémas universel (nettoyage polycopié & QA géométrique)', () => {
+  it('blanchit un fond papier grisé tout en préservant l’encre sombre et colorée', async () => {
+    const { cleanScanPixels } = await import('../src/lib/cours/figureQuality');
+    // 4 pixels de fond grisé (210, 210, 208), 1 pixel noir (20, 20, 20), 1 pixel rouge (210, 20, 40)
+    const src = new Uint8ClampedArray([
+      210, 210, 208, 255,
+      208, 209, 207, 255,
+      212, 211, 209, 255,
+      211, 210, 208, 255,
+      20, 20, 20, 255,
+      210, 20, 40, 255,
+    ]);
+    const raw = cleanScanPixels(src, 6, 1, 'raw');
+    expect(Array.from(raw.slice(0, 3))).toEqual([210, 210, 208]);
+
+    const color = cleanScanPixels(src, 6, 1, 'color');
+    expect(color[0]).toBe(255);
+    expect(color[1]).toBe(255);
+    expect(color[2]).toBe(255);
+    // L'encre noire reste sombre
+    expect(color[16]).toBeLessThan(60);
+    // L'encre rouge reste dominante sur le rouge
+    expect(color[20]).toBeGreaterThan(color[21] + 100);
+
+    const mono = cleanScanPixels(src, 6, 1, 'mono');
+    expect(mono[0]).toBe(255);
+    expect(mono[16]).toBe(mono[17]);
+    expect(mono[16]).toBeLessThan(60);
+  });
+
+  it('analyse viewBox, primitives, auto-élargissement et sécurité SVG (<defs>, <marker>, <pattern>, <radialGradient>)', async () => {
+    const { parseViewBox, countSvgPrimitives, expandSvgViewBox, inspectSvgGeometry } = await import('../src/lib/cours/figureQuality');
+    const { sanitizeSvg } = await import('../src/lib/render/sanitizeSvg');
+
+    const richSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 320" width="100%" role="img" aria-label="Liaison pivot">
+      <defs>
+        <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1E293B"/></marker>
+        <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0,8 L8,0" stroke="#94A3B8" stroke-width="1"/></pattern>
+        <radialGradient id="sphere" cx="35%" cy="35%" r="65%"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#0A66C2"/></radialGradient>
+      </defs>
+      <rect x="0" y="0" width="680" height="320" fill="#FFFFFF" rx="12"/>
+      <rect x="80" y="200" width="120" height="40" fill="url(#hatch)" stroke="#1E293B"/>
+      <line x1="100" y1="150" x2="400" y2="150" stroke="#1E293B" stroke-width="2" marker-end="url(#arr)"/>
+      <circle cx="300" cy="150" r="24" fill="url(#sphere)"/>
+      <text x="410" y="150">x</text>
+      <script>alert(1)</script>
+    </svg>`;
+
+    const sanitized = sanitizeSvg(richSvg);
+    expect(sanitized).not.toContain('<script');
+    expect(sanitized).toContain('<marker');
+    expect(sanitized).toContain('<pattern');
+    expect(sanitized).toContain('<radialGradient');
+
+    expect(parseViewBox(sanitized)).toEqual({ x: 0, y: 0, w: 680, h: 320 });
+    expect(countSvgPrimitives(sanitized)).toEqual({ primitiveCount: 4, textCount: 1 });
+    expect(inspectSvgGeometry(sanitized).sparse).toBe(false);
+
+    const expanded = expandSvgViewBox(sanitized, { x: -10, y: 0, w: 710, h: 340 });
+    expect(parseViewBox(expanded)).toEqual({ x: -10, y: 0, w: 710, h: 340 });
+
+    const sparseReport = inspectSvgGeometry('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><line x1="0" y1="0" x2="10" y2="10"/></svg>');
+    expect(sparseReport.sparse).toBe(true);
+    expect(sparseReport.ok).toBe(false);
+  });
+
+  it('retrouve l’extrait original (Mon schéma) d’un bloc :::figure par index et le décode', async () => {
+    const { findFigureOriginalInMarkdown } = await import('../src/lib/cours/figureBlocks');
+    const { parseDataUrlBytes } = await import('../src/lib/cours/figureQuality');
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgo=';
+    const md = [
+      ':::figure',
+      'active: svg',
+      'caption: Première figure',
+      ':::',
+      '',
+      ':::figure',
+      'active: original',
+      'caption: Liaison pivot SI',
+      `original: ${tinyPng}`,
+      ':::',
+    ].join('\n');
+
+    expect(findFigureOriginalInMarkdown(md, 0)).toBeUndefined();
+    const found = findFigureOriginalInMarkdown(md, 1);
+    expect(found).toBe(tinyPng);
+    const decoded = parseDataUrlBytes(found);
+    expect(decoded?.mime).toBe('image/png');
+    expect(decoded?.data.byteLength).toBeGreaterThan(0);
+    expect(parseDataUrlBytes('javascript:alert(1)')).toBeNull();
+  });
+
+  it('aère les longues démonstrations et exemples en paragraphes courts sans couper dans les formules', async () => {
+    const { splitDenseCalloutParagraph } = await import('../src/lib/cours/preview');
+    const denseProof =
+      "**Démonstration.** Par la propriété précédente, il suffit de montrer qu'un polynôme $P$ de $\\mathbb{C}[X]$ irréductible est de degré 1. Comme $P$ n'est pas constant, $d = \\deg(P)$ est dans $\\mathbb{N}^*$. Par l'absurde, supposons que $d \\ge 2$. Par le théorème de d'Alembert-Gauss, il existe $x_0 \\in \\mathbb{C}$ tel que $P(x_0) = 0$. Ainsi $D = X - x_0$ est un diviseur unitaire de $P$ distinct de $1$ et de $P/c(P)$. Ceci contredit l'hypothèse d'irréductibilité !";
+
+    const res = splitDenseCalloutParagraph(denseProof, 'demonstration');
+    expect(res.label).toBe('**Démonstration.**');
+    expect(res.paragraphs.length).toBeGreaterThanOrEqual(2);
+    expect(res.paragraphs.join(' ')).toContain('$D = X - x_0$');
+    // Un bloc court reste intact
+    const shortProof = '**Démonstration.** Immédiat par définition.';
+    expect(splitDenseCalloutParagraph(shortProof, 'demonstration')).toEqual({
+      label: null,
+      paragraphs: [shortProof],
+    });
+  });
+
+  it('applique pdf-cours-doc, data-annotation et data-paper dès la création de chaque page PDF (avant pagination)', async () => {
+    const { makeCoursPdfPageShell } = await import('../src/lib/export/coursPdf');
+    const shell = makeCoursPdfPageShell({
+      title: 'Arithmétique des polynômes',
+      matiere: 'maths',
+      pageIndex: 1,
+      theme: 'sans',
+      ecoInk: true,
+      annotationMode: 'espaces',
+      paper: 'quadrille',
+    });
+    expect(shell.body.classList.contains('pdf-cours-doc')).toBe(true);
+    expect(shell.body.dataset.annotation).toBe('espaces');
+    expect(shell.body.dataset.paper).toBe('quadrille');
+    expect(shell.page.dataset.ecoInk).toBe('1');
+  });
+
+  it('détecte les consignes adressées à Claude/Gemini/IA et les injecte dans les prompts de transcription et de réparation', async () => {
+    const { INLINE_AI_DIRECTIVE_RULE, checkMarkdown, detectInlineAiDirectives } = await import('../src/lib/cours/checks');
+    const { transcriptionContextSignature, transcriptionPrompt } = await import('../src/lib/cours/transcribe');
+    const { buildRepairPrompt } = await import('../src/lib/cours/repair');
+
+    const md = [
+      '# Arithmétique des polynômes',
+      '',
+      'Démonstration : 1, 2, 3 triviales si Gémini lit ça écrit les toi-même.',
+      '« Claude » fait ça proprement pour le cas $n=2$.',
+      'Gemini complète cette preuve.',
+      '[IA : rédige la correction]',
+      'Texte normal : si le polynôme $P$ est unitaire, alors Claude et Gemini étudient le théorème.',
+      'Formule ignorée : $\\text{Gemini, fais ça}$.',
+      '```txt',
+      'Claude, fais le schéma ici',
+      '```',
+    ].join('\n');
+
+    const hits = detectInlineAiDirectives(md);
+    expect(hits.map((h) => h.line)).toEqual([3, 4, 5, 6]);
+
+    const probs = checkMarkdown(md);
+    expect(probs.filter((p) => p.code === 'lint' && p.message.includes('Consigne IA restée recopiée'))).toHaveLength(4);
+
+    const tPrompt = transcriptionPrompt({ index: 0, fromPage: 1, toPage: 1, data: new Uint8Array([1]) });
+    expect(tPrompt).toContain(INLINE_AI_DIRECTIVE_RULE);
+
+    const rPrompt = buildRepairPrompt({ md, matiere: 'maths', niveau: 'mpsi' });
+    expect(rPrompt).toContain(INLINE_AI_DIRECTIVE_RULE);
+    expect(rPrompt).toContain('CONSIGNES IA TROUVÉES DANS LE TEXTE À EXÉCUTER PUIS SUPPRIMER');
+    expect(rPrompt).toContain('Ligne 3');
+    expect(rPrompt).toContain('Ligne 4');
+
+    const sig = await transcriptionContextSignature();
+    expect(sig).toContain('"v":2');
+    expect(sig).toContain('"aiDir":1');
+  });
+
+  it('fusionne les abréviations et applique les tombstones de suppression multi-appareils', async () => {
+    const {
+      mergeAbbreviationLists,
+      applyTombstonesToCorpus,
+      applyTombstonesToDrafts,
+    } = await import('../src/lib/firebase/sync');
+
+    const localAbbr = [
+      { abbr: 'cqfd', expansion: 'ce qu’il fallait démontrer', source: 'user' as const, updatedAt: 100 },
+      { abbr: 'evn', expansion: 'espace vectoriel normé', source: 'user' as const, updatedAt: 300 },
+      { abbr: 'old', expansion: 'ancien terme', source: 'user' as const, updatedAt: 50 },
+    ];
+    const remoteAbbr = [
+      { ownerId: 'u1', abbr: 'cqfd', expansion: 'CQFD développé', source: 'gemini' as const, deleted: false, clientUpdatedAt: 200 },
+      { ownerId: 'u1', abbr: 'old', expansion: '', source: 'user' as const, deleted: true, clientUpdatedAt: 120 },
+      { ownerId: 'u1', abbr: 'th.', expansion: 'théorème', source: 'gemini' as const, deleted: false, clientUpdatedAt: 150 },
+    ];
+
+    const res = mergeAbbreviationLists(localAbbr, remoteAbbr);
+    expect(res.changedLocal).toBe(true);
+    expect(res.merged.map((e) => `${e.abbr}:${e.expansion}`)).toEqual([
+      'cqfd:CQFD développé',
+      'evn:espace vectoriel normé',
+      'th.:théorème',
+    ]);
+    expect(res.toPush.map((e) => e.abbr)).toEqual(['evn']);
+
+    const localCorpus = {
+      'corpus/cours/maths/a.md': { content: '# A', sha: '1', updatedAt: 100 },
+      'corpus/cours/maths/b.md': { content: '# B', sha: '2', updatedAt: 500 },
+    };
+    const tombRes = applyTombstonesToCorpus(localCorpus, [
+      { ownerId: 'u1', targetKind: 'item', targetKey: 'corpus/cours/maths/a.md', clientDeletedAt: 200 },
+      { ownerId: 'u1', targetKind: 'item', targetKey: 'corpus/cours/maths/b.md', clientDeletedAt: 300 },
+    ]);
+    expect(tombRes.removedPaths).toEqual(['corpus/cours/maths/a.md']);
+    expect(Object.keys(tombRes.cleaned)).toEqual(['corpus/cours/maths/b.md']);
+
+    const draftRes = applyTombstonesToDrafts(
+      [
+        { id: 'd1', fiche: null, problems: [], updatedAt: 100 },
+        { id: 'd2', fiche: null, problems: [], updatedAt: 400 },
+      ],
+      [
+        { ownerId: 'u1', targetKind: 'draft', targetKey: 'd1', clientDeletedAt: 150 },
+        { ownerId: 'u1', targetKind: 'draft', targetKey: 'd2', clientDeletedAt: 200 },
+      ],
+    );
+    expect(draftRes.removedIds).toEqual(['d1']);
+    expect(draftRes.kept.map((d) => d.id)).toEqual(['d2']);
+  });
+
+  it('calcule un diff Avant / Après propre dans CoursAuditDiff', async () => {
+    const { computeSimpleLineDiff } = await import('../src/ui/CoursAuditDiff');
+    const same = computeSimpleLineDiff('# Titre\nLigne 1', '# Titre\nLigne 1');
+    expect(same.changed).toBe(false);
+
+    const diff = computeSimpleLineDiff(
+      '# Titre\nAncienne ligne\nFin',
+      '# Titre\nNouvelle ligne 1\nNouvelle ligne 2\nFin',
+    );
+    expect(diff.changed).toBe(true);
+    expect(diff.removed).toBe(1);
+    expect(diff.added).toBe(2);
+    expect(diff.lines.some((l) => l.kind === 'del' && l.text === 'Ancienne ligne')).toBe(true);
+    expect(diff.lines.some((l) => l.kind === 'add' && l.text === 'Nouvelle ligne 2')).toBe(true);
+  });
+});
+
+
+
