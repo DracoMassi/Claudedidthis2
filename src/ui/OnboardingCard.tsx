@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { syncNiveauFromFiliere } from '../lib/classification';
 import { AVAILABLE_GEMINI_MODELS } from '../lib/gemini/router';
 import { seedStarterExample, type CorpusStore } from '../lib/storage/corpus';
 import { getSettings, saveSettings } from '../lib/storage/settings';
@@ -41,6 +42,7 @@ export default function OnboardingCard({
   const handleSelectFiliere = (value: string) => {
     setFiliere(value);
     saveSettings({ filiere: value });
+    syncNiveauFromFiliere(value);
     window.dispatchEvent(new Event('sequentia-settings-changed'));
   };
 
@@ -51,6 +53,7 @@ export default function OnboardingCard({
       geminiKey: cleanKey,
       model,
     });
+    syncNiveauFromFiliere(filiere);
     window.dispatchEvent(new Event('sequentia-settings-changed'));
     setSavedNote(cleanKey ? 'Clé et modèle enregistrés.' : 'Modèle et filière enregistrés.');
   };

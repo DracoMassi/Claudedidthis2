@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
+  DEFAULT_CLASSIFICATION,
   loadLastClassification,
   MATIERE_OPTIONS,
   NIVEAU_OPTIONS,
@@ -7,27 +8,27 @@ import {
   withCurrentOption,
 } from '../lib/classification';
 import { RequestBudget } from '../lib/gemini/budget';
+import { isProgramNiveau } from '../lib/generate/programmes';
 import { blockLabel, countBlocks, mergeRef, refFromJson, removeBlock, removeRef, type RefMode, type RefSet } from '../lib/generate/refs';
-import type { GithubRepo } from '../lib/github/repo';
 import { AuthError } from '../lib/errors';
-import { dismissJob, isActive, isRunning } from '../lib/jobs/store';
+import { dismissJob, isRunning } from '../lib/jobs/store';
 import { loadIndex, itemDisplayTitle, type LibraryItem } from '../lib/library/index';
 import { formatProblemLabel } from '../lib/relire/labels';
 import { slugify } from '../lib/slug';
 import { draftFromJson } from '../lib/relire/importer';
 import { readLocalCorpus } from '../lib/storage/corpus';
 import { exportDraft, type Db, type Draft } from '../lib/storage/db';
-import { getSettings, saveSettings } from '../lib/storage/settings';
+import { getSettings } from '../lib/storage/settings';
+import { shareOrDownloadTextFile } from '../lib/storage/share';
 import type { Brief, FicheDensite } from '../lib/types';
 import { AttemptLog } from './status';
+import CdpRssInlinePicker from './CdpRssInlinePicker';
 import { TextArea, TextField } from './Field';
 import { FxButton } from './fx';
 import { useCorpus } from './hooks';
 import {
   Books,
   CaretRight,
-  CloudArrowUp,
-  Desktop,
   FileText,
   Graph,
   SlidersHorizontal,
@@ -35,19 +36,18 @@ import {
   UploadSimple,
 } from './icons';
 import LiveProgress from './LiveProgress';
-import { loadCachedRssXml, matchRssItems, parseRssXml } from '../lib/cours/kholle';
+import { fetchRssPdfAsFile, loadCachedRssXml, matchRssItems, parseRssXml, type RssItem } from '../lib/cours/kholle';
 import { getMatiereMeta } from './icons';
 import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
-import { cancelRemote, generateSpec, sendRemote } from './remoteJob';
 import { runGenerate } from './runGenerate';
 import SegmentedField from './SegmentedField';
 import { useJob } from './useJobs';
 import { capitalizeFirst, Notice, Quota, Section } from './kit';
 
 type Props = {
-  repo: GithubRepo | null; db: Db | null; initialBrief?: Brief | null; onOpenDraft: (d: Draft) => void;
+  db: Db | null; initialBrief?: Brief | null; onOpenDraft: (d: Draft) => void;
   /** Blocs de la bibliothèque mis de côté pour cette génération (gérés par l'App : la Bibliothèque peut en ajouter). */
   refs: RefSet; onRefsChange: (r: RefSet) => void; onGoLibrary: () => void;
   onDraftsChange?: () => void;
@@ -55,7 +55,7 @@ type Props = {
 };
 
 const lines = (s: string) => s.split('\n').map((x) => x.trim()).filter(Boolean);
-const EMPTY = { matiere: 'maths', niveau: 'mpsi', chapitre: '', sujet: '', format: 'fiche', densite: 'standard' as FicheDensite, sourceCours: [] as string[], contenu: '', exemples: '', exclure: '', consignes: '', schemas: 'auto' };
+const EMPTY = { matiere: DEFAULT_CLASSIFICATION.matiere as string, niveau: DEFAULT_CLASSIFICATION.niveau as string, chapitre: '', sujet: '', format: 'fiche', densite: 'standard' as FicheDensite, sourceCours: [] as string[], contenu: '', exemples: '', exclure: '', consignes: '', schemas: 'auto' };
 type Form = typeof EMPTY;
 
 const makeInitialForm = (): Form => ({ ...EMPTY, ...loadLastClassification() });
@@ -75,14 +75,6 @@ const fromBrief = (b: Brief): Form => ({
   contenu: (b.contenu_obligatoire ?? []).join('\n'), exemples: (b.exemples ?? []).join('\n'),
   exclure: (b.exclure ?? []).join('\n'), consignes: b.consignes ?? '', schemas: b.schemas ?? 'auto',
 });
-
-export function downloadText(name: string, text: string): void {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-}
 
 function HudDrawer({
   title,
@@ -142,8 +134,8 @@ function HudDrawer({
   );
 }
 
-export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary, onDraftsChange, refreshSignal }: Props) {
-  const corpus = useCorpus(db, repo);
+export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsChange, onGoLibrary, onDraftsChange, refreshSignal }: Props) {
+  const corpus = useCorpus(db);
   const [f, setF] = useState<Form>(makeInitialForm);
   const [msg, setMsg] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -178,17 +170,9 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
 
   // La génération vit hors de ce composant : changer d'onglet ne l'interrompt pas, et son état est relu ici au retour.
   const job = useJob('generate');
-  const localBusy = job?.state === 'running';
-  // Génération envoyée à GitHub : elle continue sans l'appli ; son état est relu ici dès qu'on revient.
-  const rjob = useJob('remote');
-  const rMine = rjob && (rjob.tab ?? 'Générer') === 'Générer' ? rjob : undefined;
-  const rActive = !!rMine && (rMine.state === 'running' || rMine.state === 'waiting');
-  const busy = localBusy || rActive;
-  const settings = getSettings();
-  const canRemote = settings.modeAvance && !!repo;
-  const [remote, setRemote] = useState(() => settings.modeAvance && settings.generationDistante);
+  const busy = job?.state === 'running';
   const termine = (j?: typeof job) => (j && (j.state === 'done' || j.state === 'error') && !j.dismissed ? j : null);
-  const finished = termine(job) ?? termine(rMine);
+  const finished = termine(job);
   const problems = finished?.problems ?? [];
 
   const refresh = useCallback(async () => {
@@ -199,7 +183,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
     setUsed(`${u.day}/${u.limit}`);
   }, [db]);
-  useEffect(() => { void refresh(); }, [refresh, job?.state, rMine?.state, refreshSignal]);
+  useEffect(() => { void refresh(); }, [refresh, job?.state, refreshSignal]);
   useEffect(() => {
     if (!initialBrief) return;
     const next = fromBrief(initialBrief);
@@ -300,22 +284,66 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
     setMsg(d.fiche ? `Brouillon ajouté : ${d.fiche.meta.titre}. Relis-le, corrige-le, puis valide-le` : 'Contenu enregistré comme brouillon incomplet : corrige-le dans Relire');
   };
 
+  const useRssDocInGenerate = async (item: RssItem, cleanPrefix?: string) => {
+    const nextTitle = cleanPrefix || capitalizeFirst(item.title);
+    const descLine = item.description?.trim() ? `\n${item.description.trim()}` : '';
+    const refNote = `Document Cahier de Prépa : ${item.title}${item.link ? ` (${item.link})` : ''}${descLine}`;
+    setF((x) => ({
+      ...x,
+      sujet: nextTitle,
+      chapitre: x.chapitre.trim() ? x.chapitre : nextTitle,
+      consignes: x.consignes.trim() ? `${x.consignes}\n${refNote}` : refNote,
+    }));
+    if (item.link) {
+      const pdf = await fetchRssPdfAsFile(item.link, item.title);
+      if (pdf) {
+        const file = new File([pdf.data.slice()], pdf.name, { type: pdf.mime || 'application/pdf' });
+        await programCtrl.importRefDocuments([file]);
+        setMsg(`Document RSS « ${item.title} » joint directement comme source pour Gemini.`);
+        return;
+      }
+    }
+    setMsg(`Document RSS « ${item.title} » ajouté aux consignes (PDF direct bloqué par CORS : pense à le déposer dans Manuels si besoin).`);
+  };
+
+  const useManyRssDocsInGenerate = async (items: RssItem[], cleanPrefix?: string) => {
+    if (!items.length) return;
+    const nextTitle = cleanPrefix || capitalizeFirst(items[0].title);
+    const notes = items
+      .map((it) => `Document Cahier de Prépa : ${it.title}${it.link ? ` (${it.link})` : ''}${it.description?.trim() ? `\n${it.description.trim()}` : ''}`)
+      .join('\n');
+    setF((x) => ({
+      ...x,
+      sujet: nextTitle,
+      chapitre: x.chapitre.trim() ? x.chapitre : nextTitle,
+      consignes: x.consignes.trim() ? `${x.consignes}\n${notes}` : notes,
+    }));
+    const fetched = await Promise.all(
+      items.map(async (it) => (it.link ? fetchRssPdfAsFile(it.link, it.title) : null)),
+    );
+    const files = fetched
+      .filter((p): p is NonNullable<typeof p> => Boolean(p))
+      .map((p) => new File([p.data.slice()], p.name, { type: p.mime || 'application/pdf' }));
+    if (files.length > 0) {
+      await programCtrl.importRefDocuments(files);
+    }
+    const blocked = items.length - files.length;
+    setMsg(
+      blocked === 0
+        ? `${files.length} document${files.length > 1 ? 's' : ''} #cdp joint${files.length > 1 ? 's' : ''} directement comme source pour Gemini.`
+        : `${files.length} PDF joint${files.length > 1 ? 's' : ''} (${blocked} bloqué${blocked > 1 ? 's' : ''} par CORS : consignes et liens ajoutés).`,
+    );
+  };
+
   const run = async () => {
     const s = getSettings();
-    const useRemote = canRemote && remote;
-    if (!useRemote && !s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
+    if (!s.geminiKey) { setMsg(messageFor(new AuthError())); return; }
     if (!db || !corpus) { setMsg('La base locale est en cours de chargement, réessaie dans un instant.'); return; }
     const cleanSujet = capitalizeFirst(f.sujet);
     if (!cleanSujet) { setMsg('Renseigne le sujet de la fiche'); return; }
     const cleanChap = f.chapitre.trim() ? capitalizeFirst(f.chapitre) : cleanSujet;
     const normalizedForm = { ...f, chapitre: cleanChap, sujet: cleanSujet };
     if (cleanSujet !== f.sujet) setF((x) => ({ ...x, sujet: cleanSujet }));
-    if (useRemote && repo) {
-      if (isActive('remote')) { setMsg('Une tâche GitHub est déjà en cours'); return; }
-      setMsg('');
-      void sendRemote({ repo, db, spec: generateSpec(toBrief(normalizedForm), refs) });
-      return;
-    }
     if (isRunning('generate')) { setMsg('Une génération est déjà en cours'); return; }
     setMsg('');
     void runGenerate({
@@ -345,7 +373,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
   const progMeta = [
     nProg > 0 ? `${nProg} chap. BO` : '',
     nDocs > 0 ? `${nDocs} manuel${nDocs > 1 ? 's' : ''}` : '',
-  ].filter(Boolean).join(' · ') || (f.niveau === 'mpsi' ? 'BO disponible' : 'Manuels PDF');
+  ].filter(Boolean).join(' · ') || (isProgramNiveau(f.niveau) ? 'BO disponible' : 'Manuels PDF');
 
   const refsMeta = nRefs > 0 ? `${nRefs} bloc${nRefs > 1 ? 's' : ''}` : 'Aucun bloc';
   const optionsMeta = nOptionsChanged > 0 ? `${nOptionsChanged} réglage${nOptionsChanged > 1 ? 's' : ''} actif${nOptionsChanged > 1 ? 's' : ''}` : 'Par défaut';
@@ -377,6 +405,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
             <TextField
               label="Sujet de la fiche"
               required
+              hint="Astuce : tape #cdp suivi d’un mot-clé pour chercher et utiliser un document de ton flux RSS."
               value={f.sujet}
               autoTypeSamples={[
                 'Continuité et dérivabilité',
@@ -386,7 +415,14 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
                 'Premier principe de la thermodynamique',
               ]}
               onChange={(e) => set('sujet', e.target.value)}
-              onBlur={() => { if (f.sujet.trim()) set('sujet', capitalizeFirst(f.sujet)); }}
+              onBlur={() => { if (f.sujet.trim() && !/#cdp/i.test(f.sujet)) set('sujet', capitalizeFirst(f.sujet)); }}
+            />
+            <CdpRssInlinePicker
+              value={f.sujet}
+              busy={busy}
+              onSelect={(item, clean) => { void useRssDocInGenerate(item, clean); }}
+              onSelectMany={(items, clean) => { void useManyRssDocsInGenerate(items, clean); }}
+              onDismiss={(clean) => set('sujet', clean)}
             />
           </div>
           <SegmentedField
@@ -512,13 +548,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
                       <button
                         type="button"
                         className="btn ghost"
-                        onClick={() => {
-                          setF((x) => ({
-                            ...x,
-                            sujet: x.sujet.trim() ? x.sujet : capitalizeFirst(m.item.title),
-                            consignes: x.consignes.trim() ? `${x.consignes}\nRéférence RSS : ${m.item.title}` : `Référence RSS : ${m.item.title}`,
-                          }));
-                        }}
+                        onClick={() => { void useRssDocInGenerate(m.item); }}
                       >
                         Utiliser
                       </button>
@@ -677,40 +707,18 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
         </details>
       )}
 
-      <div className={canRemote ? 'modelrow modelrow-split' : 'modelrow'}>
+      <div className="modelrow">
         <ModelSwitch compact />
-        {canRemote && (
-          <div className="modelrow-right">
-            <SegmentedField
-              label="Où générer"
-              value={remote ? 'github' : 'local'}
-              options={[
-                { value: 'local', label: 'Sur cet appareil', shortLabel: 'Appareil', icon: <Desktop weight="regular" size={14} aria-hidden="true" /> },
-                { value: 'github', label: 'Sur GitHub (arrière-plan)', shortLabel: 'GitHub', icon: <CloudArrowUp weight="regular" size={14} aria-hidden="true" /> },
-              ]}
-              onChange={(val) => {
-                const v = val === 'github';
-                setRemote(v);
-                saveSettings({ generationDistante: v });
-              }}
-            />
-          </div>
-        )}
       </div>
 
       <div className="actionbar" data-ui="action-bar" data-armed={pret && !busy ? '1' : '0'} data-busy={busy ? '1' : '0'}>
         <div className="grow">
-          {localBusy && job ? <LiveProgress job={job} /> : rActive && rMine ? (
-            <>
-              <LiveProgress job={rMine} />
-              {rMine.step >= 2 && repo && <button type="button" style={{ marginTop: 8 }} onClick={() => void cancelRemote(repo)}>Annuler sur GitHub</button>}
-            </>
-          ) : pret ? <Quota used={used} /> : null}
+          {busy && job ? <LiveProgress job={job} /> : pret ? <Quota used={used} /> : null}
         </div>
         <div className="btns">
           <span className="cta-reticle" data-armed={pret && !busy ? '1' : '0'} data-busy={busy ? '1' : '0'}>
             <FxButton fx="magnetic" type="button" className="btn btn-lg" disabled={busy || !pret} onClick={() => void run()}>
-              <span>{busy ? 'Génération…' : canRemote && remote ? 'Envoyer' : 'Générer'}</span>
+              <span>{busy ? 'Génération…' : 'Générer'}</span>
             </FxButton>
           </span>
         </div>
@@ -763,7 +771,7 @@ export default function Generate({ repo, db, initialBrief, onOpenDraft, refs, on
                 </div>
                 <div className="acts">
                   <FxButton fx="shine" type="button" className="btn" onClick={() => onOpenDraft(d)}>Relire</FxButton>
-                  <button type="button" onClick={() => downloadText(`${d.id}.json`, exportDraft(d))}>Exporter</button>
+                  <button type="button" onClick={() => { void shareOrDownloadTextFile({ filename: `${d.id}.json`, content: exportDraft(d), mime: 'application/json', title: d.id }); }}>Exporter</button>
                   <button type="button" onClick={async () => { await db?.deleteDraft(d.id); await refresh(); onDraftsChange?.(); }}>Supprimer</button>
                 </div>
               </li>

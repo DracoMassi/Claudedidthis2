@@ -182,3 +182,44 @@ export async function deleteDriveFile(token: string, fileId: string): Promise<vo
     method: 'DELETE',
   });
 }
+
+const FONT_EXT_RE = /\.(otf|ttf|woff2?)$/i;
+
+/**
+ * Récupère les fichiers de police (.ttf, .otf, .woff, .woff2) depuis `Séquentia/fonts`
+ * (ou directement depuis `Séquentia` en repli) dans Google Drive.
+ */
+export async function listAndDownloadDriveFonts(token: string): Promise<File[]> {
+  const findFolder = async (name: string, parentId?: string): Promise<DriveFile | null> => {
+    const parentClause = parentId ? ` and '${escQuery(parentId)}' in parents` : '';
+    const q = `trashed = false and mimeType = '${FOLDER_MIME}' and name = '${escQuery(name)}'${parentClause}`;
+    const params = new URLSearchParams({ q, pageSize: '1', fields: 'files(id,name,mimeType)' });
+    const res = await driveRequest(`${DRIVE_API}/files?${params}`, token);
+    return ((await res.json()) as { files?: DriveFile[] }).files?.[0] ?? null;
+  };
+
+  const listFontsIn = async (folderId: string): Promise<DriveFile[]> => {
+    const q = `trashed = false and '${escQuery(folderId)}' in parents`;
+    const params = new URLSearchParams({ q, pageSize: '50', fields: 'files(id,name,mimeType,size,modifiedTime)' });
+    const res = await driveRequest(`${DRIVE_API}/files?${params}`, token);
+    const files = ((await res.json()) as { files?: DriveFile[] }).files ?? [];
+    return files.filter((f) => FONT_EXT_RE.test(f.name));
+  };
+
+  const root = await findFolder('Séquentia');
+  if (!root) return [];
+  const fontsSub = await findFolder('fonts', root.id);
+  const candidates = fontsSub ? await listFontsIn(fontsSub.id) : await listFontsIn(root.id);
+  const out: File[] = [];
+  for (const f of candidates) {
+    const bytes = await downloadDriveFile(token, f.id);
+    const lower = f.name.toLowerCase();
+    const mime = lower.endsWith('.woff2') ? 'font/woff2'
+      : lower.endsWith('.woff') ? 'font/woff'
+        : lower.endsWith('.otf') ? 'font/otf'
+          : 'font/ttf';
+    out.push(new File([new Uint8Array(bytes)], f.name, { type: mime }));
+  }
+  return out;
+}
+

@@ -80,6 +80,31 @@ describe('Programme MPSI, manuels PDF & comparaison critique', () => {
 
     // Hors MPSI -> pas d'entrée BO MPSI automatique
     expect(matchProgramEntries('maths', 'terminale', 'suites')).toEqual([]);
+
+    // Couverture SI (mécanique, statique, dynamique, SysML, chaînes, SED)
+    expect(matchProgramEntries('si', 'mpsi', 'cinématique torseur varignon roulement sans glissement')[0]?.id).toBe('mpsi-si-cinematique');
+    expect(matchProgramEntries('si', 'mpsi', 'statique PFS coulomb frottement hyperstatisme')[0]?.id).toBe('mpsi-si-statique');
+    expect(matchProgramEntries('si', 'mpsi', 'dynamique matrice inertie huygens TEC')[0]?.id).toBe('mpsi-si-dynamique');
+    expect(matchProgramEntries('si', 'mpsi', 'sysml exigences ibd bdd')[0]?.id).toBe('mpsi-si-ingenierie');
+    expect(matchProgramEntries('si', 'mpsi', 'karnaugh stm diagramme etats')[0]?.id).toBe('mpsi-si-sed');
+
+    // Couverture Informatique (ITC), Physique & Chimie
+    expect(matchProgramEntries('informatique', 'mpsi', 'graphe bfs dfs dijkstra')[0]?.id).toBe('mpsi-info-graphes');
+    expect(matchProgramEntries('informatique', 'mpsi', 'requete sql join group by')[0]?.id).toBe('mpsi-info-glouton-dp-sql');
+    expect(matchProgramEntries('physique', 'mpsi', 'statique fluides archimede barometrique')[0]?.id).toBe('mpsi-phys-fluides');
+    expect(matchProgramEntries('physique', 'mpsi', 'puits potentiel broglie heisenberg quantique')[0]?.id).toBe('mpsi-phys-quantique');
+    expect(matchProgramEntries('physique', 'mpsi', 'solide rotation axe fixe tmc pendule pesant')[0]?.id).toBe('mpsi-phys-solide-rotation');
+    expect(matchProgramEntries('chimie', 'mpsi', 'solubilite ks complexation precipitation')[0]?.id).toBe('mpsi-chimie-precipitation');
+    expect(matchProgramEntries('chimie', 'mpsi', 'avancement quotient reaction constante equilibre')[0]?.id).toBe('mpsi-chimie-transformation');
+
+    // Couverture PCSI, MP, PSI (et PTSI exclu)
+    expect(matchProgramEntries('chimie', 'pcsi', 'chimie organique sn1 sn2 enantiomere rmn')[0]?.id).toBe('pcsi-chimie-organique');
+    expect(matchProgramEntries('maths', 'mp', 'reduction diagonalisation cayley hamilton')[0]?.id).toBe('mp-maths-reduction');
+    expect(matchProgramEntries('physique', 'mp', 'maxwell poynting oppm effet peau')[0]?.id).toBe('mp-phys-electromagnetisme-oem');
+    expect(matchProgramEntries('physique', 'psi', 'bernoulli navier stokes poiseuille reynolds')[0]?.id).toBe('psi-phys-fluides');
+    expect(matchProgramEntries('si', 'psi', 'rdm cohesion flexion contrainte hooke')[0]?.id).toBe('psi-si-dynamique-rdm');
+    expect(matchProgramEntries('maths', 'ptsi', 'suites')).toEqual([]);
+    expect(formatProgramContext(matchProgramEntries('physique', 'psi', 'bernoulli'))).toContain('HORS PROGRAMME PSI');
   });
 
   it('importe un manuel PDF, suggère les pages, découpe la plage exacte et envoie inlineData à Gemini', async () => {

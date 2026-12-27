@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { MATIERE_OPTIONS } from '../lib/classification';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { loadLastClassification, MATIERE_OPTIONS, NIVEAU_OPTIONS, saveLastClassification } from '../lib/classification';
 import {
   buildKholleSheetWithGemini,
   buildTdSheetWithGemini,
@@ -11,8 +11,6 @@ import {
   loadCachedRssXml,
   matchRssItems,
   parseRssXml,
-  S2I_ACHARD_MPSI_BASE_URL,
-  S2I_ACHARD_MPSI_RESOURCES,
   saveCachedRssXml,
   type InlineBinaryFile,
   type RssItem,
@@ -21,13 +19,14 @@ import { extractCoursTitle, renderMarkdownPreview, setAllSpoilersOpen } from '..
 import { saveCours } from '../lib/cours/save';
 import { exportCoursPdf, printCours } from '../lib/export/coursPdf';
 import { RequestBudget } from '../lib/gemini/budget';
+import { formatProgramContext, getProgrammeLabel, isProgramNiveau, matchProgramEntries } from '../lib/generate/programmes';
 import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
-import type { GithubRepo } from '../lib/github/repo';
 import { slugify } from '../lib/slug';
 import type { Db } from '../lib/storage/db';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import AnnotationPdfBar from './AnnotationPdfBar';
-import { TextArea, TextField } from './Field';
+import CdpRssInlinePicker from './CdpRssInlinePicker';
+import { SelectField, TextArea, TextField } from './Field';
 import RadialMatiereSelector from './RadialMatiereSelector';
 import { useCorpus } from './hooks';
 import { FileText, UploadSimple } from './icons';
@@ -130,21 +129,21 @@ async function readFiles(list: FileList | null): Promise<InlineBinaryFile[]> {
 }
 
 export default function KhollesTd({
-  repo,
   db,
   initialPath,
   initialSeed,
   onGoLibrary,
 }: {
-  repo: GithubRepo | null;
   db: Db | null;
   initialPath?: string | null;
   initialSeed?: { title: string; matiere: string; markdown: string } | null;
   onGoLibrary?: () => void;
 }) {
-  const corpus = useCorpus(db, repo);
+  const corpus = useCorpus(db);
   const [mode, setMode] = useState<SubMode>('kholle');
-  const [matiere, setMatiere] = useState('maths');
+  const [matiere, setMatiere] = useState(() => loadLastClassification().matiere || 'maths');
+  const [niveau, setNiveau] = useState(() => loadLastClassification().niveau || 'mpsi');
+  const [includeBo, setIncludeBo] = useState(true);
   const [titre, setTitre] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -165,7 +164,7 @@ export default function KhollesTd({
   const [polyFiles, setPolyFiles] = useState<InlineBinaryFile[]>([]);
   const [notesFiles, setNotesFiles] = useState<InlineBinaryFile[]>([]);
 
-  // Veille Cahier de Prépa (RSS) & S2I Achard
+  // Veille Cahier de Prépa (RSS)
   const [rssUrl, setRssUrl] = useState(() => getSettings().cahierPrepaRssUrl ?? '');
   const [rssXml, setRssXml] = useState(() => loadCachedRssXml());
   const [rssItems, setRssItems] = useState<RssItem[]>(() => {
@@ -233,6 +232,13 @@ export default function KhollesTd({
     };
   };
 
+  const activeQuery = `${titre} ${mode === 'kholle' ? kholleText : mode === 'td' ? enonceText : polyText}`.slice(0, 600);
+  const matchedBoEntries = useMemo(
+    () => (includeBo && isProgramNiveau(niveau) ? matchProgramEntries(matiere, niveau, activeQuery, 3) : []),
+    [includeBo, niveau, matiere, activeQuery],
+  );
+  const boContext = useMemo(() => formatProgramContext(matchedBoEntries), [matchedBoEntries]);
+
   const runKholle = async () => {
     const cfg = makeCfg('td_kholle');
     if (!cfg) return;
@@ -246,6 +252,8 @@ export default function KhollesTd({
       const md = await buildKholleSheetWithGemini({
         cfg,
         matiere,
+        niveau,
+        programme: boContext || undefined,
         titre: titre.trim() || 'Programme de khôlle',
         textInput: kholleText,
         files: kholleFiles,
@@ -273,6 +281,8 @@ export default function KhollesTd({
       const md = await buildTdSheetWithGemini({
         cfg,
         matiere,
+        niveau,
+        programme: boContext || undefined,
         titre: titre.trim() || 'Feuille de TD',
         enonceText,
         corrigeText,
@@ -302,6 +312,8 @@ export default function KhollesTd({
       const md = await fusePolyAndNotesWithGemini({
         cfg,
         matiere,
+        niveau,
+        programme: boContext || undefined,
         titre: titre.trim() || 'Cours fusionné',
         polyText,
         notesText,
@@ -325,7 +337,7 @@ export default function KhollesTd({
       const chapter = titre.trim() || extractCoursTitle(resultMd, 'Khôlle & TD');
       await saveCours(
         corpus,
-        { matiere, niveau: 'mpsi', chapitre: chapter, source: 'kholles-td', statut: 'verifie' },
+        { matiere, niveau, chapitre: chapter, source: 'kholles-td', statut: 'verifie' },
         resultMd,
         { force: true },
       );
@@ -460,6 +472,69 @@ export default function KhollesTd({
     }
   };
 
+  const useManyRssItems = async (items: RssItem[], cleanPrefix?: string) => {
+    if (!items.length) return;
+    setBusy(true);
+    try {
+      setTitre(cleanPrefix || items[0].title);
+      const fetched = await Promise.all(
+        items.map(async (it) => ({
+          item: it,
+          pdf: it.link ? await fetchRssPdfAsFile(it.link, it.title) : null,
+        })),
+      );
+      const hasTd = mode === 'td' || items.some((it) => it.category === 'td' || isCorrectionTitle(it.title));
+      let pdfCount = 0;
+      let fallbackCount = 0;
+      if (hasTd) {
+        setMode('td');
+        const addEnonce: InlineBinaryFile[] = [];
+        const addCorrige: InlineBinaryFile[] = [];
+        const txtEnonce: string[] = [];
+        const txtCorrige: string[] = [];
+        for (const { item, pdf } of fetched) {
+          if (isCorrectionTitle(item.title)) {
+            if (pdf) { addCorrige.push(pdf); pdfCount += 1; }
+            else { txtCorrige.push(item.description || item.title); fallbackCount += 1; }
+          } else {
+            if (pdf) { addEnonce.push(pdf); pdfCount += 1; }
+            else { txtEnonce.push(item.description || item.title); fallbackCount += 1; }
+          }
+        }
+        if (addEnonce.length) setEnonceFiles((prev) => [...prev, ...addEnonce]);
+        if (addCorrige.length) setCorrigeFiles((prev) => [...prev, ...addCorrige]);
+        if (txtEnonce.length) setEnonceText((prev) => [prev, ...txtEnonce].filter(Boolean).join('\n\n'));
+        if (txtCorrige.length) setCorrigeText((prev) => [prev, ...txtCorrige].filter(Boolean).join('\n\n'));
+      } else if (mode === 'fusion') {
+        const add: InlineBinaryFile[] = [];
+        const txt: string[] = [];
+        for (const { item, pdf } of fetched) {
+          if (pdf) { add.push(pdf); pdfCount += 1; }
+          else { txt.push(item.description || item.title); fallbackCount += 1; }
+        }
+        if (add.length) setPolyFiles((prev) => [...prev, ...add]);
+        if (txt.length) setPolyText((prev) => [prev, ...txt].filter(Boolean).join('\n\n'));
+      } else {
+        setMode('kholle');
+        const add: InlineBinaryFile[] = [];
+        const txt: string[] = [];
+        for (const { item, pdf } of fetched) {
+          if (pdf) { add.push(pdf); pdfCount += 1; }
+          else { txt.push(item.description || item.title); fallbackCount += 1; }
+        }
+        if (add.length) setKholleFiles((prev) => [...prev, ...add]);
+        if (txt.length) setKholleText((prev) => [prev, ...txt].filter(Boolean).join('\n\n'));
+      }
+      setMsg(
+        fallbackCount === 0
+          ? `${pdfCount} PDF importé${pdfCount > 1 ? 's' : ''} directement depuis #cdp.`
+          : `${pdfCount} PDF importé${pdfCount > 1 ? 's' : ''} (${fallbackCount} bloqué${fallbackCount > 1 ? 's' : ''} par CORS : descriptions ajoutées).`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const rssMatches = rssQuery.trim() ? matchRssItems(rssQuery, rssItems, 5) : [];
   const filteredRss = rssItems.filter((it) => rssFilter === 'all' || it.category === rssFilter);
 
@@ -482,18 +557,64 @@ export default function KhollesTd({
               compact
               value={matiere}
               options={MATIERE_OPTIONS}
-              onChange={setMatiere}
+              onChange={(v) => {
+                setMatiere(v);
+                saveLastClassification({ matiere: v });
+              }}
             />
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+              <SelectField
+                label="Filière"
+                value={niveau}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setNiveau(next);
+                  saveLastClassification({ niveau: next });
+                }}
+                fieldStyle={{ margin: 0, minWidth: 130, flex: '0 0 auto' }}
+              >
+                {NIVEAU_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </SelectField>
+              {isProgramNiveau(niveau) && (
+                <label className="check-row" style={{ flex: '1 1 220px' }}>
+                  <input
+                    type="checkbox"
+                    checked={includeBo}
+                    onChange={(e) => setIncludeBo(e.target.checked)}
+                  />
+                  <span>
+                    <b>BO {getProgrammeLabel(niveau)}</b>
+                    <small className="muted" style={{ display: 'block' }}>
+                      {includeBo && matchedBoEntries.length > 0
+                        ? `${matchedBoEntries.length} module${matchedBoEntries.length > 1 ? 's' : ''} : ${matchedBoEntries.map((e) => e.titre).join(' · ')}`
+                        : 'Injecte automatiquement les exigibles et le hors-programme.'}
+                    </small>
+                  </span>
+                </label>
+              )}
+            </div>
             <div className="kholle-title-field">
               <TextField
                 label="Titre du document"
-                placeholder={mode === 'kholle' ? 'Ex. Semaine 12 — Intégration' : mode === 'td' ? 'Ex. TD 8 — Polynômes' : 'Ex. Chapitre 6 — Espaces euclidiens'}
+                placeholder={mode === 'kholle' ? 'Ex. Semaine 12 — Intégration ou #cdp' : mode === 'td' ? 'Ex. TD 8 — Polynômes ou #cdp' : 'Ex. Chapitre 6 — Espaces euclidiens ou #cdp'}
+                hint="Astuce : tape #cdp suivi d’un mot-clé pour chercher un énoncé/corrigé dans ton flux RSS."
                 value={titre}
                 onChange={(e) => setTitre(e.target.value)}
                 onBlur={() => {
+                  if (/#cdp/i.test(titre)) return;
                   const next = capitalizeFirst(titre);
                   if (next !== titre) setTitre(next);
                 }}
+              />
+              <CdpRssInlinePicker
+                value={titre}
+                busy={busy}
+                onSelect={(item) => { void useRssItem(item); }}
+                onSelectMany={(items, clean) => { void useManyRssItems(items, clean); }}
+                onSelectPair={(item, pair) => { void useRssItem(item, pair); }}
+                onDismiss={(clean) => setTitre(clean)}
               />
             </div>
             {rssItems.length > 0 && (
@@ -775,27 +896,6 @@ export default function KhollesTd({
                     ))}
                   </div>
                 )}
-              </Section>
-
-              <Section
-                title="S2I — Franck Achard (MPSI uniquement)"
-                hint="Accès rapide aux ressources MPSI de sciences industrielles pour l’ingénieur."
-              >
-                <div className="kholle-s2i-grid">
-                  {S2I_ACHARD_MPSI_RESOURCES.map((res) => (
-                    <article key={res.title} className="kholle-s2i-card">
-                      <span className="kholle-s2i-theme">{res.theme}</span>
-                      <b>{res.title}</b>
-                      <p className="kholle-s2i-desc">{res.description}</p>
-                      <a className="btn ghost expert-mini-btn kholle-s2i-link" href={res.url} target="_blank" rel="noopener noreferrer">
-                        Ouvrir MPSI
-                      </a>
-                    </article>
-                  ))}
-                </div>
-                <div className="kholle-s2i-source">
-                  Source : <a href={S2I_ACHARD_MPSI_BASE_URL} target="_blank" rel="noopener noreferrer">{S2I_ACHARD_MPSI_BASE_URL}</a>
-                </div>
               </Section>
             </div>
           )}

@@ -389,6 +389,8 @@ export type RenderMarkdownPreviewOptions = {
   wikipediaLinks?: boolean;
   matiere?: string;
   hidePageMarkers?: boolean;
+  /** Force l'affichage ou le masquage des boutons d'action sur les schémas. */
+  interactiveFigures?: boolean;
   /** Active le mode Masque / Tapotement (démonstrations, preuves, corrigés, solutions, réponses, pièges). */
   maskMode?: boolean;
   /** État initial des blocs masquables (false = masqués par défaut). */
@@ -518,7 +520,8 @@ export function renderMarkdownPreview(
   let maskableCount = 0;
   root.innerHTML = '';
 
-  const effectiveMd = opts?.hidePageMarkers ? mergePdfScanPageBreaks(md) : md;
+  const hidePageMarkers = opts?.hidePageMarkers ?? true;
+  const effectiveMd = hidePageMarkers ? mergePdfScanPageBreaks(md) : md;
   const allowWiki = opts?.wikipediaLinks ?? isWikipediaFriendlyMatiere(opts?.matiere);
   const seenSlugs = new Set<string>();
   for (const m of effectiveMd.matchAll(/https?:\/\/[a-z-]+\.wikipedia\.org\/wiki\/([^\s)]+)/gi)) {
@@ -543,7 +546,8 @@ export function renderMarkdownPreview(
   let headingIdx = 0;
   let figureBlockIdx = 0;
   const figCtx: FigureRenderContext = {
-    interactive: !opts?.hidePageMarkers && !opts?.maskForPrint,
+    interactive: opts?.interactiveFigures ?? (!opts?.maskForPrint && Boolean(opts?.onFigureAction || opts?.hidePageMarkers === false)),
+    interactiveGraphs: opts?.interactiveFigures === false ? false : !opts?.maskForPrint,
     onFigureAction: opts?.onFigureAction,
     hasSource: opts?.hasSource,
     generatingKey: opts?.generatingFigureKey,
@@ -761,6 +765,109 @@ export function renderMarkdownPreview(
       continue;
     }
 
+    // Bloc <svg ...>...</svg> autonome écrit sans barrières ```svg
+    if (/^<svg\b/i.test(trimmed)) {
+      flushAll();
+      const svgLines = [line];
+      if (!/<\/svg>/i.test(trimmed)) {
+        idx++;
+        while (idx < lines.length) {
+          svgLines.push(lines[idx]);
+          if (/<\/svg>/i.test(lines[idx])) break;
+          idx++;
+        }
+      }
+      const rawSvg = svgLines.join('\n').trim();
+      const fig = renderCodeFigure('svg', rawSvg, figCtx);
+      if (fig) {
+        root.append(fig);
+      } else {
+        const pre = document.createElement('pre');
+        pre.dataset.lang = 'svg';
+        const code = document.createElement('code');
+        code.textContent = rawSvg;
+        pre.append(code);
+        root.append(pre);
+      }
+      continue;
+    }
+
+    // Tableau HTML simple <table>...</table> converti en nœuds DOM sûrs (jamais innerHTML)
+    if (/^<table\b/i.test(trimmed)) {
+      flushAll();
+      const htmlLines = [line];
+      if (!/<\/table>/i.test(trimmed)) {
+        idx++;
+        while (idx < lines.length) {
+          htmlLines.push(lines[idx]);
+          if (/<\/table>/i.test(lines[idx])) break;
+          idx++;
+        }
+      }
+      const htmlBlock = htmlLines.join('\n');
+      let parsedTable: HTMLTableElement | null = null;
+      if (typeof DOMParser !== 'undefined') {
+        const doc = new DOMParser().parseFromString(htmlBlock, 'text/html');
+        parsedTable = doc.querySelector('table');
+      }
+      if (parsedTable) {
+        const table = document.createElement('table');
+        const appendCellContent = (dst: HTMLElement, src: Element) => {
+          for (const node of [...src.childNodes]) {
+            if (node.nodeType === 3) {
+              if (node.nodeValue) dst.append(renderRichMarkdown(node.nodeValue, errors, bodyWiki));
+            } else if (node.nodeType === 1) {
+              const tag = (node as Element).tagName.toLowerCase();
+              if (tag === 'strong' || tag === 'b') {
+                const strong = document.createElement('strong');
+                appendCellContent(strong, node as Element);
+                dst.append(strong);
+              } else if (tag === 'em' || tag === 'i') {
+                const em = document.createElement('em');
+                appendCellContent(em, node as Element);
+                dst.append(em);
+              } else if (tag === 'code') {
+                const code = document.createElement('code');
+                code.textContent = node.textContent ?? '';
+                dst.append(code);
+              } else if (tag === 'br') {
+                dst.append(document.createElement('br'));
+              } else {
+                appendCellContent(dst, node as Element);
+              }
+            }
+          }
+        };
+        const rows = [...parsedTable.querySelectorAll('tr')];
+        if (rows.length) {
+          const tbody = document.createElement('tbody');
+          for (const trSrc of rows) {
+            const tr = document.createElement('tr');
+            for (const cellSrc of [...trSrc.children]) {
+              const cTag = cellSrc.tagName.toLowerCase();
+              if (cTag !== 'td' && cTag !== 'th') continue;
+              const cell = document.createElement(cTag);
+              appendCellContent(cell, cellSrc);
+              tr.append(cell);
+            }
+            tbody.append(tr);
+          }
+          table.append(tbody);
+          const wrap = document.createElement('div');
+          wrap.className = 'md-table-wrap';
+          wrap.append(table);
+          root.append(wrap);
+          continue;
+        }
+      }
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = htmlBlock;
+      pre.append(code);
+      root.append(pre);
+      continue;
+    }
+
     // Lignes parasites de lots Gemini (« de 15 à 15 », « ## de 23 à 23 », « [de 25 à 25] »)
     if (NOISE_LINE_RE.test(trimmed)) {
       flushAll();
@@ -784,10 +891,10 @@ export function renderMarkdownPreview(
       continue;
     }
 
-    // Repère de page <!-- page N -->
+    // Repère de page <!-- page N --> (masqué par défaut sauf si hidePageMarkers: false)
     const page = line.match(PAGE_COMMENT_RE);
     if (page) {
-      if (opts?.hidePageMarkers) continue;
+      if (hidePageMarkers) continue;
       flushAll();
       const d = document.createElement('div');
       d.className = 'page-marker';

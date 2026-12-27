@@ -52,6 +52,10 @@ export async function deleteReferenceDoc(db: Db, id: string): Promise<ReferenceD
   return next;
 }
 
+export async function clearReferenceDocs(db: Db): Promise<void> {
+  await saveReferenceDocs(db, []);
+}
+
 /**
  * Indexe rapidement le texte d'un PDF (si pdfjs est disponible en navigateur) afin de repérer
  * automatiquement les pages pertinentes dans un manuel Tout-en-un de plusieurs centaines de pages.
@@ -71,18 +75,23 @@ async function indexPdfPages(bytes: Uint8Array, maxIndexed = 320): Promise<{ pag
   try {
     const { loadPdfJs } = await import('../pdfjs');
     const pdfjs = await loadPdfJs();
-    const pdf = await pdfjs.getDocument({ data: bytes.slice() }).promise;
-    const limit = Math.min(pdf.numPages, maxIndexed);
-    for (let p = 1; p <= limit; p++) {
-      const page = await pdf.getPage(p);
-      const tc = await page.getTextContent();
-      const text = tc.items
-        .map((it) => ('str' in it ? String(it.str) : ''))
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 750);
-      if (text) previews.push({ page: p, text });
+    const loadingTask = pdfjs.getDocument({ data: bytes.slice() });
+    const pdf = await loadingTask.promise;
+    try {
+      const limit = Math.min(pdf.numPages, maxIndexed);
+      for (let p = 1; p <= limit; p++) {
+        const page = await pdf.getPage(p);
+        const tc = await page.getTextContent();
+        const text = tc.items
+          .map((it) => ('str' in it ? String(it.str) : ''))
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 750);
+        if (text) previews.push({ page: p, text });
+      }
+    } finally {
+      await loadingTask.destroy();
     }
   } catch {
     // Repli silencieux si le worker PDF.js n'est pas initialisé (ex. environnement restreint) : l'utilisateur peut toujours choisir une plage de pages.

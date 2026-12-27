@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { formatRssAge, loadCachedRssTime, refreshRssCache, type RssItem } from './lib/cours/kholle';
+import { refreshRssCache, type RssItem } from './lib/cours/kholle';
 import { ImportQueue } from './lib/cours/queue';
 import AppLogo from './ui/AppLogo';
 import CommandPalette from './ui/CommandPalette';
@@ -10,25 +10,26 @@ import JobBar, { tabOfJob } from './ui/JobBar';
 import OfflineIndicator from './ui/OfflineIndicator';
 import OnboardingCard from './ui/OnboardingCard';
 import PWAInstallButton from './ui/PWAInstallButton';
-import { reconcile } from './ui/remoteJob';
 import { useJobs } from './ui/useJobs';
 import { EMPTY_REFS, loadRefs, mergeRef, refFromFiche, saveRefs, type Ref, type RefSet } from './lib/generate/refs';
+import Flashcards, { type FlashcardSeed } from './ui/Flashcards';
 import Library from './ui/Library';
 import Review from './ui/Review';
+import SlidingGroup from './ui/SlidingGroup';
 import { slugify } from './lib/slug';
 import { createBackup, formatBackupAge } from './lib/storage/backup';
 import type { Brief, Fiche } from './lib/types';
 import type { Draft } from './lib/storage/db';
 import Settings from './ui/Settings';
 import { useAccount } from './ui/useAccount';
-import { useCorpus, useDb, useRepo } from './ui/hooks';
+import { useCorpus, useDb } from './ui/hooks';
 import {
   BookOpenText,
   Books,
   CaretRight,
-  Clock,
   GearSix,
   MagnifyingGlass,
+  Scroll,
   Sparkle,
   Stack,
 } from './ui/icons';
@@ -36,20 +37,21 @@ import { Notice, PageHead } from './ui/kit';
 import { useSlidingIndicator } from './ui/useSlidingIndicator';
 import { getSettings } from './lib/storage/settings';
 
-export const ENTREES = ['Générer', 'Relire', 'Bibliothèque', 'Khôlles & TD', 'Cours', 'Réglages'] as const;
+export const ENTREES = ['Générer', 'Flashcards', 'Bibliothèque', 'Khôlles & TD', 'Cours', 'Réglages'] as const;
 export type Entree = (typeof ENTREES)[number];
 
 const LEAD: Record<Entree, string> = {
   Générer: 'Décris le sujet, Gemini écrit la fiche et la vérifie jusqu’à 4 fois avant de te la rendre.',
-  Relire: 'Réorganise les blocs visuellement, corrige les textes et coche la liste de contrôle avant d’enregistrer.',
+  Flashcards: 'Relis, organise et modifie tes cartes Recto / Verso avec LaTeX, puis exporte ou importe directement vers Anki.',
   Bibliothèque: 'Retrouve tes fiches et tes cours sur cet appareil, puis exporte-les en PDF, PNG ou vers Drive.',
-  'Khôlles & TD': 'Prépare tes programmes de khôlle, feuilles de TD et fusions poly + notes avec révélation par tapotement, flux RSS et S2I Achard.',
+  'Khôlles & TD': 'Prépare tes programmes de khôlle, feuilles de TD et fusions poly + notes avec révélation par tapotement et recherche RSS (#cdp).',
   Cours: 'Transforme un PDF, un scan ou des photos en cours structuré, vérifié page par page et exportable en PDF.',
   Réglages: 'Connecte ton compte Google, ajoute ta clé Gemini et choisis tes modèles (Flash-Lite par défaut).',
 };
 
 const MOBILE_TABS: { id: Entree; label: string; Icon: typeof Sparkle }[] = [
   { id: 'Générer', label: 'Générer', Icon: Sparkle },
+  { id: 'Flashcards', label: 'Cartes', Icon: Scroll },
   { id: 'Bibliothèque', label: 'Biblio', Icon: Books },
   { id: 'Khôlles & TD', label: 'Khôlles', Icon: Stack },
   { id: 'Cours', label: 'Cours', Icon: BookOpenText },
@@ -72,17 +74,19 @@ export default function App() {
   const [tabDir, setTabDir] = useState<'next' | 'prev' | 'none'>('none');
   const [visited, setVisited] = useState<Entree[]>(['Générer']);
   const [visitSeq, setVisitSeq] = useState<Record<Entree, number>>({
-    Générer: 1, Relire: 0, Bibliothèque: 0, 'Khôlles & TD': 0, Cours: 0, Réglages: 0,
+    Générer: 1, Flashcards: 0, Bibliothèque: 0, 'Khôlles & TD': 0, Cours: 0, Réglages: 0,
   });
   const scrollByTabRef = useRef<Partial<Record<Entree, number>>>({});
-  const repo = useRepo();
   const db = useDb();
-  const corpus = useCorpus(db, repo);
+  const corpus = useCorpus(db);
   const [redo, setRedo] = useState<Brief | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editPath, setEditPath] = useState<string | null>(null);
+  const [flashcardsMode, setFlashcardsMode] = useState<'cards' | 'fiche'>('cards');
+  const [flashcardSeed, setFlashcardSeed] = useState<FlashcardSeed | null>(null);
   const [coursEdit, setCoursEdit] = useState<CoursEditSeed | null>(null);
   const [libraryOpenPath, setLibraryOpenPath] = useState<string | null>(null);
+  const [libraryResetSeq, setLibraryResetSeq] = useState(0);
   const [kholleTargetPath, setKholleTargetPath] = useState<string | null>(null);
   const [kholleSeedMd, setKholleSeedMd] = useState<{ title: string; matiere: string; markdown: string } | null>(null);
   const [nbDrafts, setNbDrafts] = useState(0);
@@ -93,8 +97,6 @@ export default function App() {
   const [, setTick] = useState(0);
   const [backupDismissed, setBackupDismissed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [rssTime, setRssTime] = useState<number | null>(() => loadCachedRssTime());
-  const [rssRefreshing, setRssRefreshing] = useState(false);
   const [rssFeedback, setRssFeedback] = useState('');
 
   const entreeRef = useRef<Entree>('Générer');
@@ -140,20 +142,14 @@ export default function App() {
       window.setTimeout(() => setRssFeedback(''), 3200);
       return;
     }
-    setRssRefreshing(true);
     setRssFeedback('');
-    try {
-      const res = await refreshRssCache(url);
-      if (res.ok && res.updatedAt) {
-        setRssTime(res.updatedAt);
-        setRssFeedback(`RSS mis à jour (${res.count} docs).`);
-      } else {
-        setRssFeedback(res.error ?? 'Impossible d’actualiser le flux RSS.');
-      }
-    } finally {
-      setRssRefreshing(false);
-      window.setTimeout(() => setRssFeedback(''), 3600);
+    const res = await refreshRssCache(url);
+    if (res.ok) {
+      setRssFeedback(`RSS mis à jour (${res.count} docs).`);
+    } else {
+      setRssFeedback(res.error ?? 'Impossible d’actualiser le flux RSS.');
     }
+    window.setTimeout(() => setRssFeedback(''), 3600);
   }, [openTab]);
 
   // Restaurer le scroll mémorisé de chaque onglet (conserve réellement l'état & la position)
@@ -202,7 +198,7 @@ export default function App() {
 
   useEffect(() => { refreshCounts(); }, [refreshCounts, entree]);
   useEffect(() => {
-    const f = () => { setTick((n) => n + 1); setRssTime(loadCachedRssTime()); };
+    const f = () => setTick((n) => n + 1);
     window.addEventListener('sequentia-settings-changed', f);
     return () => window.removeEventListener('sequentia-settings-changed', f);
   }, []);
@@ -259,13 +255,6 @@ export default function App() {
     window.addEventListener('beforeunload', f);
     return () => window.removeEventListener('beforeunload', f);
   }, [!!blocking]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (!repo || !db) return;
-    void reconcile(repo, db);
-    const f = () => void reconcile(repo, db);
-    window.addEventListener('online', f);
-    return () => window.removeEventListener('online', f);
-  }, [repo, db]);
   useEffect(() => { if (db) void loadRefs(db).then(setRefs); }, [db]);
   const changeRefs = (next: RefSet) => { setRefs(next); if (db) void saveRefs(db, next); };
   const sendRef = (ref: Ref) => { changeRefs(mergeRef(refs, ref)); openTab('Générer'); };
@@ -297,9 +286,9 @@ export default function App() {
   const navOrderKey = navEntrees.join('|');
   const hasGemini = !!s.geminiKey.trim();
   const hasCloudSync = Boolean(account.user?.emailVerified);
-  const showOnboarding = !s.onboardingDismissed && !repo && (!hasGemini || (!hasCloudSync && localItemsCount === 0)) && entree !== 'Réglages';
+  const showOnboarding = !s.onboardingDismissed && (!hasGemini || (!hasCloudSync && localItemsCount === 0)) && entree !== 'Réglages';
   const backupAge = formatBackupAge(s.lastBackupAt);
-  const showBackupReminder = !hasCloudSync && !backupDismissed && !repo && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
+  const showBackupReminder = !hasCloudSync && !backupDismissed && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
   const needsGeminiNotice = !hasGemini && (entree === 'Générer' || entree === 'Cours') && s.onboardingDismissed;
 
   const navRef = useRef<HTMLElement>(null);
@@ -444,7 +433,10 @@ export default function App() {
           onMouseEnter={() => setHoveredEntree(e)}
           onFocus={() => { setNavExpanded(true); setHoveredEntree(e); }}
           onBlur={() => setHoveredEntree((prev) => (prev === e ? null : prev))}
-          onClick={() => openTab(e)}
+          onClick={() => {
+            if (e === 'Bibliothèque' && entree === 'Bibliothèque') setLibraryResetSeq((n) => n + 1);
+            else openTab(e);
+          }}
         >
           {e}
           {liveTabs.has(e) && <span className="live" role="img" aria-label="tâche en cours" />}
@@ -454,8 +446,6 @@ export default function App() {
       ))}
     </nav>
   );
-
-  const rssAgeLabel = formatRssAge(rssTime);
 
   return (
     <div
@@ -481,16 +471,6 @@ export default function App() {
           <div className="topbar-quick" data-ui="topbar-quick" aria-label="Accès rapides">
             <button
               type="button"
-              className="topbar-icon-btn rss-clock-btn"
-              data-spinning={rssRefreshing ? '1' : '0'}
-              onClick={() => void handleRefreshRss()}
-              title={rssFeedback || `${rssAgeLabel} — cliquer pour actualiser`}
-              aria-label={`Actualiser le flux RSS (${rssAgeLabel})`}
-            >
-              <Clock weight="regular" size={15} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
               className="topbar-icon-btn cmdk-trigger"
               onClick={() => setPaletteOpen(true)}
               title="Recherche rapide (⌘K)"
@@ -501,8 +481,11 @@ export default function App() {
             <button
               type="button"
               className="topbar-chip"
-              onClick={() => openTab('Bibliothèque')}
-              title="Ouvrir la Bibliothèque"
+              onClick={() => {
+                if (entree === 'Bibliothèque') setLibraryResetSeq((n) => n + 1);
+                else openTab('Bibliothèque');
+              }}
+              title={entree === 'Bibliothèque' ? 'Revenir à la mosaïque' : 'Ouvrir la Bibliothèque'}
               aria-current={entree === 'Bibliothèque' ? 'page' : undefined}
             >
               <Books weight={entree === 'Bibliothèque' ? 'fill' : 'regular'} size={14} aria-hidden="true" />
@@ -673,39 +656,58 @@ export default function App() {
         {visited.includes('Générer') && (
           <section className={entree === 'Générer' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Générer' ? tabDir : 'none'} hidden={entree !== 'Générer'}>
             <Generate
-              repo={repo}
               db={db}
               initialBrief={redo}
               refs={refs}
               onRefsChange={changeRefs}
               onGoLibrary={() => openTab('Bibliothèque')}
-              onOpenDraft={(d) => { setDraft(d); setEditPath(null); openTab('Relire'); }}
+              onOpenDraft={(d) => { setDraft(d); setEditPath(null); setFlashcardsMode('fiche'); openTab('Flashcards'); }}
               onDraftsChange={refreshCounts}
               refreshSignal={visitSeq['Générer']}
             />
           </section>
         )}
-        {visited.includes('Relire') && (
-          <section className={entree === 'Relire' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Relire' ? tabDir : 'none'} hidden={entree !== 'Relire'}>
-            <Review
-              repo={repo}
-              db={db}
-              draft={draft}
-              path={editPath}
-              onGoto={(e) => openTab(e)}
-              onDraftChange={setDraft}
-              onPathChange={setEditPath}
-              onGenerateFrom={generateFrom}
-              onDeleted={() => { setDraft(null); setEditPath(null); refreshCounts(); }}
-            />
+        {visited.includes('Flashcards') && (
+          <section className={entree === 'Flashcards' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Flashcards' ? tabDir : 'none'} hidden={entree !== 'Flashcards'}>
+            {(draft || editPath || flashcardsMode === 'fiche') && (
+              <div className="fc-mode-bar">
+                <SlidingGroup
+                  ariaLabel="Mode Flashcards ou relecture de fiche"
+                  value={flashcardsMode}
+                  onChange={(v) => setFlashcardsMode(v as 'cards' | 'fiche')}
+                  options={[
+                    { value: 'cards', label: 'Flashcards & Anki' },
+                    { value: 'fiche', label: 'Relecture de fiche' },
+                  ]}
+                />
+              </div>
+            )}
+            {flashcardsMode === 'fiche' ? (
+              <Review
+                db={db}
+                draft={draft}
+                path={editPath}
+                onGoto={(e) => openTab(e)}
+                onDraftChange={setDraft}
+                onPathChange={setEditPath}
+                onGenerateFrom={generateFrom}
+                onDeleted={() => { setDraft(null); setEditPath(null); setFlashcardsMode('cards'); refreshCounts(); }}
+              />
+            ) : (
+              <Flashcards
+                db={db}
+                corpus={corpus}
+                seed={flashcardSeed}
+                onSeedConsumed={() => setFlashcardSeed(null)}
+              />
+            )}
           </section>
         )}
         {visited.includes('Bibliothèque') && (
           <section className={entree === 'Bibliothèque' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Bibliothèque' ? tabDir : 'none'} hidden={entree !== 'Bibliothèque'}>
             <Library
-              repo={repo}
               db={db}
-              onEdit={(p) => { setEditPath(p); setDraft(null); openTab('Relire'); }}
+              onEdit={(p) => { setEditPath(p); setDraft(null); setFlashcardsMode('fiche'); openTab('Flashcards'); }}
               onEditCours={(seed) => { setCoursEdit(seed); openTab('Cours'); }}
               onStudy={(p) => { setKholleTargetPath(p); setKholleSeedMd(null); openTab('Khôlles & TD'); }}
               onRedo={(b) => { setRedo(b); openTab('Générer'); }}
@@ -717,13 +719,13 @@ export default function App() {
               openDocPath={libraryOpenPath}
               onOpenDocConsumed={() => setLibraryOpenPath(null)}
               refreshSignal={visitSeq['Bibliothèque']}
+              resetSignal={libraryResetSeq}
             />
           </section>
         )}
         {visited.includes('Khôlles & TD') && (
           <section className={entree === 'Khôlles & TD' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Khôlles & TD' ? tabDir : 'none'} hidden={entree !== 'Khôlles & TD'}>
             <KhollesTd
-              repo={repo}
               db={db}
               initialPath={kholleTargetPath}
               initialSeed={kholleSeedMd}
@@ -734,11 +736,10 @@ export default function App() {
         {visited.includes('Cours') && (
           <section className={entree === 'Cours' ? 'tab-pane is-active' : 'tab-pane'} data-dir={entree === 'Cours' ? tabDir : 'none'} hidden={entree !== 'Cours'}>
             <Cours
-              repo={repo}
               db={db}
               initialEdit={coursEdit}
               onEditConsumed={() => setCoursEdit(null)}
-              onCreateAnki={(c) => { setKholleTargetPath(null); setKholleSeedMd(c); openTab('Khôlles & TD'); }}
+              onCreateAnki={(c) => { setFlashcardSeed({ ...c, seq: Date.now() }); setFlashcardsMode('cards'); openTab('Flashcards'); }}
               onQueueChange={refreshCounts}
             />
           </section>
@@ -779,7 +780,8 @@ export default function App() {
           } else {
             setEditPath(item.path);
             setDraft(null);
-            openTab('Relire');
+            setFlashcardsMode('fiche');
+            openTab('Flashcards');
           }
         }}
         onOpenRss={(item: RssItem) => {

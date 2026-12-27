@@ -39,7 +39,7 @@ export async function runGenerate(o: {
 }): Promise<boolean> {
   if (isRunning('generate')) return false;
   const s = getSettings();
-  const corpus = o.repo ?? new CorpusStore(o.db, null);
+  const corpus = o.repo ?? new CorpusStore(o.db);
   startJob('generate', {
     title: o.brief.sujet || o.brief.id,
     steps: MAX_TOURS,
@@ -52,8 +52,7 @@ export async function runGenerate(o: {
     let src;
     try { src = await loadSources(corpus, o.db, o.brief); }
     catch (e) {
-      const hasRemote = corpus instanceof CorpusStore && corpus.hasRemote;
-      finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e, { source: hasRemote ? 'github' : 'gemini' }) });
+      finishJob('generate', { state: 'error', outcome: 'error', message: messageFor(e, { source: 'gemini' }) });
       return true;
     }
 

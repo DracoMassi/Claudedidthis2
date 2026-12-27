@@ -28,13 +28,15 @@ export const NIVEAU_OPTIONS: ClassificationOption[] = [
 const LAST_MATIERE_KEY = 'sequentia.lastMatiere';
 const LAST_NIVEAU_KEY = 'sequentia.lastNiveau';
 
+export const DEFAULT_CLASSIFICATION = { matiere: 'maths', niveau: 'mpsi' } as const;
+
 export function loadLastClassification(): { matiere: string; niveau: string } {
   try {
-    const matiere = localStorage.getItem(LAST_MATIERE_KEY)?.trim() || 'maths';
-    const niveau = localStorage.getItem(LAST_NIVEAU_KEY)?.trim() || 'mpsi';
+    const matiere = localStorage.getItem(LAST_MATIERE_KEY)?.trim() || DEFAULT_CLASSIFICATION.matiere;
+    const niveau = localStorage.getItem(LAST_NIVEAU_KEY)?.trim() || DEFAULT_CLASSIFICATION.niveau;
     return { matiere, niveau };
   } catch {
-    return { matiere: 'maths', niveau: 'mpsi' };
+    return { ...DEFAULT_CLASSIFICATION };
   }
 }
 
@@ -45,6 +47,14 @@ export function saveLastClassification(patch: { matiere?: string; niveau?: strin
   } catch {
     /* ignore */
   }
+}
+
+/** Aligne le niveau par défaut des onglets (Cours, Générer, Khôlles & TD) sur la filière choisie dans Réglages / Accueil. */
+export function syncNiveauFromFiliere(filiere: string): boolean {
+  const key = filiere.trim().toLowerCase();
+  if (!key || !NIVEAU_OPTIONS.some((o) => o.value === key)) return false;
+  saveLastClassification({ niveau: key });
+  return true;
 }
 
 export function withCurrentOption(options: ClassificationOption[], current?: string): ClassificationOption[] {

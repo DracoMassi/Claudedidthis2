@@ -1,8 +1,7 @@
 import { parseCoursMd } from '../cours/checks';
 import { extractCoursTitle } from '../cours/preview';
 import { NetworkError } from '../errors';
-import type { GithubRepo, TreeEntry } from '../github/repo';
-import { readLocalCorpus } from '../storage/corpus';
+import { readLocalCorpus, type CorpusRepoLike, type TreeEntry } from '../storage/corpus';
 import type { Db } from '../storage/db';
 import type { Statut } from '../types';
 
@@ -99,7 +98,7 @@ async function enrichFromLocalCorpus(items: LibraryItem[], db: Db): Promise<Libr
 }
 
 /** Un seul appel d'arbre ; enrichit les titres/statuts locaux et met en cache pour le hors-ligne. */
-export async function loadIndex(repo: Pick<GithubRepo, 'listTree'>, db: Db): Promise<LibraryItem[]> {
+export async function loadIndex(repo: Pick<CorpusRepoLike, 'listTree'>, db: Db): Promise<LibraryItem[]> {
   try {
     const items = await enrichFromLocalCorpus(buildIndex(await repo.listTree()), db);
     await db.put(CACHE_KEY, items);
@@ -113,7 +112,7 @@ export async function loadIndex(repo: Pick<GithubRepo, 'listTree'>, db: Db): Pro
   }
 }
 
-export async function setExemple(repo: Pick<GithubRepo, 'readFile' | 'writeFile'>, path: string, value: boolean): Promise<void> {
+export async function setExemple(repo: Pick<CorpusRepoLike, 'readFile' | 'writeFile'>, path: string, value: boolean): Promise<void> {
   const { content, sha } = await repo.readFile(path);
   const data = JSON.parse(content) as { meta: Record<string, unknown> };
   data.meta.exemple = value;

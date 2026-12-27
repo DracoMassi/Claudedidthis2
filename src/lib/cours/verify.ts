@@ -80,13 +80,18 @@ export async function extractPdfPages(lot: Lot): Promise<string[] | null> {
   if (lot.mime && !lot.mime.includes('pdf')) return null;
   const { loadPdfJs } = await import('../pdfjs');
   const pdfjs = await loadPdfJs();
-  const doc = await pdfjs.getDocument({ data: lot.data.slice() }).promise;
-  const pages: string[] = [];
-  for (let p = 1; p <= doc.numPages; p++) {
-    const tc = await (await doc.getPage(p)).getTextContent();
-    pages.push(tc.items.map((i) => (i as { str?: string }).str ?? '').join(' '));
+  const loadingTask = pdfjs.getDocument({ data: lot.data.slice() });
+  const doc = await loadingTask.promise;
+  try {
+    const pages: string[] = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const tc = await (await doc.getPage(p)).getTextContent();
+      pages.push(tc.items.map((i) => (i as { str?: string }).str ?? '').join(' '));
+    }
+    return pages.join('').replace(/\s/g, '').length >= 40 * pages.length ? pages : null;
+  } finally {
+    await loadingTask.destroy();
   }
-  return pages.join('').replace(/\s/g, '').length >= 40 * pages.length ? pages : null;
 }
 
 export type VerifyOpts = {

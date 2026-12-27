@@ -1,5 +1,6 @@
 import { toBase64 } from '../bytes';
 import { isAbortError, withTimeoutSignal } from '../net';
+import { getProgrammeLabel, isProgramNiveau } from '../generate/programmes';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 
 export type RssItem = {
@@ -10,46 +11,29 @@ export type RssItem = {
   category: 'kholle' | 'td' | 'cours' | 'autre';
 };
 
-export type S2iResource = {
-  title: string;
-  theme: string;
-  url: string;
-  description: string;
+export type CdpQueryState = {
+  active: boolean;
+  query: string;
+  cleanText: string;
 };
 
-/** Ressources pédagogiques MPSI sur le site S2I de Franck Achard (Lycée Lakanal). */
-export const S2I_ACHARD_MPSI_BASE_URL = 'http://s2i.cpge.achard.free.fr';
-export const S2I_ACHARD_MPSI_RESOURCES: S2iResource[] = [
-  {
-    title: 'Accueil S2I — MPSI',
-    theme: 'Portail',
-    url: 'http://s2i.cpge.achard.free.fr/',
-    description: 'Accès direct aux cours, TD, TP et fiches de synthèse S2I pour la filière MPSI.',
-  },
-  {
-    title: 'Automatique & asservissements',
-    theme: 'MPSI — S2I',
-    url: 'http://s2i.cpge.achard.free.fr/',
-    description: 'SLCI, transformée de Laplace, schémas-blocs, réponses temporelles et fréquentielles (Bode).',
-  },
-  {
-    title: 'Cinématique & statique graphique/analytique',
-    theme: 'MPSI — S2I',
-    url: 'http://s2i.cpge.achard.free.fr/',
-    description: 'Torseur cinématique, liaisons, fermeture géométrique et principe fondamental de la statique.',
-  },
-  {
-    title: 'Ingénierie système & SysML',
-    theme: 'MPSI — S2I',
-    url: 'http://s2i.cpge.achard.free.fr/',
-    description: 'Diagrammes d’exigences, cas d’utilisation, blocs internes et chaînes d’énergie / d’information.',
-  },
-];
+/**
+ * Détecte le raccourci `#cdp` dans un champ texte (ex. `#cdp`, `#cdp optique`, `Chapitre #cdp TD 4`).
+ * Retourne la requête RSS associée et le texte nettoyé sans la commande `#cdp ...`.
+ */
+export function extractCdpQuery(text: string): CdpQueryState {
+  const m = text.match(/(?:^|\s)#cdp(?:\s+(.*))?$/i);
+  if (!m) return { active: false, query: '', cleanText: text };
+  const idx = text.search(/(?:^|\s)#cdp(?:\s|$)/i);
+  const cleanText = text.slice(0, idx).trim();
+  const query = (m[1] ?? '').trim();
+  return { active: true, query, cleanText };
+}
 
 function classifyRssTitle(title: string, desc: string): RssItem['category'] {
   const hay = `${title} ${desc}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (/kholle|\bcolles?\b/.test(hay)) return 'kholle';
-  if (/\b(td|dm|ds)(?![a-z])|exercices|feuille|corrige/.test(hay)) return 'td';
+  if (/\b(td|tp|dm|ds|dl)(?![a-z])|\bt\s*0?\d{1,2}\b|exercices|feuille|corrige/.test(hay)) return 'td';
   if (/cours|chapitre|\bpoly\b|polycopie|resume/.test(hay)) return 'cours';
   return 'autre';
 }
@@ -135,7 +119,7 @@ const STOP_WORDS = new Set([
 /** Détecte si un titre correspond à un corrigé ou une correction. */
 export function isCorrectionTitle(text: string): boolean {
   const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/_/g, ' ');
-  return /\b(corrections?|corriges?|corr|solutions?)\b/.test(norm);
+  return /\b(corrections?|corriges?|corr|cor|solutions?)\b/.test(norm);
 }
 
 /** Extrait un code court de document CPGE (ex: T01, TD8, DS03, DM4, K12, C05). */
@@ -146,7 +130,14 @@ export function extractDocCode(text: string): string {
   return `${m[1]}${Number(m[2])}`;
 }
 
-/** Normalise un nom de document (accents, années scolaires, ponctuation, mots de correction). */
+/** Extrait une lettre de série juste après le code (ex: « T01 A » -> « A »). */
+function extractDocSeries(text: string): string {
+  const norm = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/_/g, ' ');
+  const m = norm.match(/\b(?:TD|TP|DS|DM|DL|KH|K|T|C|CH|EX)[\s.-]*(?:N\s*[°º]\s*)?0*\d{1,3}[\s.-]+([A-Z])\b/);
+  return m?.[1] ?? '';
+}
+
+/** Normalise un nom de document (accents, années scolaires, ponctuation, mots de correction/énoncé). */
 export function normalizeDocKey(text: string): string {
   return text
     .normalize('NFD')
@@ -154,8 +145,8 @@ export function normalizeDocKey(text: string): string {
     .toLowerCase()
     .replace(/\.pdf$/i, '')
     .replace(/_/g, ' ')
-    .replace(/\b20\d{2}\s*[-–/]\s*20\d{2}\b/g, ' ')
-    .replace(/\b(corrections?|corriges?|corr|solutions?)\b/g, ' ')
+    .replace(/\b20\d{2}\s*[-–/ ]\s*20\d{2}\b/g, ' ')
+    .replace(/\b(elements?\s+de\s+correction|corrections?|corriges?|corr|cor|solutions?|enonces?|sujets?)\b/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -165,6 +156,16 @@ function docTokens(text: string): string[] {
   return normalizeDocKey(text)
     .split(' ')
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
+}
+
+function topicTokens(text: string): string[] {
+  const code = extractDocCode(text).toLowerCase();
+  const codeLetters = code.replace(/\d+$/, '');
+  return docTokens(text).filter((w) => {
+    if (/^\d+$/.test(w)) return false;
+    if (code && (w === code || w === codeLetters || new RegExp(`^${codeLetters}0*\\d+$`).test(w))) return false;
+    return true;
+  });
 }
 
 /** Classe les éléments RSS correspondant à un nom copié (ex. depuis Cahier de Prépa). */
@@ -213,15 +214,27 @@ export function matchRssItems(query: string, items: RssItem[], limit = 6): RssMa
 /** Retrouve le binôme énoncé <-> correction correspondant à un document RSS donné. */
 export function findPairedRssItem(target: RssItem, items: RssItem[]): RssItem | null {
   const tCode = extractDocCode(target.title);
+  const tSeries = extractDocSeries(target.title);
   const tCorr = isCorrectionTitle(target.title);
   const tNorm = normalizeDocKey(target.title);
   const tTokens = docTokens(target.title);
+  const tTopics = topicTokens(target.title);
 
   let best: { item: RssItem; score: number } | null = null;
   for (const cand of items) {
     if (cand === target || cand.title === target.title) continue;
     if (isCorrectionTitle(cand.title) === tCorr) continue;
+    if (target.category !== 'autre' && cand.category !== 'autre' && target.category !== cand.category) continue;
     const cCode = extractDocCode(cand.title);
+    if (tCode && cCode && tCode !== cCode) continue;
+    const cSeries = extractDocSeries(cand.title);
+    if (tSeries && cSeries && tSeries !== cSeries) continue;
+    const cTopics = topicTokens(cand.title);
+    if (tTopics.length > 0 && cTopics.length > 0) {
+      const cTopicSet = new Set(cTopics);
+      const topicHits = tTopics.filter((tok) => cTopicSet.has(tok)).length;
+      if (topicHits === 0) continue;
+    }
     const cNorm = normalizeDocKey(cand.title);
     let score = 0;
     if (tCode && cCode && tCode === cCode) score += 70;
@@ -344,16 +357,31 @@ function buildFileParts(files: InlineBinaryFile[], maxBytes = 15 * 1024 * 1024):
   return parts;
 }
 
-/** Construit un programme de khôlle interactif (questions de cours + démonstrations masquables). */
-export async function buildKholleSheetWithGemini(o: {
-  cfg: RobustCfg;
+function professorRoleLabel(niveau?: string): string {
+  const n = (niveau ?? '').trim().toLowerCase();
+  if (isProgramNiveau(n)) return `professeur de CPGE ${getProgrammeLabel(n)}`;
+  if (n) return `professeur de ${n.toUpperCase()}`;
+  return 'professeur de CPGE';
+}
+
+function boBlock(niveau?: string, programme?: string): string {
+  const trimmed = programme?.trim();
+  if (!trimmed) return '';
+  const n = (niveau ?? '').trim().toLowerCase();
+  const label = isProgramNiveau(n) ? ` ${getProgrammeLabel(n)}` : '';
+  return `=== PROGRAMME OFFICIEL${label} (BO CPGE) ===\n${trimmed}\nRespecte strictement les théorèmes exigibles, les hypothèses et les bornes hors-programme ci-dessus.`;
+}
+
+/** Construit le prompt pour un programme de khôlle interactif (réutilisable en test). */
+export function buildKhollePrompt(o: {
   matiere: string;
   titre: string;
   textInput: string;
-  files?: InlineBinaryFile[];
-}): Promise<string> {
-  const prompt = [
-    `Tu es professeur de CPGE MPSI. Transforme ce programme de khôlle (${o.matiere} — « ${o.titre} ») en un DOCUMENT DE RÉVISION INTERACTIF en Markdown prêt pour le mode Tapotement.`,
+  niveau?: string;
+  programme?: string;
+}): string {
+  return [
+    `Tu es ${professorRoleLabel(o.niveau)}. Transforme ce programme de khôlle (${o.matiere} — « ${o.titre} ») en un DOCUMENT DE RÉVISION INTERACTIF en Markdown prêt pour le mode Tapotement.`,
     `RÈGLES STRICTES :`,
     `- Respecte scrupuleusement le plan (# Titre, ## I. ..., ### A. ...).`,
     `- Pour chaque QUESTION DE COURS ou RÉSULTAT EXIGIBLE, écris d'abord l'énoncé / la question visible, puis place IMMÉDIATEMENT la démonstration ou réponse dans un bloc masquable :`,
@@ -361,16 +389,54 @@ export async function buildKholleSheetWithGemini(o: {
     `- Ajoute les pièges classiques en > **Piège.** ... (également masquables au tapotement).`,
     `- Écris toutes les formules en LaTeX propre entre $...$ ou $$...$$.`,
     `- N'omets aucune question de cours ni hypothèse du programme fourni.`,
+    boBlock(o.niveau, o.programme),
     o.textInput.trim() ? `=== TEXTE DU PROGRAMME DE KHÔLLE ===\n${o.textInput.trim()}` : '',
     'Réponds uniquement par le Markdown complet.',
   ].filter(Boolean).join('\n\n');
+}
 
+/** Construit un programme de khôlle interactif (questions de cours + démonstrations masquables). */
+export async function buildKholleSheetWithGemini(o: {
+  cfg: RobustCfg;
+  matiere: string;
+  titre: string;
+  textInput: string;
+  niveau?: string;
+  programme?: string;
+  files?: InlineBinaryFile[];
+}): Promise<string> {
+  const prompt = buildKhollePrompt(o);
   const parts = [...buildFileParts(o.files ?? []), { text: prompt }];
   const res = await robustPost(o.cfg, {
     contents: [{ role: 'user', parts }],
     generationConfig: { temperature: 0.2, responseMimeType: 'text/plain' },
   });
   return cleanMd(res.text);
+}
+
+/** Construit le prompt pour l'appariement d'une feuille de TD et de son corrigé (réutilisable en test). */
+export function buildTdPrompt(o: {
+  matiere: string;
+  titre: string;
+  enonceText: string;
+  corrigeText: string;
+  niveau?: string;
+  programme?: string;
+}): string {
+  return [
+    `Tu es ${professorRoleLabel(o.niveau)}. Associe la feuille d'EXERCICES (énoncé) et son CORRIGÉ (${o.matiere} — « ${o.titre} ») en un document Markdown interactif.`,
+    `RÈGLES STRICTES :`,
+    `- Numérote chaque exercice en ## Exercice N — titre court (respecte l'ordre d'origine).`,
+    `- Laisse l'énoncé et les questions visibles.`,
+    `- Place une éventuelle piste dans > **Indication.** ...`,
+    `- Place la solution complète et détaillée dans > **Corrigé.** ... (elle sera masquée automatiquement en mode Tapotement et remplacée par un espace vierge en PDF Entraînement vierge).`,
+    `- Ajoute > **Piège.** si une erreur fréquente existe.`,
+    `- Formules en LaTeX propre entre $...$ ou $$...$$.`,
+    boBlock(o.niveau, o.programme),
+    o.enonceText.trim() ? `=== ÉNONCÉ ===\n${o.enonceText.trim()}` : '',
+    o.corrigeText.trim() ? `=== CORRIGÉ ===\n${o.corrigeText.trim()}` : '',
+    'Réponds uniquement par le Markdown complet.',
+  ].filter(Boolean).join('\n\n');
 }
 
 /** Apparie une feuille de TD (énoncé) et son corrigé pour produire des exercices à révélation par tapotement. */
@@ -380,23 +446,12 @@ export async function buildTdSheetWithGemini(o: {
   titre: string;
   enonceText: string;
   corrigeText: string;
+  niveau?: string;
+  programme?: string;
   enonceFiles?: InlineBinaryFile[];
   corrigeFiles?: InlineBinaryFile[];
 }): Promise<string> {
-  const prompt = [
-    `Tu es professeur de CPGE MPSI. Associe la feuille d'EXERCICES (énoncé) et son CORRIGÉ (${o.matiere} — « ${o.titre} ») en un document Markdown interactif.`,
-    `RÈGLES STRICTES :`,
-    `- Numérote chaque exercice en ## Exercice N — titre court (respecte l'ordre d'origine).`,
-    `- Laisse l'énoncé et les questions visibles.`,
-    `- Place une éventuelle piste dans > **Indication.** ...`,
-    `- Place la solution complète et détaillée dans > **Corrigé.** ... (elle sera masquée automatiquement en mode Tapotement et remplacée par un espace vierge en PDF Entraînement vierge).`,
-    `- Ajoute > **Piège.** si une erreur fréquente existe.`,
-    `- Formules en LaTeX propre entre $...$ ou $$...$$.`,
-    o.enonceText.trim() ? `=== ÉNONCÉ ===\n${o.enonceText.trim()}` : '',
-    o.corrigeText.trim() ? `=== CORRIGÉ ===\n${o.corrigeText.trim()}` : '',
-    'Réponds uniquement par le Markdown complet.',
-  ].filter(Boolean).join('\n\n');
-
+  const prompt = buildTdPrompt(o);
   const parts = [
     ...buildFileParts([...(o.enonceFiles ?? []), ...(o.corrigeFiles ?? [])]),
     { text: prompt },
@@ -408,6 +463,29 @@ export async function buildTdSheetWithGemini(o: {
   return cleanMd(res.text);
 }
 
+/** Construit le prompt pour la fusion polycopié officiel + notes manuscrites (réutilisable en test). */
+export function buildFusionPrompt(o: {
+  matiere: string;
+  titre: string;
+  polyText: string;
+  notesText: string;
+  niveau?: string;
+  programme?: string;
+}): string {
+  return [
+    `Tu es ${professorRoleLabel(o.niveau)}. Fusionne le POLYCOPIÉ OFFICIEL et les NOTES MANUSCRITES / ANNOTATIONS (${o.matiere} — « ${o.titre} »).`,
+    `RÈGLES STRICTES :`,
+    `- La structure, la numérotation et les théorèmes du polycopié officiel font autorité (# Chapitre, ## I., ### A., #### 1.).`,
+    `- Insère les astuces, méthodes, remarques et compléments des notes manuscrites exactement aux endroits pertinents sous forme de > **Méthode.** / > **Remarque.** / > **Piège.** ou [Note en marge : ...].`,
+    `- Conserve les démonstrations en > **Démonstration.** pour qu'elles soient masquables en mode Tapotement.`,
+    `- Ne supprime aucun théorème ni aucune hypothèse.`,
+    boBlock(o.niveau, o.programme),
+    o.polyText.trim() ? `=== POLYCOPIÉ OFFICIEL ===\n${o.polyText.trim()}` : '',
+    o.notesText.trim() ? `=== NOTES MANUSCRITES ===\n${o.notesText.trim()}` : '',
+    'Réponds uniquement par le Markdown fusionné complet.',
+  ].filter(Boolean).join('\n\n');
+}
+
 /** Fusionne un polycopié officiel avec des notes manuscrites / annotations Wellnote. */
 export async function fusePolyAndNotesWithGemini(o: {
   cfg: RobustCfg;
@@ -415,21 +493,12 @@ export async function fusePolyAndNotesWithGemini(o: {
   titre: string;
   polyText: string;
   notesText: string;
+  niveau?: string;
+  programme?: string;
   polyFiles?: InlineBinaryFile[];
   notesFiles?: InlineBinaryFile[];
 }): Promise<string> {
-  const prompt = [
-    `Tu es professeur de CPGE MPSI. Fusionne le POLYCOPIÉ OFFICIEL et les NOTES MANUSCRITES / ANNOTATIONS (${o.matiere} — « ${o.titre} »).`,
-    `RÈGLES STRICTES :`,
-    `- La structure, la numérotation et les théorèmes du polycopié officiel font autorité (# Chapitre, ## I., ### A., #### 1.).`,
-    `- Insère les astuces, méthodes, remarques et compléments des notes manuscrites exactement aux endroits pertinents sous forme de > **Méthode.** / > **Remarque.** / > **Piège.** ou [Note en marge : ...].`,
-    `- Conserve les démonstrations en > **Démonstration.** pour qu'elles soient masquables en mode Tapotement.`,
-    `- Ne supprime aucun théorème ni aucune hypothèse.`,
-    o.polyText.trim() ? `=== POLYCOPIÉ OFFICIEL ===\n${o.polyText.trim()}` : '',
-    o.notesText.trim() ? `=== NOTES MANUSCRITES ===\n${o.notesText.trim()}` : '',
-    'Réponds uniquement par le Markdown fusionné complet.',
-  ].filter(Boolean).join('\n\n');
-
+  const prompt = buildFusionPrompt(o);
   const parts = [
     ...buildFileParts([...(o.polyFiles ?? []), ...(o.notesFiles ?? [])]),
     { text: prompt },

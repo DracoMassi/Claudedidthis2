@@ -2,6 +2,7 @@ import { toBase64 } from '../bytes';
 import { TruncatedError } from '../errors';
 import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
+import { getProgrammeLabel, isProgramNiveau } from '../generate/programmes';
 import type { Problem } from '../types';
 import { INLINE_AI_DIRECTIVE_RULE, checkMarkdown, detectInlineAiDirectives } from './checks';
 import type { Lot } from './chunk';
@@ -303,11 +304,12 @@ export type CoursRepairOptions = {
 
 /** Construit le prompt de réparation / enrichissement / inspection du rendu final du cours Markdown. */
 export function buildRepairPrompt(o: CoursRepairOptions): string {
-  const isMpsi = (o.niveau ?? '').trim().toLowerCase() === 'mpsi';
+  const hasCpgeBo = isProgramNiveau(o.niveau ?? '');
+  const boLabel = hasCpgeBo ? getProgrammeLabel(o.niveau ?? '') : '';
   const isHumanities = isHumanitiesSubject(o.matiere);
   const roleLabel = isHumanities
     ? 'professeur agrégé de lettres / sciences humaines et relecteur éditorial'
-    : isMpsi
+    : hasCpgeBo
       ? 'professeur agrégé de CPGE et relecteur éditorial'
       : 'professeur et relecteur éditorial académique';
 
@@ -335,7 +337,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
 
   if (o.compareMode || o.programme?.trim() || o.referenceLabels?.length) {
     targets.push(
-      `${o.hasRenderedImages ? '7' : '6'}. Mode comparaison critique : vérifie la conformité avec le programme officiel${isMpsi ? ' MPSI' : ''} et les manuels joints (hypothèses/notions exactes, cas limites, et signale brièvement en \`> **Remarque (BO).**\` si un point dépasse le programme).`,
+      `${o.hasRenderedImages ? '7' : '6'}. Mode comparaison critique : vérifie la conformité avec le programme officiel${boLabel ? ` ${boLabel}` : ''} et les manuels joints (hypothèses/notions exactes, cas limites, et signale brièvement en \`> **Remarque (BO).**\` si un point dépasse le programme).`,
     );
   }
 
@@ -359,7 +361,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
     parts.push(`=== CONSIGNE PRIORITAIRE DE L'ÉTUDIANT ===\n${o.userInstruction.trim()}`);
   }
   if (o.programme?.trim()) {
-    parts.push(`=== PROGRAMME OFFICIEL${isMpsi ? ' MPSI (BO CPGE)' : ''} ===\n${o.programme.trim()}`);
+    parts.push(`=== PROGRAMME OFFICIEL${boLabel ? ` ${boLabel} (BO CPGE)` : ''} ===\n${o.programme.trim()}`);
   }
   if (o.referenceLabels?.length) {
     parts.push(`=== MANUELS & DOCUMENTS DE RÉFÉRENCE JOINTS ===\n${o.referenceLabels.map((l) => `- ${l}`).join('\n')}`);

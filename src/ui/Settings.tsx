@@ -8,25 +8,18 @@ import GoogleSignInButton from './GoogleSignInButton';
 import LayoutSettings from './LayoutSettings';
 import PWAInstallButton from './PWAInstallButton';
 import ThemeSettings from './ThemeSettings';
+import { syncNiveauFromFiliere } from '../lib/classification';
 import AbbreviationBanner from './AbbreviationBanner';
 import AnnotationPdfBar from './AnnotationPdfBar';
+import CacheDiagnosticPanel from './CacheDiagnosticPanel';
 import { AVAILABLE_GEMINI_MODELS, GEMINI_TASK_LIST } from '../lib/gemini/router';
 import { Notice, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
-import { SchemaLabModal } from './SchemaLabModal';
 import SlidingGroup from './SlidingGroup';
 import { useDriveAuth } from './useDriveAuth';
 import type { AccountState } from './useAccount';
 import { inspectDriveBackup, restoreBackupFromDrive, syncBackupToDrive } from '../lib/drive/sync';
-import {
-  deleteDriveVault,
-  inspectDriveVault,
-  restoreDriveVault,
-  saveDriveVault,
-  type InspectedDriveVault,
-} from '../lib/drive/vault';
 import { AuthError } from '../lib/errors';
-import { diagnoseGithub } from '../lib/github/diagnose';
 import {
   createBackup,
   formatBackupAge,
@@ -39,10 +32,6 @@ import { openDb, type Db } from '../lib/storage/db';
 import { GEMINI_STUDIO_KEY_URL, getShareableAppUrl, shareAppWithFriend } from '../lib/storage/share';
 import { withTimeoutSignal } from '../lib/net';
 import { clearKeys, getSettings, saveSettings, type CoursPdfStyle, type Settings as S } from '../lib/storage/settings';
-
-async function testGithub(s: S): Promise<string> {
-  return (await diagnoseGithub({ owner: s.owner, repo: s.repo, token: s.githubToken })).message;
-}
 async function testGemini(s: S): Promise<string> {
   if (!s.geminiKey.trim()) return 'Colle d’abord ta clé Gemini';
   const comp = withTimeoutSignal(undefined, 12_000);
@@ -61,10 +50,7 @@ async function testGemini(s: S): Promise<string> {
   }
 }
 
-type PendingDriveConfirm =
-  | { kind: 'save_vault'; overwriteFileId?: string; updatedAt?: string }
-  | { kind: 'delete_vault'; fileId: string; updatedAt?: string }
-  | { kind: 'save_backup'; folderId: string; folderName: string; existingFileId?: string };
+type PendingDriveConfirm = { kind: 'save_backup'; folderId: string; folderName: string; existingFileId?: string };
 
 type SettingsGroup = 'all' | 'compte' | 'modele' | 'apparence' | 'avance';
 
@@ -91,48 +77,15 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
   const [msg, setMsg] = useState('');
   const [backupMsg, setBackupMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [driveSyncMsg, setDriveSyncMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
-  const [vaultMsg, setVaultMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [shareMsg, setShareMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [persist, setPersist] = useState<PersistStatus>('unsupported');
-  const [vaultPin, setVaultPin] = useState('');
-  const [vaultInfo, setVaultInfo] = useState<InspectedDriveVault | null>(null);
-  const [vaultLoading, setVaultLoading] = useState(false);
-  const [vaultBusy, setVaultBusy] = useState(false);
+  const [driveBusy, setDriveBusy] = useState(false);
   const [pendingDriveConfirm, setPendingDriveConfirm] = useState<PendingDriveConfirm | null>(null);
-  const [schemaLabOpen, setSchemaLabOpen] = useState(false);
   const drive = useDriveAuth();
 
   useEffect(() => {
     void isStoragePersisted().then(setPersist);
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    const token = drive.token;
-    if (!token || !drive.user) {
-      setVaultInfo(null);
-      return;
-    }
-    setVaultLoading(true);
-    void inspectDriveVault(token)
-      .then((info) => {
-        if (active) setVaultInfo(info);
-      })
-      .catch((e) => {
-        if (!active) return;
-        if (e instanceof AuthError) {
-          drive.invalidateToken();
-        } else {
-          setVaultMsg({ kind: 'error', text: (e as Error).message || 'Impossible de vérifier le coffre Google.' });
-        }
-      })
-      .finally(() => {
-        if (active) setVaultLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [drive.token, drive.user?.uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ensureDb = async (): Promise<Db> => propDb ?? openDb();
 
@@ -141,7 +94,7 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
     setS(getSettings());
     window.dispatchEvent(new Event('sequentia-settings-changed'));
   };
-  const text = (k: 'geminiKey' | 'githubToken' | 'owner' | 'repo' | 'model' | 'modelSecours', label: string, secret = false) => (
+  const text = (k: 'geminiKey' | 'model' | 'modelSecours', label: string, secret = false) => (
     <TextField label={label} type={secret ? 'password' : 'text'} autoComplete="off" value={s[k]} onChange={(e) => set(k, e.target.value)} />
   );
   const num = (k: 'maxPerMinute' | 'maxPerDay' | 'lotPages', label: string) => (
@@ -202,67 +155,6 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
     });
   };
 
-  const requestSaveVault = async () => {
-    setVaultMsg(null);
-    if (vaultPin.trim().length < 4) {
-      setVaultMsg({ kind: 'error', text: 'Choisis d’abord un code secret d’au moins 4 caractères pour chiffrer tes clés.' });
-      return;
-    }
-    try {
-      const token = drive.token ?? (await drive.signIn());
-      if (!token) return;
-      const latest = vaultInfo ?? (await inspectDriveVault(token));
-      if (latest) setVaultInfo(latest);
-      setPendingDriveConfirm({
-        kind: 'save_vault',
-        overwriteFileId: latest?.file.id,
-        updatedAt: latest?.envelope.updatedAt,
-      });
-    } catch (e) {
-      if (e instanceof AuthError) {
-        drive.invalidateToken();
-        setVaultMsg({ kind: 'error', text: 'Session Google expirée. Reconnecte-toi puis réessaie.' });
-      } else {
-        setVaultMsg({ kind: 'error', text: (e as Error).message || 'Impossible de préparer la sauvegarde du coffre.' });
-      }
-    }
-  };
-
-  const restoreVaultFromGoogle = async () => {
-    setVaultMsg(null);
-    if (vaultPin.trim().length < 4) {
-      setVaultMsg({ kind: 'error', text: 'Entre le code secret de ton coffre (au moins 4 caractères).' });
-      return;
-    }
-    setVaultBusy(true);
-    try {
-      const token = drive.token ?? (await drive.signIn());
-      const uid = drive.user?.uid;
-      if (!token || !uid) return;
-      const res = await restoreDriveVault({
-        token,
-        userUid: uid,
-        passphrase: vaultPin,
-        existing: vaultInfo ?? undefined,
-      });
-      setS(getSettings());
-      setVaultPin('');
-      setVaultMsg({
-        kind: 'ok',
-        text: `Compte restauré depuis Google Drive : ${res.secrets.geminiKey ? 'clé Gemini récupérée' : 'aucune clé Gemini dans ce coffre'}, thème et réglages appliqués.`,
-      });
-    } catch (e) {
-      if (e instanceof AuthError) {
-        drive.invalidateToken();
-        setVaultMsg({ kind: 'error', text: 'Session Google expirée. Reconnecte-toi puis réessaie.' });
-      } else {
-        setVaultMsg({ kind: 'error', text: (e as Error).message || 'Impossible de déchiffrer le coffre Google.' });
-      }
-    } finally {
-      setVaultBusy(false);
-    }
-  };
-
   const syncToDrive = async (): Promise<boolean> => {
     setDriveSyncMsg(null);
     try {
@@ -294,43 +186,19 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
       setPendingDriveConfirm(null);
       return;
     }
-    setVaultBusy(true);
+    setDriveBusy(true);
     try {
-      if (pendingDriveConfirm.kind === 'save_vault') {
-        const uid = drive.user?.uid;
-        if (!uid) throw new Error('Compte Google requis.');
-        const saved = await saveDriveVault({
-          token,
-          userUid: uid,
-          passphrase: vaultPin,
-          overwriteFileId: pendingDriveConfirm.overwriteFileId,
-        });
-        setVaultInfo(saved);
-        setVaultPin('');
-        setVaultMsg({
-          kind: 'ok',
-          text: pendingDriveConfirm.overwriteFileId
-            ? 'Coffre chiffré mis à jour dans l’espace privé de ton Google Drive.'
-            : 'Coffre chiffré créé dans l’espace privé de ton Google Drive.',
-        });
-      } else if (pendingDriveConfirm.kind === 'delete_vault') {
-        await deleteDriveVault(token, pendingDriveConfirm.fileId);
-        setVaultInfo(null);
-        setVaultPin('');
-        setVaultMsg({ kind: 'info', text: 'Coffre supprimé de ton Google Drive (tes réglages locaux restent sur cet appareil).' });
-      } else if (pendingDriveConfirm.kind === 'save_backup') {
-        const db = await ensureDb();
-        const res = await syncBackupToDrive(token, db, {
-          folderId: pendingDriveConfirm.folderId,
-          folderName: pendingDriveConfirm.folderName,
-          existingFileId: pendingDriveConfirm.existingFileId,
-        });
-        setS(getSettings());
-        setDriveSyncMsg({
-          kind: 'ok',
-          text: `Espace ${res.updated ? 'mis à jour' : 'sauvegardé'} sur Drive (${res.folderName}/${res.fileName} · ${res.fiches} fiche${res.fiches > 1 ? 's' : ''}, ${res.cours} cours). Tes clés API ne sont jamais envoyées dans ce fichier.`,
-        });
-      }
+      const db = await ensureDb();
+      const res = await syncBackupToDrive(token, db, {
+        folderId: pendingDriveConfirm.folderId,
+        folderName: pendingDriveConfirm.folderName,
+        existingFileId: pendingDriveConfirm.existingFileId,
+      });
+      setS(getSettings());
+      setDriveSyncMsg({
+        kind: 'ok',
+        text: `Espace ${res.updated ? 'mis à jour' : 'sauvegardé'} sur Drive (${res.folderName}/${res.fileName} · ${res.fiches} fiche${res.fiches > 1 ? 's' : ''}, ${res.cours} cours). Tes clés API ne sont jamais envoyées dans ce fichier.`,
+      });
       setPendingDriveConfirm(null);
     } catch (e) {
       const errMsg =
@@ -338,11 +206,10 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
           ? 'Session Google expirée. Reconnecte-toi puis réessaie.'
           : (e as Error).message || 'L’opération Google Drive a échoué.';
       if (e instanceof AuthError) drive.invalidateToken();
-      if (pendingDriveConfirm.kind === 'save_backup') setDriveSyncMsg({ kind: 'error', text: errMsg });
-      else setVaultMsg({ kind: 'error', text: errMsg });
+      setDriveSyncMsg({ kind: 'error', text: errMsg });
       setPendingDriveConfirm(null);
     } finally {
-      setVaultBusy(false);
+      setDriveBusy(false);
     }
   };
 
@@ -433,7 +300,10 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
                 key={f}
                 type="button"
                 className={(s.filiere || 'MPSI') === f ? 'btn' : 'btn ghost'}
-                onClick={() => set('filiere', f)}
+                onClick={() => {
+                  syncNiveauFromFiliere(f);
+                  set('filiere', f);
+                }}
               >
                 {f}
               </button>
@@ -475,14 +345,6 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
             {text('modelSecours', 'Modèle de secours (optionnel)')}
           </div>
           <ModelSwitch />
-          <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
-            <button type="button" className="btn ghost" onClick={() => setSchemaLabOpen(true)}>
-              Ouvrir le Labo schéma
-            </button>
-            <span className="muted" style={{ fontSize: 13 }}>
-              Teste une capture seule (nettoyage polycopié, SVG et contrôle visuel) sans importer un cours.
-            </span>
-          </div>
           <details className="settings-fold-inner" style={{ marginTop: 12 }} open={group === 'modele'}>
             <summary className="settings-fold-title">Personnaliser le modèle par tâche</summary>
             <div className="settings-router-list" style={{ marginTop: 10 }}>
@@ -529,7 +391,7 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
               className="settings-pdf-tabs"
             />
             <div style={{ marginTop: 12 }}>
-              <AnnotationPdfBar />
+              <AnnotationPdfBar defaultOpen />
             </div>
           </Section>
         </div>
@@ -547,7 +409,7 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
 
       <div className="card settings-card" hidden={!showGroup('avance')}>
         <details className="settings-fold-inner" open={group === 'avance'}>
-          <summary className="settings-fold-title">Options avancées (sauvegarde manuelle, partage, Drive, RSS, quotas &amp; GitHub)</summary>
+          <summary className="settings-fold-title">Options avancées (sauvegarde manuelle, partage, Drive, RSS &amp; quotas)</summary>
           <div style={{ marginTop: 12 }}>
             <Section
               title="Partager l’application à un ami"
@@ -632,63 +494,10 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
             </Section>
 
             <Section
-              title="Google Drive & coffre chiffré (optionnel)"
-              hint="Pour exporter manuellement un fichier JSON sur ton Google Drive ou chiffrer un coffre de clés avec un code secret."
+              title="Google Drive (optionnel)"
+              hint="Pour exporter ou restaurer manuellement une sauvegarde JSON dans ton Google Drive (sans jamais y inclure tes clés API)."
             >
               <GoogleSignInButton drive={drive} />
-              {drive.user && drive.token && (
-                <div className="vault-panel">
-                  <div className="vault-status">
-                    {vaultLoading ? (
-                      <span className="muted">Vérification du coffre sur ton compte Google…</span>
-                    ) : vaultInfo ? (
-                      <span>
-                        <b>Coffre chiffré détecté</b> · mis à jour le {new Date(vaultInfo.envelope.updatedAt).toLocaleDateString('fr-FR')}
-                        {vaultInfo.envelope.hasGeminiKey ? ' · contient une clé Gemini' : ''}
-                      </span>
-                    ) : (
-                      <span className="muted">Aucun coffre chiffré enregistré sur ce compte Google pour l’instant.</span>
-                    )}
-                  </div>
-                  <div className="grid2">
-                    <TextField
-                      label="Code secret du coffre (min. 4 caractères)"
-                      type="password"
-                      autoComplete="off"
-                      hint="Sert uniquement à chiffrer/déchiffrer tes clés dans ton navigateur (jamais enregistré)."
-                      value={vaultPin}
-                      onChange={(e) => setVaultPin(e.target.value)}
-                    />
-                  </div>
-                  <div className="toolbar" style={{ marginTop: 10, marginBottom: 0 }}>
-                    <button type="button" className="btn" disabled={vaultBusy} onClick={() => void requestSaveVault()}>
-                      {vaultInfo ? 'Mettre à jour mon coffre' : 'Enregistrer clés & réglages sur Google'}
-                    </button>
-                    {vaultInfo && (
-                      <>
-                        <button type="button" className="btn ghost" disabled={vaultBusy} onClick={() => void restoreVaultFromGoogle()}>
-                          Restaurer clés &amp; réglages
-                        </button>
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          disabled={vaultBusy}
-                          onClick={() =>
-                            setPendingDriveConfirm({
-                              kind: 'delete_vault',
-                              fileId: vaultInfo.file.id,
-                              updatedAt: vaultInfo.envelope.updatedAt,
-                            })
-                          }
-                        >
-                          Supprimer le coffre
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {vaultMsg && <Notice kind={vaultMsg.kind}>{vaultMsg.text}</Notice>}
-                </div>
-              )}
               <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
                 <AsyncButton className="btn ghost" successLabel="Prêt" run={syncToDrive}>
                   Sauvegarder mon espace sur Drive
@@ -715,6 +524,7 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
                 label="URL RSS personnelle"
                 type="url"
                 placeholder="https://cahier-de-prepa.fr/.../rss.xml"
+                hint="Tape #cdp suivi d’un mot-clé dans un titre, sujet ou chapitre pour chercher directement dans ce flux."
                 value={s.cahierPrepaRssUrl ?? ''}
                 onChange={(e) => set('cahierPrepaRssUrl', e.target.value)}
               />
@@ -729,74 +539,38 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
             </Section>
 
             <Section
-              title="Synchronisation GitHub"
-              hint="Facultatif : réservé à un usage avancé avec dépôt GitHub personnel."
+              title="Diagnostic & purge du cache local"
+              hint="Vérifie l’espace utilisé par chaque couche IndexedDB et purge-la séparément sans jamais supprimer tes fiches ni tes cours."
             >
-              <label className="check" style={{ marginBottom: s.modeAvance ? 12 : 0 }}>
-                <input
-                  type="checkbox"
-                  checked={s.modeAvance}
-                  onChange={(e) => set('modeAvance', e.target.checked)}
-                />
-                <span>Activer le mode avancé GitHub</span>
-              </label>
-              {s.modeAvance && (
-                <>
-                  <div className="grid2">
-                    {text('githubToken', 'Jeton GitHub (limité au dépôt Fiches)', true)}
-                    {text('owner', 'Propriétaire du dépôt')}
-                    {text('repo', 'Nom du dépôt')}
-                  </div>
-                  <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
-                    <AsyncButton className="btn ghost" successLabel="Connecté" run={async () => { const r = await testGithub(s); setMsg(r); return r.endsWith('connecté'); }}>Tester GitHub</AsyncButton>
-                  </div>
-                </>
-              )}
+              <CacheDiagnosticPanel db={propDb} />
             </Section>
           </div>
         </details>
       </div>
       {pendingDriveConfirm && (
-        <div className="drive-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="drive-vault-confirm-title">
+        <div className="drive-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="drive-backup-confirm-title">
           <div className="card drive-modal">
-            <h3 id="drive-vault-confirm-title" className="page-title" style={{ marginTop: 0 }}>
-              {pendingDriveConfirm.kind === 'delete_vault'
-                ? 'Supprimer le coffre de ton Google Drive ?'
-                : pendingDriveConfirm.kind === 'save_vault'
-                  ? pendingDriveConfirm.overwriteFileId
-                    ? 'Remplacer le coffre chiffré sur Google Drive ?'
-                    : 'Créer ton coffre chiffré sur Google Drive ?'
-                  : pendingDriveConfirm.existingFileId
-                    ? 'Remplacer la sauvegarde sur Google Drive ?'
-                    : 'Sauvegarder ton espace sur Google Drive ?'}
+            <h3 id="drive-backup-confirm-title" className="page-title" style={{ marginTop: 0 }}>
+              {pendingDriveConfirm.existingFileId
+                ? 'Remplacer la sauvegarde sur Google Drive ?'
+                : 'Sauvegarder ton espace sur Google Drive ?'}
             </h3>
             <p>
-              {pendingDriveConfirm.kind === 'delete_vault'
-                ? 'Le fichier chiffré contenant tes clés et réglages sera supprimé définitivement de l’espace privé de ton Google Drive. Tes données locales sur cet appareil ne sont pas effacées.'
-                : pendingDriveConfirm.kind === 'save_vault'
-                  ? pendingDriveConfirm.overwriteFileId
-                    ? 'Le coffre existant dans l’espace privé de ton Google Drive sera remplacé par tes clés (Gemini/GitHub) et réglages actuels, chiffrés localement avec ton code secret.'
-                    : 'Un fichier chiffré contenant tes clés (Gemini/GitHub) et réglages actuels va être créé dans l’espace applicatif caché de ton Google Drive.'
-                  : pendingDriveConfirm.existingFileId
-                    ? `Le fichier ${pendingDriveConfirm.folderName}/sequentia-sauvegarde.json va être remplacé par ta sauvegarde actuelle (sans tes clés API).`
-                    : `Un nouveau fichier ${pendingDriveConfirm.folderName}/sequentia-sauvegarde.json va être créé dans ton Google Drive (sans tes clés API).`}
+              {pendingDriveConfirm.existingFileId
+                ? `Le fichier ${pendingDriveConfirm.folderName}/sequentia-sauvegarde.json va être remplacé par ta sauvegarde actuelle (sans tes clés API).`
+                : `Un nouveau fichier ${pendingDriveConfirm.folderName}/sequentia-sauvegarde.json va être créé dans ton Google Drive (sans tes clés API).`}
             </p>
             <div className="toolbar" style={{ marginTop: 16, marginBottom: 0 }}>
-              <button type="button" className="btn" disabled={vaultBusy} onClick={() => void confirmDriveAction()}>
-                {vaultBusy
-                  ? 'En cours…'
-                  : pendingDriveConfirm.kind === 'delete_vault'
-                    ? 'Confirmer la suppression'
-                    : 'Confirmer'}
+              <button type="button" className="btn" disabled={driveBusy} onClick={() => void confirmDriveAction()}>
+                {driveBusy ? 'En cours…' : 'Confirmer'}
               </button>
-              <button type="button" className="btn ghost" disabled={vaultBusy} onClick={() => setPendingDriveConfirm(null)}>
+              <button type="button" className="btn ghost" disabled={driveBusy} onClick={() => setPendingDriveConfirm(null)}>
                 Annuler
               </button>
             </div>
           </div>
         </div>
       )}
-      <SchemaLabModal open={schemaLabOpen} onClose={() => setSchemaLabOpen(false)} />
     </div>
   );
 }

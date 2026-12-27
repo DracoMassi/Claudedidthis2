@@ -1,4 +1,5 @@
 import { computeLotCacheKey, getCachedLotMarkdown, setCachedLotMarkdown } from '../lib/cours/lotCache';
+import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { ImportQueue } from '../lib/cours/queue';
 import { auditAndRepairFinalCours, quickCleanCoursMarkdown } from '../lib/cours/repair';
 import { transcribeLot, transcribeRobust, transcriptionContextSignature, type TranscriptionContext } from '../lib/cours/transcribe';
@@ -7,7 +8,7 @@ import { NetworkError, RateLimitError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask } from '../lib/gemini/router';
-import { dismissJob, finishJob, getJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
+import { finishJob, getJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import { messageFor } from './messages';
@@ -133,10 +134,10 @@ async function runPostScanFinalAudit(
         : 'Transcription terminée et validée après contrôle du rendu final.',
     };
   } catch {
-    const cleaned = quickCleanCoursMarkdown(rawMd, meta?.chapitre || title);
+    const cleaned = deduplicateCoursMarkdown(quickCleanCoursMarkdown(rawMd, meta?.chapitre || title)).md;
     await q.saveFinalResult(id, cleaned, {
       ...(cleaned !== rawMd ? { beforeMd: rawMd } : {}),
-      note: 'Nettoyage local appliqué : l’audit visuel Gemini n’a pas abouti. Tu peux le relancer dans l’éditeur.',
+      note: 'Nettoyage & dédoublonnage automatiques appliqués : l’audit visuel Gemini n’a pas abouti. Tu peux le relancer dans l’éditeur.',
       status: 'failed',
     });
     return {
@@ -199,7 +200,16 @@ export async function startCoursRun(
         const res = await runPostScanFinalAudit(db, q, id, title, context);
         finishJob('cours', { state: 'done', outcome: res.outcome, message: res.message });
       } else {
-        finishJob('cours', { state: 'done', outcome: 'ok', message: 'Transcription terminée. Relis les lots marqués « À contrôler »' });
+        const rawMd = await q.markdown(id);
+        const deduped = deduplicateCoursMarkdown(quickCleanCoursMarkdown(rawMd, title));
+        if (deduped.md !== rawMd) {
+          await q.saveFinalResult(id, deduped.md, {
+            beforeMd: rawMd,
+            note: 'Doublons et résidus mécaniques nettoyés automatiquement.',
+            status: 'corrected',
+          });
+        }
+        finishJob('cours', { state: 'done', outcome: 'ok', message: 'Transcription terminée (doublons et résidus nettoyés automatiquement).' });
       }
     } else if ((last instanceof NetworkError || (last instanceof RateLimitError && last.retryAfterSec <= 120)) && autoTries < MAX_AUTO && navigator.onLine !== false) {
       autoTries += 1;
@@ -260,5 +270,3 @@ async function runPostScanAuditMessage(
   if (lotState === 'ok') return res.message;
   return `Lot ${i + 1} retranscrit puis auto-contrôlé par Gemini (vérifie le passage dans Relire).`;
 }
-
-export { dismissJob };

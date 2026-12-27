@@ -16,12 +16,13 @@ import {
   type FicheTailles,
   type FicheTypoExtra,
 } from '../lib/render/typo';
+import { listAndDownloadDriveFonts } from '../lib/drive/client';
 import { importCustomFonts, listCustomFonts, listRemoteFonts, removeCustomFont, type CustomFontInfo } from '../lib/storage/fontsDb';
-import { syncRemoteFontsNow } from '../lib/storage/fontSync';
 import { getSettings, saveSettings } from '../lib/storage/settings';
 import { SelectField } from './Field';
 import { useDb } from './hooks';
 import { Notice, Section } from './kit';
+import { useDriveAuth } from './useDriveAuth';
 import { useAvailableFonts } from './useFicheStyle';
 
 const ROLES: { key: keyof FichePolices; label: string }[] = [
@@ -39,10 +40,11 @@ export default function FicheTypoSettings() {
   const [customFonts, setCustomFonts] = useState<CustomFontInfo[]>([]);
   const [remoteFonts, setRemoteFonts] = useState<CustomFontInfo[]>([]);
   const [fontMsg, setFontMsg] = useState('');
-  const [syncingGithub, setSyncingGithub] = useState(false);
+  const [syncingDrive, setSyncingDrive] = useState(false);
   const [, setFontTick] = useState(0);
   const chargees = useAvailableFonts();
   const db = useDb();
+  const drive = useDriveAuth();
 
   useEffect(() => {
     if (!db) return;
@@ -81,22 +83,31 @@ export default function FicheTypoSettings() {
     else if (res.added.length) setFontMsg(`${res.added.length} police${res.added.length > 1 ? 's' : ''} ajoutée${res.added.length > 1 ? 's' : ''} : ${res.added.map((f) => f.family).join(', ')}`);
   };
 
-  const onSyncFromGithub = async () => {
+  const onSyncFromDrive = async () => {
     if (!db) return;
-    setSyncingGithub(true);
+    setSyncingDrive(true);
     setFontMsg('');
     try {
-      const loaded = await syncRemoteFontsNow(Promise.resolve(db), { force: true, allowWithoutModeAvance: true });
-      setRemoteFonts(await listRemoteFonts(db));
-      if (loaded.length) {
-        setFontMsg(`Polices chargées et enregistrées hors ligne : ${loaded.join(', ')}.`);
-      } else {
-        setFontMsg('Aucune police trouvée dans fonts/ sur ce dépôt GitHub.');
+      const token = drive.token ?? (await drive.signIn());
+      if (!token) {
+        setFontMsg(drive.error || 'Connexion Google Drive annulée.');
+        return;
+      }
+      const files = await listAndDownloadDriveFonts(token);
+      if (!files.length) {
+        setFontMsg('Aucune police (.ttf, .otf, .woff, .woff2) trouvée dans le dossier Séquentia/fonts sur ton Google Drive.');
+        return;
+      }
+      const res = await importCustomFonts(db, files);
+      setCustomFonts(await listCustomFonts(db));
+      if (res.errors.length) setFontMsg(res.errors.join(' '));
+      else if (res.added.length) {
+        setFontMsg(`${res.added.length} police${res.added.length > 1 ? 's' : ''} chargée${res.added.length > 1 ? 's' : ''} depuis Google Drive et enregistrée${res.added.length > 1 ? 's' : ''} hors ligne : ${res.added.map((f) => f.family).join(', ')}.`);
       }
     } catch {
-      setFontMsg('Impossible de joindre le dossier fonts/ du dépôt GitHub.');
+      setFontMsg('Impossible de lire le dossier Séquentia/fonts sur Google Drive.');
     } finally {
-      setSyncingGithub(false);
+      setSyncingDrive(false);
     }
   };
 
@@ -106,8 +117,6 @@ export default function FicheTypoSettings() {
     setCustomFonts(await listCustomFonts(db));
   };
 
-  const s = getSettings();
-  const hasGithubCreds = Boolean(s.githubToken.trim() && s.owner.trim() && s.repo.trim());
   const cachedFamilies = new Set([
     ...chargees.map((x) => x.toLowerCase()),
     ...customFonts.map((f) => f.family.toLowerCase()),
@@ -147,23 +156,19 @@ export default function FicheTypoSettings() {
             <Notice
               kind="info"
               action={
-                hasGithubCreds ? (
-                  <button type="button" className="btn ghost" disabled={syncingGithub} onClick={() => void onSyncFromGithub()}>
-                    {syncingGithub ? 'Chargement…' : 'Charger depuis GitHub'}
-                  </button>
-                ) : undefined
+                <button type="button" className="btn ghost" disabled={syncingDrive} onClick={() => void onSyncFromDrive()}>
+                  {syncingDrive ? 'Chargement…' : 'Charger depuis Drive'}
+                </button>
               }
             >
-              Polices non encore chargées sur cet appareil : <b>{missingList.join(', ')}</b>. Importe les fichiers (<code>Andaluz-Regular.otf</code>, <code>melbourne.ttf</code>, <code>melbournebold.ttf</code>) ci-dessous une seule fois : elles seront conservées hors ligne et incluses dans tes sauvegardes Drive.
+              Polices non encore chargées sur cet appareil : <b>{missingList.join(', ')}</b>. Dépose les fichiers (<code>Andaluz-Regular.otf</code>, <code>melbourne.ttf</code>, <code>melbournebold.ttf</code>) dans <code>Séquentia/fonts</code> sur ton Drive ou importe-les ci-dessous : elles seront conservées hors ligne.
             </Notice>
           ) : (
             <div className="expert-chip-list" style={{ marginBottom: 8 }}>
               <span className="chip" data-k="ok">Andaluz &amp; Melbourne actives</span>
-              {hasGithubCreds && (
-                <button type="button" className="btn ghost expert-mini-btn" disabled={syncingGithub} onClick={() => void onSyncFromGithub()}>
-                  {syncingGithub ? 'Synchronisation…' : 'Actualiser fonts/ GitHub'}
-                </button>
-              )}
+              <button type="button" className="btn ghost expert-mini-btn" disabled={syncingDrive} onClick={() => void onSyncFromDrive()}>
+                {syncingDrive ? 'Chargement…' : 'Actualiser depuis Drive'}
+              </button>
             </div>
           )}
 
@@ -181,7 +186,7 @@ export default function FicheTypoSettings() {
             <div className="expert-chip-list">
               {remoteFonts.map((f) => (
                 <span key={f.id} className="chip" data-k="accent">
-                  {f.family} ({f.weight === '700' ? 'Gras' : f.weight}) · GitHub
+                  {f.family} ({f.weight === '700' ? 'Gras' : f.weight}) · En cache
                 </span>
               ))}
               {customFonts.map((f) => (

@@ -1,9 +1,29 @@
-import { parseFontFile } from '../github/fonts';
 import { addAvailableFonts, setAvailableFonts } from '../render/typo';
 import type { Db } from './db';
 
 export const CUSTOM_FONTS_KEY = 'sequentia.custom-fonts';
 const MAX_FONT_BYTES = 5 * 1024 * 1024;
+
+function parseFontFile(fileName: string): { family: string; weight: string; style: 'normal' | 'italic' } {
+  const stem = fileName.replace(/\.(otf|ttf|woff2?)$/i, '');
+  const style: 'normal' | 'italic' = /italic|oblique/i.test(stem) ? 'italic' : 'normal';
+  let weight = '400';
+  if (/black|heavy/i.test(stem)) weight = '900';
+  else if (/extrabold|ultrabold/i.test(stem)) weight = '800';
+  else if (/semibold|demibold/i.test(stem)) weight = '600';
+  else if (/bold/i.test(stem)) weight = '700';
+  else if (/medium/i.test(stem)) weight = '500';
+  else if (/extralight|ultralight/i.test(stem)) weight = '200';
+  else if (/light/i.test(stem)) weight = '300';
+  else if (/thin/i.test(stem)) weight = '100';
+  const cleaned = stem
+    .replace(/[-_ ]*(extra|ultra|semi|demi)?(bold|black|heavy|light|thin|medium|regular|book|roman|italic|oblique)+/gi, '')
+    .replace(/[-_]+/g, ' ')
+    .trim();
+  const base = cleaned || stem;
+  const family = base.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  return { family, weight, style };
+}
 
 export type CustomFontRecord = {
   id: string;
@@ -132,7 +152,7 @@ export async function loadCustomFonts(db: Db): Promise<string[]> {
   return loaded;
 }
 
-/** Met en cache local les polices téléchargées depuis GitHub (fusion sans écraser les autres polices déjà en cache). */
+/** Met en cache local les polices téléchargées à distance (ex. Google Drive), sans écraser les autres polices déjà en cache. */
 export async function saveRemoteFontCache(
   db: Db,
   entries: { path: string; family: string; weight: string; style: string; data: ArrayBuffer }[],
@@ -211,4 +231,24 @@ export async function removeCustomFont(db: Db, id: string): Promise<void> {
   await db.put(CUSTOM_FONTS_KEY, next);
   const remote = await readRemoteRecords(db);
   setAvailableFonts([...remote, ...next].map((r) => r.family));
+}
+
+/** Retourne le nombre et le poids estimé des polices locales et distantes stockées dans IndexedDB. */
+export async function inspectFontStorage(db: Db): Promise<{ localCount: number; remoteCount: number; localBytes: number; remoteBytes: number }> {
+  const [locals, remotes] = await Promise.all([readRecords(db), readRemoteRecords(db)]);
+  const sizeOf = (list: CustomFontRecord[]) =>
+    list.reduce((sum, r) => sum + (typeof r.dataB64 === 'string' ? Math.round((r.dataB64.length * 3) / 4) : 0), 0);
+  return {
+    localCount: locals.length,
+    remoteCount: remotes.length,
+    localBytes: sizeOf(locals),
+    remoteBytes: sizeOf(remotes),
+  };
+}
+
+/** Vide uniquement le cache des polices distantes (conserve les polices importées manuellement). */
+export async function clearRemoteFontCache(db: Db): Promise<void> {
+  await db.put(REMOTE_FONTS_KEY, []);
+  const locals = await readRecords(db);
+  setAvailableFonts(locals.map((r) => r.family));
 }

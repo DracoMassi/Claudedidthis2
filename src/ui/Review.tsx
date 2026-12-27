@@ -3,7 +3,6 @@ import { ConflictError } from '../lib/errors';
 import { extractJson } from '../lib/gemini/json';
 import { buildPrompt } from '../lib/generate/context';
 import { loadSources } from '../lib/generate/sources';
-import type { GithubRepo } from '../lib/github/repo';
 import { canValidate, parseChecklist } from '../lib/relire/checklist';
 import {
   BLOCK_CATALOG,
@@ -148,7 +147,7 @@ function NotionBlockMenu({ onPick }: { onPick: (type: EditableBlockType) => void
 }
 
 type Props = {
-  repo: GithubRepo | null; db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void;
+  db: Db | null; draft: Draft | null; path: string | null; onGoto?: (e: 'Générer' | 'Bibliothèque') => void;
   /** Appelé quand le brouillon est enregistré sur l'appareil : l'App garde ainsi la dernière version en mémoire. */
   onDraftChange?: (d: Draft) => void;
   /** Appelé si la validation/reclassification déplace la fiche vers un nouveau chemin. */
@@ -216,8 +215,8 @@ function FieldEditor({ fieldKey, label, value, onChange }: { fieldKey?: string; 
   return <JsonFieldEditor label={label} value={value} onChange={onChange} />;
 }
 
-export default function Review({ repo, db, draft, path, onGoto, onDraftChange, onPathChange, onGenerateFrom, onDeleted }: Props) {
-  const corpus = useCorpus(db, repo);
+export default function Review({ db, draft, path, onGoto, onDraftChange, onPathChange, onGenerateFrom, onDeleted }: Props) {
+  const corpus = useCorpus(db);
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [baseSha, setBaseSha] = useState<string | undefined>();
   const [activePath, setActivePath] = useState<string | null>(path);
@@ -262,7 +261,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
     }
     setLoaded(null);
     if (path && corpus) {
-      corpus.readFile(path).then((r) => { setFiche(JSON.parse(r.content) as Fiche); setBaseSha(r.sha); }, (e) => setMsg(messageFor(e, { source: repo ? 'github' : 'gemini' })));
+      corpus.readFile(path).then((r) => { setFiche(JSON.parse(r.content) as Fiche); setBaseSha(r.sha); }, (e) => setMsg(messageFor(e, { source: 'gemini' })));
     } else setFiche(null);
   }, [draft?.id, path, corpus]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -349,7 +348,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       if (e instanceof ConflictError) {
         try { setConflict((await corpus.readFile(ficheSavePath(fiche))).content); } catch { setConflict('(version existante introuvable)'); }
         setMsg(messageFor(e));
-      } else setMsg(messageFor(e, { source: repo ? 'github' : 'gemini', offline: !navigator.onLine }));
+      } else setMsg(messageFor(e, { source: 'gemini', offline: !navigator.onLine }));
       return false;
     } finally { setBusy(false); }
   };
@@ -405,7 +404,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
         onDeleted?.({ kind: 'fiche', title, path: deletedPath });
       }
     } catch (e) {
-      setMsg(messageFor(e, { source: repo ? 'github' : 'gemini' }));
+      setMsg(messageFor(e, { source: 'gemini' }));
     } finally {
       setBusy(false);
     }
@@ -728,7 +727,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
       <div className="actionbar">
         <div className="grow">
           {reste || (busy ? 'Un instant…' : <b>Prête à valider</b>)}
-          {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : `Brouillon enregistré sur cet appareil. « Valider » l’ajoute à ta bibliothèque${repo ? ' (et à GitHub)' : ''}`}</small>}
+          {draft && saved && <small className="muted" style={{ display: 'block' }}>{saved === 'saving' ? 'Enregistrement du brouillon…' : 'Brouillon enregistré sur cet appareil. « Valider » l’ajoute à ta bibliothèque'}</small>}
         </div>
         <div className="btns">
           {(draft || activePath) && (
@@ -760,7 +759,7 @@ export default function Review({ repo, db, draft, path, onGoto, onDraftChange, o
           <h2 className="h2" style={{ margin: '0 0 8px' }}>Une fiche du même nom existe déjà</h2>
           <p className="muted">Compare les deux versions, puis choisis laquelle garder.</p>
           <div className="diff">
-            <div><b>{repo ? 'Version sur GitHub' : 'Version enregistrée'}</b><pre>{conflict}</pre></div>
+            <div><b>Version enregistrée</b><pre>{conflict}</pre></div>
             <div><b>Ma version</b><pre>{JSON.stringify(fiche, null, 2)}</pre></div>
           </div>
           <div className="toolbar" style={{ marginTop: 16, marginBottom: 0 }}>

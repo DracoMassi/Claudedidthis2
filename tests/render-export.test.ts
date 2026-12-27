@@ -8,7 +8,6 @@ vi.mock('modern-screenshot', () => ({ domToBlob: (...a: unknown[]) => (domToBlob
 import { AuthError } from '../src/lib/errors';
 import { buildPdfFromPngs, isBlankPixels, pageSizePt, verifyPdf } from '../src/lib/export/pdfBuild';
 import { MAX_PIXELS, exportPng, isLikelyBlank, pickScale } from '../src/lib/export/png';
-import { loadFonts, parseFontFile } from '../src/lib/github/fonts';
 import { FORMATS } from '../src/lib/render/formats';
 import { parseProfileJson, resolveLayout, sanitizeLogoDataUrl } from '../src/lib/render/layout';
 import { DEFAULT_PALETTE, PRESETS, applyPalette, normalizeHex, paletteWarnings, resolvePalette } from '../src/lib/render/palette';
@@ -155,37 +154,6 @@ describe('polices, tailles et aperçu à l’échelle', () => {
     expect(css).toContain('var(--f-font-titre, var(--font-titre))');
   });
 
-  it('polices du dépôt : parseFontFile, listTree et fallback sans jeton', async () => {
-    expect(parseFontFile('fonts/melbournebold.ttf')).toMatchObject({ family: 'Melbourne', weight: '700', style: 'normal' });
-    expect(parseFontFile('fonts/Andaluz-Regular.otf')).toMatchObject({ family: 'Andaluz', weight: '400' });
-    expect(parseFontFile('fonts/Lora-BoldItalic.woff2')).toMatchObject({ family: 'Lora', weight: '700', style: 'italic' });
-    expect(parseFontFile('fonts/Source_Sans-Light.ttf')).toMatchObject({ family: 'Source Sans', weight: '300' });
-
-    const ajoutees: string[] = [];
-    class FakeFace { family: string; constructor(f: string) { this.family = f; } async load() { return this; } }
-    vi.stubGlobal('FontFace', FakeFace);
-    Object.defineProperty(document, 'fonts', { configurable: true, value: { add: (f: FakeFace) => ajoutees.push(f.family) } });
-
-    const readBinary = vi.fn(async () => new ArrayBuffer(4));
-    const tree = [{ path: 'fonts/Lora-Regular.ttf', type: 'blob', sha: 'a' }, { path: 'fonts/Lora-Bold.ttf', type: 'blob', sha: 'b' }, { path: 'fonts/notes.txt', type: 'blob', sha: 'c' }, { path: 'corpus/x.json', type: 'blob', sha: 'd' }];
-    expect(await loadFonts({ readBinary, listTree: async () => tree } as never)).toEqual({ loaded: ['Lora'], fallback: false });
-    expect(readBinary).toHaveBeenCalledTimes(2);
-    expect(ajoutees).toEqual(['Lora', 'Lora']);
-    expect((await loadFonts({ readBinary, listTree: async () => { throw new Error('x'); } } as never)).loaded).toEqual(['Andaluz', 'Melbourne']);
-
-    ajoutees.length = 0;
-    const okRepo = { readBinary: vi.fn(async () => new ArrayBuffer(8)) };
-    const r = await loadFonts(okRepo);
-    expect(r.loaded.sort()).toEqual(['Andaluz', 'Melbourne']);
-    expect(r.fallback).toBe(false);
-    expect(ajoutees).toHaveLength(3);
-    expect(okRepo.readBinary.mock.calls.map((c) => c[0])).toEqual(['fonts/Andaluz-Regular.otf', 'fonts/melbourne.ttf', 'fonts/melbournebold.ttf']);
-
-    ajoutees.length = 0;
-    await expect(loadFonts({ readBinary: vi.fn(async () => { throw new AuthError(); }) })).resolves.toEqual({ loaded: [], fallback: true });
-    expect(ajoutees).toHaveLength(0);
-  });
-
   it('polices intégrées, alias Variable et ensureFontsReady attendent le chargement complet', async () => {
     expect(POLICES_INTEGREES).toEqual(['IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono']);
     expect(fontStack('corps', 'Inter')).toContain('"Inter Variable"');
@@ -205,10 +173,9 @@ describe('polices, tailles et aperçu à l’échelle', () => {
     expect(pendingResolved).toBe(true);
   });
 
-  it('syncRemoteFontsNow charge Andaluz/Melbourne après connexion GitHub/Drive et conserve le cache dans les sauvegardes', async () => {
+  it('syncRemoteFontsNow charge les polices locales IndexedDB et les conserve dans les sauvegardes', async () => {
     localStorage.clear();
     const { openDb } = await import('../src/lib/storage/db');
-    const { saveSettings } = await import('../src/lib/storage/settings');
     const { REMOTE_FONTS_KEY, loadCustomFonts, saveRemoteFontCache } = await import('../src/lib/storage/fontsDb');
     const { initFontLoader, resetFontSyncStateForTest } = await import('../src/lib/storage/fontSync');
     const { createBackup, restoreBackup } = await import('../src/lib/storage/backup');
@@ -231,34 +198,21 @@ describe('polices, tailles et aperçu à l’échelle', () => {
 
     // Préserve les polices déjà en cache lors d'une mise à jour partielle
     await saveRemoteFontCache(db, [{ path: 'fonts/Custom.ttf', family: 'Custom', weight: '400', style: 'normal', data: new ArrayBuffer(4) }]);
-    await saveRemoteFontCache(db, [{ path: 'fonts/Andaluz-Regular.otf', family: 'Andaluz', weight: '400', style: 'normal', data: new ArrayBuffer(4) }]);
+    await saveRemoteFontCache(db, [
+      { path: 'fonts/Andaluz-Regular.otf', family: 'Andaluz', weight: '400', style: 'normal', data: new ArrayBuffer(4) },
+      { path: 'fonts/melbourne.ttf', family: 'Melbourne', weight: '400', style: 'normal', data: new ArrayBuffer(4) },
+    ]);
     const cached = (await db.get(REMOTE_FONTS_KEY)) as { family: string }[];
-    expect(cached.map((c) => c.family).sort()).toEqual(['Andaluz', 'Custom']);
+    expect(cached.map((c) => c.family).sort()).toEqual(['Andaluz', 'Custom', 'Melbourne']);
 
-    // Simule une restauration de coffre Drive / saisie GitHub après démarrage
     const stop = initFontLoader(Promise.resolve(db));
-    await new Promise((r) => setTimeout(r, 20));
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url.includes('/git/trees/HEAD')) {
-        return new Response(JSON.stringify({
-          tree: [
-            { path: 'fonts/Andaluz-Regular.otf', type: 'blob', sha: '1' },
-            { path: 'fonts/melbourne.ttf', type: 'blob', sha: '2' },
-            { path: 'fonts/melbournebold.ttf', type: 'blob', sha: '3' },
-          ],
-        }), { status: 200 });
-      }
-      return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 });
-    }));
-    saveSettings({ modeAvance: true, owner: 'moi', repo: 'Fiches', githubToken: 'tok' });
-    window.dispatchEvent(new Event('sequentia-settings-changed'));
     await ensureFontsReady(800);
     stop();
 
     expect(getAvailableFonts()).toEqual(expect.arrayContaining(['Andaluz', 'Melbourne']));
     expect(added).toEqual(expect.arrayContaining(['Andaluz', 'Melbourne']));
 
-    // Vérifie que la sauvegarde (y compris Drive) emporte bien Andaluz & Melbourne vers un autre appareil
+    // Vérifie que la sauvegarde emporte bien Andaluz & Melbourne vers un autre appareil
     const bundle = await createBackup(db);
     expect(bundle.remoteFonts?.some((f) => f.family === 'Andaluz')).toBe(true);
     expect(bundle.remoteFonts?.some((f) => f.family === 'Melbourne')).toBe(true);

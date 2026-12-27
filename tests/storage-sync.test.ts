@@ -12,21 +12,9 @@ import {
   uploadDriveFile,
 } from '../src/lib/drive/client';
 import { inspectDriveBackup, restoreBackupFromDrive, syncBackupToDrive } from '../src/lib/drive/sync';
-import {
-  collectLocalVaultSecrets,
-  decryptVault,
-  deleteDriveVault,
-  encryptVault,
-  inspectDriveVault,
-  restoreDriveVault,
-  saveDriveVault,
-  VAULT_FILE_NAME,
-} from '../src/lib/drive/vault';
 import { AuthError, ConflictError, NetworkError, NotFoundError, RateLimitError } from '../src/lib/errors';
 import { printPages } from '../src/lib/export/pdf';
 import type { GenerateDeps } from '../src/lib/generate/loop';
-import { diagnoseGithub, libraryMessage } from '../src/lib/github/diagnose';
-import { GithubRepo } from '../src/lib/github/repo';
 import { buildIndex, filterItems, loadIndex, setExemple, type LibraryItem } from '../src/lib/library/index';
 import { canValidate, parseChecklist } from '../src/lib/relire/checklist';
 import { correctFiche, validerFiche } from '../src/lib/relire/valider';
@@ -90,71 +78,10 @@ describe('settings', () => {
   });
 });
 
-describe('GithubRepo, diagnostic, messages & slugify', () => {
-  const json = (status: number, body: unknown = {}, headers: Record<string, string> = {}) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
-  const repoWith = (impl: (url: string, init?: RequestInit) => Promise<Response>) => {
-    const f = vi.fn(impl);
-    return { repo: new GithubRepo('moi', 'Fiches', 'tok', f as unknown as typeof fetch), f };
-  };
-  const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
-  const unb64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
-
-  it('writeFile, readFile, listTree et erreurs réseau/conflit', async () => {
-    const w1 = repoWith(async () => json(200, { content: { sha: 'nouveau' } }));
-    const r = await w1.repo.writeFile('corpus/json/maths/x.json', 'Continuité ∀ε', { message: 'm' });
-    expect(unb64(JSON.parse(String(w1.f.mock.calls[0][1]?.body)).content)).toBe('Continuité ∀ε');
-    expect(r.sha).toBe('nouveau');
-
-    const w2 = repoWith(async () => json(200, { content: { sha: 's2' } }));
-    await w2.repo.writeFile('a.json', 'x', { message: 'm', sha: 's1' });
-    expect(JSON.parse(String(w2.f.mock.calls[0][1]?.body)).sha).toBe('s1');
-
-    for (const status of [409, 422]) {
-      const w3 = repoWith(async () => json(status, { message: 'conflit' }));
-      await expect(w3.repo.writeFile('a.json', 'x', { message: 'm', sha: 'vieux' })).rejects.toBeInstanceOf(ConflictError);
-    }
-
-    const enc = b64('Continuité ∀ε');
-    const r1 = repoWith(async () => json(200, { content: `${enc.slice(0, 8)}\n${enc.slice(8)}\n`, encoding: 'base64', sha: 'abc' }));
-    expect(await r1.repo.readFile('x.md')).toEqual({ content: 'Continuité ∀ε', sha: 'abc' });
-
-    await expect(repoWith(async () => json(404, { message: 'Not Found' })).repo.readFile('absent.md')).rejects.toBeInstanceOf(NotFoundError);
-
-    const t1 = repoWith(async () => json(200, { tree: [{ path: 'a/b.json', type: 'blob', sha: '1', size: 3 }, { path: 'a', type: 'tree', sha: '2' }] }));
-    expect(await t1.repo.listTree()).toEqual([{ path: 'a/b.json', type: 'blob', sha: '1' }, { path: 'a', type: 'tree', sha: '2' }]);
-    await expect(repoWith(async () => { throw new TypeError('Failed to fetch'); }).repo.listTree()).rejects.toBeInstanceOf(NetworkError);
-  });
-
-  it('diagnostic GitHub, distinguer 401/403/quota, messageFor et slugify', async () => {
-    const o = { owner: 'DracoMassi', repo: 'Fiches', token: 'tok' };
-    const api = (meta: Response, tree: Response) => vi.fn(async (u: string) => (String(u).endsWith('/git/trees/HEAD') ? tree : meta)) as unknown as typeof fetch;
-    expect(await diagnoseGithub(o, api(json(200), json(200, { tree: [{ path: 'corpus' }] })))).toEqual({ ok: true, message: 'GitHub : connecté' });
-
-    const cas: [Response, Response, string][] = [
-      [json(200), json(403), 'Contents'], [json(404), json(404), 'Dépôt introuvable'], [json(401), json(401), '401'],
-      [json(200), json(409), 'vide'], [json(403, {}, { 'x-ratelimit-remaining': '0' }), json(403), 'limite'],
-      [json(200), json(200, { tree: [{ path: 'README.md' }] }), 'corpus/'],
-    ];
-    for (const [meta, tree, attendu] of cas) {
-      const r = await diagnoseGithub(o, api(meta, tree));
-      expect(r.ok).toBe(false);
-      expect(r.message).toContain(attendu);
-    }
-
-    expect((await diagnoseGithub(o, vi.fn(async () => { throw new TypeError('x'); }) as unknown as typeof fetch)).message).toContain("n'a pas répondu");
-    expect((await diagnoseGithub({ ...o, token: '' })).ok).toBe(false);
-
-    const r401 = new GithubRepo('o', 'r', 'tok', vi.fn(async () => json(401)) as unknown as typeof fetch);
-    await expect(r401.listTree()).rejects.toMatchObject({ name: 'AuthError', status: 401 });
-    const rLim = new GithubRepo('o', 'r', 'tok', vi.fn(async () => json(403, {}, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 120) })) as unknown as typeof fetch);
-    await expect(rLim.listTree()).rejects.toBeInstanceOf(RateLimitError);
-
-    expect(libraryMessage(new AuthError('x', 403))).toContain('Contents');
-    expect(libraryMessage(new ConflictError())).toContain('vide');
+describe('messages & slugify', () => {
+  it('messageFor et slugify restent cohérents', () => {
     expect(messageFor(new RateLimitError(12))).toBe('Quota atteint. Réessaie dans 12 secondes');
     expect(messageFor(new NetworkError())).toBe("Gemini n'a pas répondu. Réessayer");
-    expect(messageFor(new AuthError(), { source: 'github' })).toBe('Ajoute ou renouvelle ton jeton GitHub dans Réglages');
     expect(slugify('Théorème des valeurs intermédiaires')).toBe('theoreme-des-valeurs-intermediaires');
   });
 });
@@ -276,20 +203,21 @@ describe('Google Drive client', () => {
   });
 
   it('gère appDataFolder (findAppDataFile, uploadAppDataFile POST/PATCH, deleteDriveFile) et inspectDriveBackup', async () => {
+    const appFile = 'sequentia-appdata-test.json';
     const calls: Array<{ url: string; method: string; body?: unknown }> = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, method: init?.method ?? 'GET', body: init?.body });
       if (url.includes('spaces=appDataFolder')) {
-        return new Response(JSON.stringify({ files: [{ id: 'app-1', name: VAULT_FILE_NAME, mimeType: 'application/json' }] }), { status: 200 });
+        return new Response(JSON.stringify({ files: [{ id: 'app-1', name: appFile, mimeType: 'application/json' }] }), { status: 200 });
       }
       if (url.includes('/upload/drive/v3/files/app-1')) {
-        return new Response(JSON.stringify({ id: 'app-1', name: VAULT_FILE_NAME, mimeType: 'application/json' }), { status: 200 });
+        return new Response(JSON.stringify({ id: 'app-1', name: appFile, mimeType: 'application/json' }), { status: 200 });
       }
       if (url.includes('/upload/drive/v3/files/bak-1')) {
         return new Response(JSON.stringify({ id: 'bak-1', name: 'sequentia-sauvegarde.json', mimeType: 'application/json' }), { status: 200 });
       }
       if (url.includes('/upload/drive/v3/files')) {
-        return new Response(JSON.stringify({ id: 'app-new', name: VAULT_FILE_NAME, mimeType: 'application/json' }), { status: 200 });
+        return new Response(JSON.stringify({ id: 'app-new', name: appFile, mimeType: 'application/json' }), { status: 200 });
       }
       if (init?.method === 'DELETE') {
         return new Response(null, { status: 204 });
@@ -303,14 +231,14 @@ describe('Google Drive client', () => {
       return new Response('{}', { status: 200 });
     }));
 
-    const found = await findAppDataFile('tok', VAULT_FILE_NAME);
+    const found = await findAppDataFile('tok', appFile);
     expect(found?.id).toBe('app-1');
     expect(calls[0].url).toContain('spaces=appDataFolder');
 
-    const created = await uploadAppDataFile({ token: 'tok', name: VAULT_FILE_NAME, mimeType: 'application/json', data: '{"ok":1}' });
+    const created = await uploadAppDataFile({ token: 'tok', name: appFile, mimeType: 'application/json', data: '{"ok":1}' });
     expect(created.id).toBe('app-new');
 
-    const patched = await uploadAppDataFile({ token: 'tok', name: VAULT_FILE_NAME, mimeType: 'application/json', data: '{"ok":2}', overwriteFileId: 'app-1' });
+    const patched = await uploadAppDataFile({ token: 'tok', name: appFile, mimeType: 'application/json', data: '{"ok":2}', overwriteFileId: 'app-1' });
     expect(patched.id).toBe('app-1');
     expect(calls.find((c) => c.url.includes('/upload/drive/v3/files/app-1'))?.method).toBe('PATCH');
 
@@ -335,83 +263,8 @@ describe('Google Drive client', () => {
     expect(res.fileName).toBe('sequentia-sauvegarde.json');
   });
 
-  it('chiffre, inspecte, restaure et supprime le coffre personnel sur Google Drive (appDataFolder)', async () => {
-    localStorage.clear();
-    saveSettings({
-      geminiKey: 'SECRET-GEMINI',
-      githubToken: 'SECRET-GH',
-      owner: 'alice',
-      repo: 'Fiches',
-      modeAvance: true,
-      mode: 'sombre',
-      coursPdfStyle: 'serif',
-    });
-
-    const secrets = collectLocalVaultSecrets();
-    const envelope = await encryptVault(secrets, 'mon-code-secret', 'uid-alice');
-    const serializedEnvelope = JSON.stringify(envelope);
-    expect(serializedEnvelope).not.toContain('SECRET-GEMINI');
-    expect(serializedEnvelope).not.toContain('SECRET-GH');
-    expect(envelope.hasGeminiKey).toBe(true);
-    expect(envelope.hasGithubToken).toBe(true);
-
-    const decrypted = await decryptVault(envelope, 'mon-code-secret', 'uid-alice');
-    expect(decrypted.geminiKey).toBe('SECRET-GEMINI');
-    expect(decrypted.githubToken).toBe('SECRET-GH');
-    expect(decrypted.settings.coursPdfStyle).toBe('serif');
-
-    await expect(decryptVault(envelope, 'mauvais-code', 'uid-alice')).rejects.toThrow('Code secret incorrect');
-    await expect(decryptVault(envelope, 'mon-code-secret', 'uid-autre')).rejects.toThrow('Code secret incorrect');
-    await expect(encryptVault(secrets, '12', 'uid-alice')).rejects.toThrow('au moins 4 caractères');
-
-    let storedFile: { id: string; content: string } | null = null;
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.includes('spaces=appDataFolder')) {
-        return new Response(
-          JSON.stringify({ files: storedFile ? [{ id: storedFile.id, name: VAULT_FILE_NAME, mimeType: 'application/json' }] : [] }),
-          { status: 200 },
-        );
-      }
-      if (url.includes('alt=media')) {
-        if (!storedFile) return new Response('not found', { status: 404 });
-        return new Response(storedFile.content, { status: 200 });
-      }
-      if (url.includes('/upload/drive/v3/files')) {
-        const form = init?.body as FormData;
-        const file = form.get('file') as File;
-        const text = await file.text();
-        storedFile = { id: init?.method === 'PATCH' && storedFile ? storedFile.id : 'vault-1', content: text };
-        return new Response(JSON.stringify({ id: storedFile.id, name: VAULT_FILE_NAME, mimeType: 'application/json' }), { status: 200 });
-      }
-      if (init?.method === 'DELETE') {
-        storedFile = null;
-        return new Response(null, { status: 204 });
-      }
-      return new Response('{}', { status: 200 });
-    }));
-
-    expect(await inspectDriveVault('tok')).toBeNull();
-    const saved = await saveDriveVault({ token: 'tok', userUid: 'uid-alice', passphrase: 'code-1234' });
-    expect(saved.file.id).toBe('vault-1');
-    expect(storedFile?.content).not.toContain('SECRET-GEMINI');
-
-    const inspected = await inspectDriveVault('tok');
-    expect(inspected?.envelope.hasGeminiKey).toBe(true);
-
-    // Simule un nouvel appareil vierge puis restauration via coffre Drive
-    localStorage.clear();
-    expect(getSettings().geminiKey).toBe('');
-    const restored = await restoreDriveVault({ token: 'tok', userUid: 'uid-alice', passphrase: 'code-1234' });
-    expect(restored.secrets.geminiKey).toBe('SECRET-GEMINI');
-    expect(getSettings().geminiKey).toBe('SECRET-GEMINI');
-    expect(getSettings().githubToken).toBe('SECRET-GH');
-    expect(getSettings().owner).toBe('alice');
-    expect(getSettings().modeAvance).toBe(true);
-    expect(getSettings().coursPdfStyle).toBe('serif');
-
-    await deleteDriveVault('tok', 'vault-1');
-    expect(storedFile).toBeNull();
-
+  it('restoreBackupFromDrive importe l’espace sans toucher aux clés API', async () => {
+    saveSettings({ geminiKey: 'SECRET-GEMINI', mode: 'sombre' });
     // Vérifie que restoreBackupFromDrive importe l'espace sans toucher aux clés API
     const db = await openDb();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

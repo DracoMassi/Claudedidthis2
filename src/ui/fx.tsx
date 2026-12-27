@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, PointerEvent, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, PointerEvent } from 'react';
 
 export type Fx = 'magnetic' | 'shine' | 'spotlight';
 
@@ -95,18 +95,5 @@ export function FxButton({
     >
       {children}
     </button>
-  );
-}
-
-export function Magnetic({ children, disabled }: { children: ReactNode; disabled?: boolean }) {
-  const handlers = precisionPointerHandlers<HTMLSpanElement>('magnetic', disabled);
-  return (
-    <span
-      {...handlers}
-      className="fx-magnetic-wrap"
-      data-disabled={disabled ? '1' : '0'}
-    >
-      {children}
-    </span>
   );
 }

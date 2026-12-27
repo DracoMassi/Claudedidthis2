@@ -168,6 +168,43 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
     expect(buttonByText('Imprimer')).toBeDefined();
   });
 
+  it('Library revient à la mosaïque au reclic sur la carte ouverte, via ← Mosaïque et via Échap', async () => {
+    const db = await openDb();
+    const corpus = new CorpusStore(db, null);
+    await seedStarterExample(corpus);
+
+    await act(async () => { root.render(<Library db={db} />); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+
+    const card = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="continuite-et-tvi-exemple"]')!;
+    expect(card).not.toBeNull();
+
+    // 1. Reclic sur la carte déjà ouverte
+    await act(async () => { card.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(host.querySelector('#lib-reader')).not.toBeNull();
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+
+    await act(async () => { card.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(host.querySelector('#lib-reader')).toBeNull();
+    expect(card.getAttribute('aria-pressed')).toBe('false');
+
+    // 2. Bouton ← Mosaïque
+    await act(async () => { card.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    const backBtn = buttonByText('Mosaïque');
+    expect(backBtn).toBeDefined();
+    await act(async () => { backBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(host.querySelector('#lib-reader')).toBeNull();
+
+    // 3. Touche Échap
+    await act(async () => { card.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(host.querySelector('#lib-reader')).not.toBeNull();
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(host.querySelector('#lib-reader')).toBeNull();
+  });
+
   it('Cours propose le scanner iPhone/iPad et l’export PDF sur le cours rendu', async () => {
     const db = await openDb();
     await act(async () => { root.render(<Cours repo={null} db={db} onCreateAnki={vi.fn()} />); });

@@ -1,4 +1,5 @@
 import katex from 'katex';
+import { isProgramNiveau, matchProgramEntries } from '../generate/programmes';
 import { MACROS } from '../render/macros';
 import type { Problem, Statut } from '../types';
 import { detectDuplicateSections } from './mathPdfKit';
@@ -109,8 +110,168 @@ export function detectInlineAiDirectives(md: string): { line: number; snippet: s
   return hits;
 }
 
-/** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles, consignes IA restées en clair. */
-export function checkMarkdown(md: string): Problem[] {
+function normPlain(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+const HP_ALLOWED_CONTEXT = /hors[\s-]?programme|\bhp\b|culture\s+g[eé]n[eé]rale|pour\s+aller\s+plus\s+loin/i;
+
+/**
+ * Extrait les termes discriminants d'une ligne hors-programme du BO (noms propres composés,
+ * acronymes techniques, mots spécialisés) pour limiter les faux positifs.
+ */
+function extractDistinctiveHpTerms(hpLine: string): string[] {
+  const candidates = new Set<string>();
+  const parens = hpLine.matchAll(/\b([A-Z][a-zà-öø-ÿ]+-[A-Z][a-zà-öø-ÿ]+|[A-Z]{3,6})\b/g);
+  for (const m of parens) {
+    const t = m[1];
+    if (!/^(PDF|MPSI|PCSI|PTSI|PSI|MP|BO|CPGE|S2I|ITC|SQL|API|HTML|CSS|SVG|JSON|DOM|CPU|RAM|LED)$/.test(t)) {
+      candidates.add(t);
+    }
+  }
+  const knownMarkers = [
+    'Cantor-Bernstein',
+    'Lebesgue',
+    'Banach',
+    'Hahn-Banach',
+    'Zorn',
+    'Jordan',
+    'Sylvester',
+    'Galois',
+    'Stokes',
+    'Green-Riemann',
+    'Baire',
+    'Stone-Weierstrass',
+    'Ascoli',
+    'ZFC',
+    'Carathéodory',
+    'Riemann-Lebesgue',
+    'Cholesky',
+    'Schrödinger',
+    'Dirac',
+    'Heaviside',
+  ];
+  const lineNorm = normPlain(hpLine);
+  for (const mk of knownMarkers) {
+    if (lineNorm.includes(normPlain(mk))) candidates.add(mk);
+  }
+  return [...candidates];
+}
+
+/**
+ * Contrôles déterministes d'intégrité éditoriale (#13 hors-BO, #17 preuves/exercices orphelins & renvois cassés).
+ * Fonction pure, sans appel IA.
+ */
+export function checkCoursIntegrity(md: string, opts?: { matiere?: string; niveau?: string }): Problem[] {
+  const out: Problem[] = [];
+  const prose = stripMarkdownCode(md);
+  const lines = prose.split('\n');
+
+  // 1) Preuves / démonstrations orphelines (aucun énoncé théorème/proposition/lemme/corollaire/exercice juste avant)
+  const STATEMENT_RE = /\b(theoreme|proposition|lemme|corollaire|propriete|exercice|exo|question|probleme|application|exemple|remarque|methode|fait|formule|relation|loi|principe)\b/;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!/^>?\s*\*\*(?:Démonstration|Demonstration|Preuve)\b/i.test(line)) continue;
+    let foundContext = false;
+    let lookback = 0;
+    for (let j = i - 1; j >= 0 && lookback < 14; j--) {
+      const prev = lines[j].trim();
+      if (!prev || /^<!--/.test(prev) || prev === '---') continue;
+      lookback++;
+      if (STATEMENT_RE.test(normPlain(prev))) {
+        foundContext = true;
+        break;
+      }
+      if (/^#{1,2}\s+/.test(prev)) break;
+    }
+    if (!foundContext) {
+      out.push({
+        code: 'lint',
+        message: `Démonstration orpheline (ligne ${i + 1}) : aucun énoncé (théorème, proposition, lemme…) détecté juste avant.`,
+      });
+    }
+  }
+
+  // 2) Exercices numérotés sans corrigé / indication / bloc masqué
+  const exoSections: { num: string; title: string; hasSolution: boolean }[] = [];
+  const headingMatches = [...prose.matchAll(/^(#{2,4})\s+(Exercice\s+(\d+)\b[^\n]*)$/gim)];
+  headingMatches.forEach((m, idx) => {
+    const start = (m.index ?? 0) + m[0].length;
+    const rawEnd = idx + 1 < headingMatches.length ? (headingMatches[idx + 1].index ?? prose.length) : prose.length;
+    let body = prose.slice(start, rawEnd);
+    // Coupe avant un éventuel nouvel énoncé de cours (Théorème, Définition, Proposition…)
+    const nextStatement = body.search(/^\s*(?:>\s*)?\*\*(?:Th[eé]or[eè]me|D[eé]finition|Proposition|Lemme|Corollaire|Propri[eé]t[eé])\b/im);
+    if (nextStatement > 0) body = body.slice(0, nextStatement);
+    const hasSolution = /\b(?:corrig[eé]|solutions?|r[eé]ponses?|indications?)(?![a-zà-öø-ÿ])|:::masque/i.test(body);
+    exoSections.push({ num: m[3], title: m[2].trim(), hasSolution });
+  });
+  const orphanExos = exoSections.filter((e) => !e.hasSolution);
+  if (orphanExos.length > 0 && orphanExos.length < exoSections.length) {
+    out.push({
+      code: 'lint',
+      message: `${orphanExos.length} exercice${orphanExos.length > 1 ? 's' : ''} sans corrigé ni indication détecté${orphanExos.length > 1 ? 's' : ''} (${orphanExos.map((e) => `Ex. ${e.num}`).join(', ')}).`,
+    });
+  }
+
+  // 3) Renvois numérotés cassés (uniquement lorsqu'au moins 1 élément numéroté de même type est défini dans le cours)
+  const checkRefKind = (label: string, defRe: RegExp, refRe: RegExp) => {
+    const defined = new Set<string>();
+    for (const m of prose.matchAll(defRe)) defined.add(String(Number(m[1])));
+    if (defined.size === 0) return;
+    const broken = new Set<string>();
+    for (const m of prose.matchAll(refRe)) {
+      const n = String(Number(m[1]));
+      if (!defined.has(n)) broken.add(n);
+    }
+    if (broken.size > 0) {
+      out.push({
+        code: 'lint',
+        message: `Renvoi potentiellement cassé vers ${label} ${[...broken].sort((a, b) => Number(a) - Number(b)).join(', ')}.`,
+      });
+    }
+  };
+  checkRefKind(
+    'l’exercice',
+    /^(?:#{2,4}\s+|>\s*\*\*|\*\*)Exercice\s+(\d+)\b/gim,
+    /\b(?:voir|cf\.?|d['’]apr[eè]s)\s+l['’]?\s*(?:exercice|exo)\s+(\d+)\b/gi,
+  );
+  checkRefKind(
+    'le théorème',
+    /^(?:#{2,4}\s+|>\s*\*\*|\*\*)Th[eé]or[eè]me\s+(\d+)\b/gim,
+    /\b(?:voir|cf\.?|d['’]apr[eè]s)\s+le\s+th[eé]or[eè]me\s+(\d+)\b/gi,
+  );
+  checkRefKind(
+    'la figure',
+    /^(?:#{2,4}\s+|>\s*\*\*|\*\*|Figure\s+|Fig\.?\s*)?Figure\s+(\d+)\b/gim,
+    /\b(?:voir|cf\.?)\s+la\s+fig(?:ure|\.)?\s+(\d+)\b/gi,
+  );
+
+  // 4) Détection déterministe hors-BO selon la filière et la matière actives
+  if (opts?.niveau && opts?.matiere && isProgramNiveau(opts.niveau)) {
+    const matched = matchProgramEntries(opts.matiere, opts.niveau, prose.slice(0, 800), 3);
+    const flagged = new Set<string>();
+    for (const entry of matched) {
+      for (const hp of entry.horsProgramme) {
+        for (const term of extractDistinctiveHpTerms(hp)) {
+          const termRe = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+          const hitLine = lines.find((ln) => termRe.test(ln) && !HP_ALLOWED_CONTEXT.test(ln));
+          if (hitLine && !flagged.has(term)) {
+            flagged.add(term);
+            out.push({
+              code: 'lint',
+              message: `Point hors-programme potentiel (${opts.niveau.toUpperCase()} — ${entry.titre}) : « ${term} ». Vérifie qu’il est bien marqué comme remarque ou hors-BO.`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+/** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles, consignes IA restées en clair, intégrité et hors-BO. */
+export function checkMarkdown(md: string, opts?: { matiere?: string; niveau?: string }): Problem[] {
   const out: Problem[] = [];
   const prose = stripMarkdownCode(md);
   const { segments, orphelins } = extractMathSegments(prose);
@@ -145,6 +306,7 @@ export function checkMarkdown(md: string): Problem[] {
       message: `Section dupliquée (${dup.count}×) : « ${dup.title} » (lignes ${dup.lines.join(', ')})`,
     });
   }
+  out.push(...checkCoursIntegrity(md, opts));
   return out;
 }
 

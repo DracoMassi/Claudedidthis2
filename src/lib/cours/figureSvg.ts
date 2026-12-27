@@ -1,4 +1,11 @@
-import { graphProblems, graphToSvg, type Graphe } from '../graph/plot';
+import {
+  defaultParamValues,
+  fmt,
+  getValidParams,
+  graphProblems,
+  graphToSvg,
+  type Graphe,
+} from '../graph/plot';
 import { sanitizeSvg } from '../render/sanitizeSvg';
 import {
   extractSvgLabel,
@@ -19,7 +26,7 @@ const norm = (s: string) =>
 
 const wrapSvg = (w: number, h: number, label: string, inner: string): string =>
   sanitizeSvg(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(label)}" font-family="Inter, system-ui, -apple-system, sans-serif">${inner}</svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="100%" role="img" aria-label="${esc(label)}" font-family="Melbourne, 'IBM Plex Sans', 'Inter Variable', Inter, system-ui, -apple-system, sans-serif">${inner}</svg>`,
   );
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -988,6 +995,7 @@ export function descriptionToFigureSvg(description: string): string {
 
 export type FigureRenderContext = {
   interactive?: boolean;
+  interactiveGraphs?: boolean;
   onFigureAction?: (action: FigureActionPayload) => void;
   hasSource?: boolean;
   generatingKey?: string | null;
@@ -1087,7 +1095,14 @@ export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureR
       };
       if (graphProblems(g).length === 0 || hasValidGraphAxes(g as unknown as Record<string, unknown>)) {
         const svg = sanitizeSvg(graphToSvg(g));
-        if (svg) return buildFigureEl(svg, typeof parsed.legende === 'string' ? parsed.legende : 'Graphe');
+        if (svg) {
+          const cap = typeof parsed.legende === 'string' ? parsed.legende : 'Graphe';
+          const allowInteractiveGraph = (ctx?.interactiveGraphs ?? ctx?.interactive) !== false;
+          if (allowInteractiveGraph && getValidParams(g).length > 0) {
+            return buildInteractiveGraphFigureEl(svg, cap, g);
+          }
+          return buildFigureEl(svg, cap);
+        }
       }
     }
     if (isExplicitGraph) return null;
@@ -1130,6 +1145,256 @@ function makeActionBtn(label: string, onClick: () => void, opts?: { primary?: bo
 
 const cleanFigureCaption = (caption: string): string =>
   caption.replace(/\$\s*(\d+)\s*\$/g, '$1').trim();
+
+function computeDefaultParamStep(min: number, max: number): number {
+  const raw = (max - min) / 100;
+  if (!(raw > 0) || !Number.isFinite(raw)) return 0.1;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const r = raw / mag;
+  const mult = r <= 1 ? 1 : r <= 2 ? 2 : r <= 5 ? 5 : 10;
+  return Number((mult * mag).toPrecision(6));
+}
+
+function stepDecimals(step: number): number {
+  const s = step.toString();
+  if (s.includes('e-')) return Math.min(6, Number(s.split('e-')[1]) || 0);
+  const dot = s.indexOf('.');
+  return dot >= 0 ? Math.min(6, s.length - dot - 1) : 0;
+}
+
+/** Construit un bloc `<figure>` pour un graphe paramétré avec curseurs en direct et animation Play/Pause. */
+function buildInteractiveGraphFigureEl(
+  initialSvg: string,
+  caption: string,
+  graph: Graphe,
+): HTMLElement {
+  const params = getValidParams(graph);
+  const initialValues = defaultParamValues(graph);
+  const values: Record<string, number> = { ...initialValues };
+  let activeParam = params[0]?.nom ?? '';
+  let rafId = 0;
+  let lastTs = 0;
+  let direction = 1;
+  let playing = false;
+
+  const fig = document.createElement('figure');
+  fig.className = 'md-figure md-figure-interactive';
+
+  const canvas = document.createElement('div');
+  canvas.className = 'md-figure-canvas';
+  canvas.innerHTML = sanitizeSvg(initialSvg);
+  fig.append(canvas);
+
+  const niceCap = cleanFigureCaption(caption);
+  if (niceCap) {
+    const cap = document.createElement('figcaption');
+    cap.className = 'md-figure-cap';
+    cap.textContent = niceCap;
+    fig.append(cap);
+  }
+
+  const bar = document.createElement('div');
+  bar.className = 'md-graph-anim-bar';
+  bar.setAttribute('role', 'group');
+  bar.setAttribute('aria-label', 'Paramètres interactifs du graphe');
+
+  const head = document.createElement('div');
+  head.className = 'md-graph-anim-head';
+
+  const playBtn = document.createElement('button');
+  playBtn.type = 'button';
+  playBtn.className = 'md-figure-btn md-graph-anim-play';
+  playBtn.textContent = '▶ Animer';
+  playBtn.setAttribute('aria-pressed', 'false');
+  playBtn.title = 'Faire varier automatiquement le paramètre sélectionné';
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'md-figure-btn md-graph-anim-reset';
+  resetBtn.textContent = '↺ Réinitialiser';
+  resetBtn.title = 'Revenir aux valeurs par défaut';
+
+  head.append(playBtn);
+  if (params.length > 1) {
+    const hint = document.createElement('span');
+    hint.className = 'md-graph-anim-hint';
+    hint.textContent = 'Clique sur un paramètre pour l’animer';
+    head.append(hint);
+  }
+  head.append(resetBtn);
+  bar.append(head);
+
+  const rowsWrap = document.createElement('div');
+  rowsWrap.className = 'md-graph-anim-rows';
+
+  const controls = new Map<
+    string,
+    {
+      input: HTMLInputElement;
+      output: HTMLOutputElement;
+      pickBtn?: HTMLButtonElement;
+      min: number;
+      max: number;
+      step: number;
+      decimals: number;
+    }
+  >();
+
+  const formatFor = (v: number, decimals: number) => fmt(Number(v.toFixed(decimals)));
+
+  const redraw = () => {
+    const clean = sanitizeSvg(graphToSvg(graph, undefined, values));
+    if (clean) canvas.innerHTML = clean;
+  };
+
+  const syncPickButtons = () => {
+    controls.forEach((ctrl, nom) => {
+      if (!ctrl.pickBtn) return;
+      const isSelected = nom === activeParam;
+      ctrl.pickBtn.classList.toggle('is-selected', isSelected);
+      ctrl.pickBtn.setAttribute('aria-pressed', String(isSelected));
+    });
+  };
+
+  const stop = () => {
+    playing = false;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastTs = 0;
+    playBtn.textContent = '▶ Animer';
+    playBtn.classList.remove('is-active');
+    playBtn.setAttribute('aria-pressed', 'false');
+  };
+
+  const tick = (ts: number) => {
+    if (!playing || !fig.isConnected) {
+      stop();
+      return;
+    }
+    const ctrl = controls.get(activeParam);
+    if (!ctrl) {
+      stop();
+      return;
+    }
+    if (!lastTs) lastTs = ts;
+    const dt = Math.min(50, Math.max(0, ts - lastTs));
+    lastTs = ts;
+    const range = ctrl.max - ctrl.min;
+    const sweepMs = 4200;
+    let next = (values[activeParam] ?? ctrl.min) + direction * (range * dt) / sweepMs;
+    if (next >= ctrl.max) {
+      next = ctrl.max;
+      direction = -1;
+    } else if (next <= ctrl.min) {
+      next = ctrl.min;
+      direction = 1;
+    }
+    values[activeParam] = next;
+    ctrl.input.value = String(next);
+    ctrl.output.textContent = formatFor(next, ctrl.decimals);
+    redraw();
+    rafId = requestAnimationFrame(tick);
+  };
+
+  const start = () => {
+    if (!activeParam || !controls.has(activeParam)) return;
+    playing = true;
+    lastTs = 0;
+    playBtn.textContent = '⏸ Pause';
+    playBtn.classList.add('is-active');
+    playBtn.setAttribute('aria-pressed', 'true');
+    rafId = requestAnimationFrame(tick);
+  };
+
+  playBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (playing) stop();
+    else start();
+  });
+
+  resetBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    stop();
+    direction = 1;
+    controls.forEach((ctrl, nom) => {
+      const def = initialValues[nom] ?? ctrl.min;
+      values[nom] = def;
+      ctrl.input.value = String(def);
+      ctrl.output.textContent = formatFor(def, ctrl.decimals);
+    });
+    redraw();
+  });
+
+  params.forEach((p, idx) => {
+    const step = p.pas ?? computeDefaultParamStep(p.min, p.max);
+    const decimals = stepDecimals(step);
+    const initial = values[p.nom] ?? p.min;
+    const displayLabel = p.label || p.nom;
+    const inputId = `seq-gp-${idx}-${p.nom}`;
+
+    const row = document.createElement('div');
+    row.className = 'md-graph-param-row';
+
+    let pickBtn: HTMLButtonElement | undefined;
+    if (params.length > 1) {
+      pickBtn = document.createElement('button');
+      pickBtn.type = 'button';
+      pickBtn.className = 'md-graph-param-pick';
+      pickBtn.textContent = displayLabel;
+      pickBtn.title = `Sélectionner ${displayLabel} pour l’animation`;
+      pickBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        activeParam = p.nom;
+        syncPickButtons();
+      });
+      row.append(pickBtn);
+    } else {
+      const label = document.createElement('label');
+      label.className = 'md-graph-param-label';
+      label.htmlFor = inputId;
+      label.textContent = displayLabel;
+      row.append(label);
+    }
+
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.id = inputId;
+    input.className = 'md-graph-param-slider';
+    input.min = String(p.min);
+    input.max = String(p.max);
+    input.step = String(step);
+    input.value = String(initial);
+    input.setAttribute('aria-label', `Paramètre ${displayLabel}`);
+
+    const output = document.createElement('output');
+    output.className = 'md-graph-param-val';
+    output.textContent = formatFor(initial, decimals);
+
+    input.addEventListener('input', (e) => {
+      e.stopPropagation();
+      const v = Number(input.value);
+      if (!Number.isFinite(v)) return;
+      if (playing && activeParam === p.nom) stop();
+      values[p.nom] = v;
+      output.textContent = formatFor(v, decimals);
+      redraw();
+    });
+
+    row.append(input, output);
+    rowsWrap.append(row);
+    controls.set(p.nom, { input, output, pickBtn, min: p.min, max: p.max, step, decimals });
+  });
+
+  syncPickButtons();
+  bar.append(rowsWrap);
+  fig.append(bar);
+  return fig;
+}
 
 export function buildFigureEl(
   svgMarkup: string,

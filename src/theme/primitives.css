@@ -507,30 +507,50 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .ambient-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(110px);
-  will-change: transform, opacity;
 }
 .ambient-orb-a {
-  width: min(56vw, 680px);
-  height: min(56vw, 680px);
-  top: -18vh;
-  right: -12vw;
-  background: radial-gradient(circle, rgba(110, 138, 225, 0.14) 0%, transparent 70%);
+  width: min(68vw, 860px);
+  height: min(68vw, 860px);
+  top: -22vh;
+  right: -16vw;
+  background: radial-gradient(
+    circle,
+    rgba(110, 138, 225, 0.12) 0%,
+    rgba(110, 138, 225, 0.06) 36%,
+    rgba(110, 138, 225, 0.015) 62%,
+    transparent 78%
+  );
   animation: ambient-drift-a 28s ease-in-out infinite alternate;
 }
 .ambient-orb-b {
-  width: min(52vw, 620px);
-  height: min(52vw, 620px);
-  bottom: -22vh;
-  left: -14vw;
-  background: radial-gradient(circle, rgba(221, 0, 51, 0.10) 0%, transparent 70%);
+  width: min(64vw, 790px);
+  height: min(64vw, 790px);
+  bottom: -26vh;
+  left: -18vw;
+  background: radial-gradient(
+    circle,
+    rgba(221, 0, 51, 0.085) 0%,
+    rgba(221, 0, 51, 0.04) 36%,
+    rgba(221, 0, 51, 0.01) 62%,
+    transparent 78%
+  );
   animation: ambient-drift-b 34s ease-in-out infinite alternate;
 }
 :root[data-mode="light"] .ambient-orb-a {
-  background: radial-gradient(circle, rgba(100, 125, 210, 0.07) 0%, transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba(100, 125, 210, 0.065) 0%,
+    rgba(100, 125, 210, 0.03) 40%,
+    transparent 76%
+  );
 }
 :root[data-mode="light"] .ambient-orb-b {
-  background: radial-gradient(circle, rgba(221, 0, 51, 0.05) 0%, transparent 70%);
+  background: radial-gradient(
+    circle,
+    rgba(221, 0, 51, 0.045) 0%,
+    rgba(221, 0, 51, 0.02) 40%,
+    transparent 76%
+  );
 }
 @keyframes ambient-drift-a {
   0%   { transform: translate3d(0, 0, 0) scale(1); opacity: 0.72; }
@@ -2428,7 +2448,7 @@ button:hover > .menu-caret {
     bottom: max(10px, env(safe-area-inset-bottom));
     z-index: 120;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 2px;
     padding: 4px;
     border-radius: var(--ui-r-pill);

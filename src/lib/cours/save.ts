@@ -1,11 +1,11 @@
 import { NotFoundError } from '../errors';
-import type { GithubRepo } from '../github/repo';
 import { slugify } from '../slug';
+import type { CorpusRepoLike } from '../storage/corpus';
 import { buildCoursMd, type CoursMeta } from './checks';
 import { coursJsonPath, coursToJson } from './json';
 
 /** Écrit la version JSON du cours (sections, pages, formules). Renvoie false si l'écriture a échoué. */
-export async function saveCoursJson(repo: Pick<GithubRepo, 'writeFile' | 'readFile'>, meta: CoursMeta, body: string): Promise<boolean> {
+export async function saveCoursJson(repo: Pick<CorpusRepoLike, 'writeFile' | 'readFile'>, meta: CoursMeta, body: string): Promise<boolean> {
   const path = coursJsonPath(meta);
   try {
     let sha: string | undefined;
@@ -17,7 +17,7 @@ export async function saveCoursJson(repo: Pick<GithubRepo, 'writeFile' | 'readFi
 
 export const coursPath = (m: Pick<CoursMeta, 'matiere' | 'chapitre'>): string => `corpus/cours/${m.matiere}/${slugify(m.chapitre)}.md`;
 
-type CoursRepo = Pick<GithubRepo, 'writeFile' | 'readFile'> & {
+type CoursRepo = Pick<CorpusRepoLike, 'writeFile' | 'readFile'> & {
   deleteFile?: (path: string, opts: { message: string; sha?: string }) => Promise<void>;
   deleteLocalFile?: (path: string) => Promise<boolean>;
 };

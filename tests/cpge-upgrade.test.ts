@@ -8,7 +8,16 @@ import {
   queuePendingCandidates,
   upsertGlossaryEntry,
 } from '../src/lib/cours/abbreviations';
-import { findPairedRssItem, isValidRssUrl, matchRssItems, parseRssXml } from '../src/lib/cours/kholle';
+import {
+  buildFusionPrompt,
+  buildKhollePrompt,
+  buildTdPrompt,
+  extractCdpQuery,
+  findPairedRssItem,
+  isValidRssUrl,
+  matchRssItems,
+  parseRssXml,
+} from '../src/lib/cours/kholle';
 import { renderMarkdownPreview, setAllSpoilersOpen } from '../src/lib/cours/preview';
 import { transcriptionPrompt } from '../src/lib/cours/transcribe';
 import { resolveModelsForTask } from '../src/lib/gemini/router';
@@ -56,8 +65,8 @@ describe('Routeur Gemini, Abréviations, Tapotement, RSS & Blocs CPGE', () => {
     expect(loadGlossary()).toHaveLength(1);
 
     const prompt = transcriptionPrompt({ index: 0, fromPage: 1, toPage: 3, data: new Uint8Array([1]) });
-    expect(prompt).toContain('## pour les grandes parties romaines');
-    expect(prompt).toContain('### pour les sous-parties lettrées');
+    expect(prompt).toContain('## (grandes parties romaines');
+    expect(prompt).toContain('### (sous-parties lettrées');
     expect(prompt).toContain('evn');
     expect(prompt).toContain('espace vectoriel normé');
     expect(formatGlossaryForPrompt(upsertGlossaryEntry({ abbr: 'cqfd', expansion: 'ce qu’il fallait démontrer' }))).toContain('cqfd');
@@ -135,6 +144,29 @@ describe('Routeur Gemini, Abréviations, Tapotement, RSS & Blocs CPGE', () => {
     expect(pair?.link).toBe('https://cahier-de-prepa.fr/mpsi/t01-corr');
   });
 
+  it('évite les faux appariements de fiches TD (série A/B, thème différent, catégorie) et reconnaît 2026_2027 / cor / énoncé', () => {
+    const items = [
+      { title: 'T01 A 2026_2027 entiers et réels — énoncé', link: 'https://ex/t01a', description: '', category: 'td' as const },
+      { title: 'T01 B 2026_2027 complexes Correction', link: 'https://ex/t01b-corr', description: '', category: 'td' as const },
+      { title: 'T01 A 2026_2027 entiers et réels — cor', link: 'https://ex/t01a-cor', description: '', category: 'td' as const },
+      { title: 'K01 Programme de colle semaine 1 Correction', link: 'https://ex/k1-corr', description: '', category: 'kholle' as const },
+      { title: 'TD01 Optique géométrique', link: 'https://ex/td01', description: '', category: 'td' as const },
+      { title: 'TD01 Électrocinétique Correction', link: 'https://ex/td01-elec-corr', description: '', category: 'td' as const },
+    ];
+    // Ne doit jamais apparier T01 A avec T01 B Correction, ni TD01 Optique avec TD01 Électrocinétique Correction
+    expect(findPairedRssItem(items[0], items)?.link).toBe('https://ex/t01a-cor');
+    expect(findPairedRssItem(items[4], items)).toBeNull();
+    // Reconnaissance des variantes cor / énoncé / 2026_2027 et catégorie T01
+    expect(parseRssXml('<rss><channel><item><title>T01 A 2026 - 2027 entiers</title><description></description></item></channel></rss>')[0].category).toBe('td');
+  });
+
+  it('détecte le raccourci inline #cdp pour rechercher dans le flux RSS', () => {
+    expect(extractCdpQuery('Optique géométrique')).toEqual({ active: false, query: '', cleanText: 'Optique géométrique' });
+    expect(extractCdpQuery('#cdp')).toEqual({ active: true, query: '', cleanText: '' });
+    expect(extractCdpQuery('#cdp TD 05')).toEqual({ active: true, query: 'TD 05', cleanText: '' });
+    expect(extractCdpQuery('Chapitre 3 #CDP optique')).toEqual({ active: true, query: 'optique', cleanText: 'Chapitre 3' });
+  });
+
   it('valide et rend les 4 nouveaux blocs CPGE et vérifie l’audit de couverture', () => {
     const fiche: Fiche = {
       schema_version: '1.2',
@@ -178,5 +210,45 @@ describe('Routeur Gemini, Abréviations, Tapotement, RSS & Blocs CPGE', () => {
     });
     expect(prompt.system).toContain('Physique-Chimie');
     expect(prompt.system).toContain('N\'AJOUTE JAMAIS de bloc « piege » ni de bloc « qcm »');
+  });
+
+  it('injecte la filière dynamique et le BO officiel dans les prompts Khôlle, TD et Fusion sans MPSI figé', () => {
+    const kholle = buildKhollePrompt({
+      matiere: 'chimie',
+      titre: 'Mécanismes SN1/SN2',
+      textInput: 'Étude cinétique.',
+      niveau: 'pcsi',
+      programme: 'Distinction SN1 et SN2 ; stéréochimie.',
+    });
+    expect(kholle).toContain('professeur de CPGE PCSI');
+    expect(kholle).toContain('PROGRAMME OFFICIEL PCSI (BO CPGE)');
+    expect(kholle).toContain('Distinction SN1 et SN2');
+    expect(kholle).not.toContain('MPSI');
+
+    const td = buildTdPrompt({
+      matiere: 'maths',
+      titre: 'Réduction',
+      enonceText: 'Exo 1',
+      corrigeText: 'Corrigé 1',
+      niveau: 'mp',
+      programme: 'Diagonalisation et polynôme minimal.',
+    });
+    expect(td).toContain('professeur de CPGE MP');
+    expect(td).toContain('PROGRAMME OFFICIEL MP (BO CPGE)');
+    expect(td).toContain('Diagonalisation');
+    expect(td).not.toContain('MPSI');
+
+    const fusion = buildFusionPrompt({
+      matiere: 'physique',
+      titre: 'Fluides parfaits',
+      polyText: 'Euler',
+      notesText: 'Astuce',
+      niveau: 'psi',
+      programme: 'Relation de Bernoulli.',
+    });
+    expect(fusion).toContain('professeur de CPGE PSI');
+    expect(fusion).toContain('PROGRAMME OFFICIEL PSI (BO CPGE)');
+    expect(fusion).toContain('Relation de Bernoulli');
+    expect(fusion).not.toContain('MPSI');
   });
 });

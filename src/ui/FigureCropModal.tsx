@@ -39,15 +39,20 @@ async function drawSourcePageToCanvas(canvas: HTMLCanvasElement, lot: Lot, pageI
 
   const { loadPdfJs } = await import('../lib/pdfjs');
   const pdfjs = await loadPdfJs();
-  const doc = await pdfjs.getDocument({ data: lot.data.slice() }).promise;
-  const pdfPage = await doc.getPage(pageInLot);
-  const viewport = pdfPage.getViewport({ scale: 1.8 });
-  canvas.width = Math.round(viewport.width);
-  canvas.height = Math.round(viewport.height);
-  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await pdfPage.render({ canvas, canvasContext: ctx, viewport }).promise;
+  const loadingTask = pdfjs.getDocument({ data: lot.data.slice() });
+  const doc = await loadingTask.promise;
+  try {
+    const pdfPage = await doc.getPage(pageInLot);
+    const viewport = pdfPage.getViewport({ scale: 1.8 });
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await pdfPage.render({ canvas, canvasContext: ctx, viewport }).promise;
+  } finally {
+    await loadingTask.destroy();
+  }
 }
 
 export function FigureCropModal({

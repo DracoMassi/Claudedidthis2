@@ -1,6 +1,3 @@
-import { toBase64 } from '../bytes';
-import { TruncatedError } from '../errors';
-import { robustPost, type RobustCfg } from '../gemini/robust';
 import { sanitizeSvg } from '../render/sanitizeSvg';
 import { MATH_SVG_STYLE_RULES } from './mathPdfKit';
 
@@ -25,9 +22,9 @@ const RASTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-
 /** Consigne partagée par l'import (transcribe.ts) et la réparation (repair.ts) pour produire des schémas adaptés. */
 export const SVG_SCHEMA_PROMPT_RULE = [
   'Figures et schémas (ordre de priorité) :',
-  '1) Courbe/graphe mathématique → bloc ```graphe (seul sur la ligne d’ouverture, JSON strict sur les lignes suivantes : guillemets doubles droits `"..."`, aucune virgule finale, aucun commentaire `//`). Grammaire `expr` : variable unique `x`, multiplication `*` explicite (`2*x`, jamais `2x`), puissances `^`, fonctions autorisées (`sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, ln, log, sqrt, abs`), constantes (`pi, e`). En cas de pôle ou d’asymptote (ex. `1/x`), indique un `domaine` explicite évitant le pôle.\n```graphe\n{ "legende": "...", "axes": { "x": { "min": -3, "max": 3, "label": "x" }, "y": { "min": -2, "max": 4, "label": "y" }, "grille": true }, "courbes": [{ "expr": "x^2", "domaine": [-3, 3], "label": "f", "style": "plein" }] }\n```',
+  '1) Courbe/graphe mathématique → bloc ```graphe (seul sur la ligne d’ouverture, JSON strict sur les lignes suivantes : guillemets doubles droits `"..."`, aucune virgule finale, aucun commentaire `//`). Grammaire `expr` : variable unique `x`, multiplication `*` explicite (`2*x`, jamais `2x`), puissances `^`, fonctions autorisées (`sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, ln, log, sqrt, abs`), constantes (`pi, e`). En cas de pôle ou d’asymptote (ex. `1/x`), indique un `domaine` explicite évitant le pôle. Tu peux aussi ajouter un tableau optionnel `"parametres": [{ "nom": "a", "label": "a", "min": -3, "max": 3, "pas": 0.1, "valeur": 1 }]` (max 6) pour rendre un graphe interactif (curseurs + animation Play/Pause).\n```graphe\n{ "legende": "...", "axes": { "x": { "min": -3, "max": 3, "label": "x" }, "y": { "min": -2, "max": 4, "label": "y" }, "grille": true }, "courbes": [{ "expr": "x^2", "domaine": [-3, 3], "label": "f", "style": "plein" }] }\n```',
   '2) Circuit électrique simple (RC, RL, RLC, pont, AOP…) → bloc ```circuit (seul sur la ligne d’ouverture, JSON strict sur les lignes suivantes). Clés autorisées : `type` (`"R" | "C" | "L" | "interrupteur_ouvert" | "interrupteur_ferme" | "fil" | "bloc"`), `position` (`"serie" | "parallele"`), `label`, et optionnellement `entree` / `sortie`.\n```circuit\n{ "legende": "...", "entree": "uₑ", "sortie": "uₛ", "composants": [{ "type": "R", "position": "serie", "label": "R" }, { "type": "C", "position": "parallele", "label": "C" }] }\n```',
-  `3) Tout autre schéma structuré (crible d’Ératosthène, Venn, arbre, frise, géométrie, optique, bilan de forces, liaison SI, maille cristalline, diagramme) → génère directement un bloc \`\`\`svg autonome et propre (\`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="Légende courte">...</svg>\`, avec \`W\` entre 420 et 680 et \`H\` entre 240 et 560 selon le ratio réel). ${MATH_SVG_STYLE_RULES}`,
+  `3) Tout autre schéma structuré (crible d’Ératosthène, Venn, arbre, frise, géométrie, optique, bilan de forces, liaison SI, maille cristalline, diagramme) → génère directement un bloc \`\`\`svg autonome et propre (TOUJOURS entouré de \`\`\`svg ... \`\`\`, jamais nu ; aucun LaTeX \`$...$\` dans \`<text>\`, utilise des indices Unicode comme S₁ ou x₀ ; aucune balise \`<style>\`, mets \`fill\`/\`stroke\`/\`font-size\` en attributs inline ; \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="Légende courte">...</svg>\`, avec \`W\` entre 420 et 680 et \`H\` entre 240 et 560 selon le ratio réel). ${MATH_SVG_STYLE_RULES}`,
   '4) Photo, carte géographique, dessin anatomique ou schéma manuscrit trop complexe pour du SVG → écris une légende entre crochets `[Figure : description précise]` (l’étudiant pourra découper l’extrait original ou générer un SVG à la demande).',
 ].join('\n');
 
@@ -295,58 +292,4 @@ export function extractCleanSvg(raw: string): string {
   const clean = sanitizeSvg(match[0]);
   if (!clean || !/<svg\b/i.test(clean) || !/viewBox=/i.test(clean)) return '';
   return clean;
-}
-
-/** Génère un schéma vectoriel SVG propre et autonome à la demande via Gemini. */
-export async function generateFigureSvgWithGemini(o: {
-  cfg: RobustCfg;
-  description: string;
-  caption?: string;
-  matiere?: string;
-  surroundingContext?: string;
-  sourcePageImage?: { mime: string; data: Uint8Array };
-}): Promise<string> {
-  const promptLines = [
-    `Génère uniquement un code SVG propre, lisible et exact illustrant ce schéma de cours${o.matiere ? ` (${o.matiere})` : ''} :`,
-    `« ${o.description.trim()} »`,
-  ];
-  if (o.caption && o.caption.trim() && o.caption.trim() !== o.description.trim()) {
-    promptLines.push(`Légende : ${o.caption.trim()}`);
-  }
-  if (o.surroundingContext?.trim()) {
-    promptLines.push(`Extrait du cours autour du schéma :\n${o.surroundingContext.trim()}`);
-  }
-  if (o.sourcePageImage) {
-    promptLines.push("Une image de la page source est jointe : reproduis fidèlement le schéma qui y figure, en version vectorielle nette et épurée.");
-  }
-  promptLines.push(
-    [
-      'Règles techniques strictes :',
-      '- Commence par 2 lignes max de cadrage (`Emprise / repères / éléments clés`), puis donne le bloc ```svg (`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="...">...</svg>`, avec `W` entre 420 et 680 et `H` entre 240 et 560 selon le ratio réel).',
-      '- Structure en calques (`<defs>` → `<g id="fond">` → `<g id="geometrie">` → `<g id="annotations">`) et laisse au moins `28px` de marge intérieure sur les 4 bords.',
-      `- ${MATH_SVG_STYLE_RULES}`,
-    ].join('\n'),
-  );
-
-  const parts: unknown[] = [];
-  if (o.sourcePageImage) {
-    parts.push({
-      inlineData: {
-        mimeType: o.sourcePageImage.mime,
-        data: toBase64(o.sourcePageImage.data),
-      },
-    });
-  }
-  parts.push({ text: promptLines.join('\n\n') });
-
-  const r = await robustPost(o.cfg, {
-    contents: [{ role: 'user', parts }],
-    generationConfig: { temperature: 0.2, responseMimeType: 'text/plain' },
-  });
-  if (r.finishReason === 'MAX_TOKENS') throw new TruncatedError('Schéma SVG tronqué par Gemini.');
-  const svg = extractCleanSvg(r.text);
-  if (!svg) {
-    throw new Error('Gemini n’a pas renvoyé de SVG valide (essayez de préciser la description ou gardez l’extrait original).');
-  }
-  return svg;
 }

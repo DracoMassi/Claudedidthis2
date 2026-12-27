@@ -67,17 +67,6 @@ export function Empty({ title, children, action }: { title: string; children?: R
   );
 }
 
-/** Étapes d'une génération : les tours déjà faits se remplissent, le tour en cours respire. */
-export function Stepper({ current, total, label }: { current: number; total: number; label: string }) {
-  return (
-    <div className="stepper" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={current} aria-label={label}>
-      {Array.from({ length: total }, (_, i) => (
-        <span key={i} data-s={i + 1 < current ? 'done' : i + 1 === current ? 'now' : 'todo'} />
-      ))}
-    </div>
-  );
-}
-
 /** Pastille de comptage de requêtes : « 12 / 250 » avec une jauge. */
 export function Quota({ used }: { used: string }) {
   const [n, max] = used.split('/').map(Number);

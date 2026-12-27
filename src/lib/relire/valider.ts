@@ -1,15 +1,13 @@
 import { NotFoundError } from '../errors';
 import type { GenerateDeps, GenerateResult } from '../generate/loop';
 import { generateFiche } from '../generate/loop';
-import type { GithubRepo } from '../github/repo';
 import { slugify } from '../slug';
+import type { CorpusRepoLike } from '../storage/corpus';
 import type { Brief, Fiche } from '../types';
-
-export { slugify };
 
 export const ficheSavePath = (f: Fiche): string => `corpus/json/${f.meta.matiere}/${slugify(f.meta.titre)}.json`;
 
-export type RewritableRepo = Pick<GithubRepo, 'writeFile' | 'readFile'> & {
+export type RewritableRepo = Pick<CorpusRepoLike, 'writeFile' | 'readFile'> & {
   deleteFile?: (path: string, opts: { message: string; sha?: string }) => Promise<void>;
   deleteLocalFile?: (path: string) => Promise<boolean>;
 };

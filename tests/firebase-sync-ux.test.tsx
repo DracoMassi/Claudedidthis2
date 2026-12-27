@@ -232,6 +232,8 @@ describe('Firebase sync helpers & UX simplifiée', () => {
     expect(advancedDetails).toBeTruthy();
     expect(advancedDetails!.open).toBe(false);
     expect(advancedDetails!.textContent).toContain('Sauvegarde locale manuelle');
-    expect(advancedDetails!.textContent).toContain('Synchronisation GitHub');
+    expect(advancedDetails!.textContent).toContain('Google Drive (optionnel)');
+    expect(advancedDetails!.textContent).toContain('Flux RSS Cahier de Prépa');
+    expect(advancedDetails!.textContent).not.toContain('Synchronisation GitHub');
   });
 });

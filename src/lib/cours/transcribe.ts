@@ -23,7 +23,7 @@ export type TranscriptionContext = {
   detectAbbreviations?: boolean;
 };
 
-/** Consigne de transcription (spec §7.2), enrichie par le plan strict, le lexique d'abréviations et le BO MPSI. */
+/** Consigne de transcription (spec §7.2), enrichie par le plan strict, le lexique d'abréviations et le BO officiel (MPSI, PCSI, MP, PSI). */
 export function transcriptionPrompt(lot: Lot, ctx?: TranscriptionContext): string {
   const glossary = ctx?.glossary ?? loadGlossary();
   const glossaryBlock = formatGlossaryForPrompt(glossary);
@@ -52,6 +52,7 @@ ${pageMappingRule}
 - Formules en LaTeX entre $…$ (ou $$…$$), avec les macros \\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card, \\j, \\jj, \\Arg, \\Arctan (n’utilise jamais \\text{...} hors des délimiteurs $…$).
 
 4. SCHÉMAS & JSON STRICT
+- Tableaux en Markdown pur (\`| Col 1 | Col 2 |\`), jamais en HTML \`<table><tr><td>\`.
 - ${SVG_SCHEMA_PROMPT_RULE}`,
   ];
 

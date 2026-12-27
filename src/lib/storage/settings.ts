@@ -18,8 +18,8 @@ export type UiDensity = 'compact' | 'confort';
 export type UiMeasure = 'full' | 'prose';
 export type UiAlign = 'left' | 'center' | 'right';
 export type UiDockSide = 'right' | 'left';
-export type NavItemId = 'Générer' | 'Relire' | 'Bibliothèque' | 'Khôlles & TD' | 'Cours' | 'Réglages';
-export const DEFAULT_NAV_ORDER: readonly NavItemId[] = ['Générer', 'Relire', 'Bibliothèque', 'Khôlles & TD', 'Cours', 'Réglages'];
+export type NavItemId = 'Générer' | 'Flashcards' | 'Bibliothèque' | 'Khôlles & TD' | 'Cours' | 'Réglages';
+export const DEFAULT_NAV_ORDER: readonly NavItemId[] = ['Générer', 'Flashcards', 'Bibliothèque', 'Khôlles & TD', 'Cours', 'Réglages'];
 export type UiLayoutConfig = {
   v?: number;
   navAlign: UiAlign;
@@ -163,7 +163,8 @@ function sanitizeNavOrder(raw: unknown): NavItemId[] {
   const valid = new Set<NavItemId>(DEFAULT_NAV_ORDER);
   const out: NavItemId[] = [];
   if (Array.isArray(raw)) {
-    for (const item of raw) {
+    for (const rawItem of raw) {
+      const item = rawItem === 'Relire' ? 'Flashcards' : rawItem;
       if (typeof item === 'string' && valid.has(item as NavItemId) && !out.includes(item as NavItemId)) {
         out.push(item as NavItemId);
       }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { loadCachedRssXml, matchRssItems, parseRssXml, type RssItem } from '../lib/cours/kholle';
+import { extractCdpQuery, loadCachedRssXml, matchRssItems, parseRssXml, type RssItem } from '../lib/cours/kholle';
 import { itemDisplayTitle, loadIndex, type LibraryItem } from '../lib/library/index';
 import type { CorpusStore } from '../lib/storage/corpus';
 import type { Db } from '../lib/storage/db';
@@ -141,6 +141,23 @@ export default function CommandPalette({
       });
     }
 
+    const cdp = extractCdpQuery(query);
+    if (cdp.active) {
+      const rssOut: PaletteEntry[] = [];
+      const list = cdp.query ? matchRssItems(cdp.query, rssItems, 8).map((m) => m.item) : rssItems.slice(0, 8);
+      for (const item of list) {
+        rssOut.push({
+          id: `rss-${item.link || item.title}`,
+          group: 'Flux RSS',
+          label: item.title,
+          meta: item.pubDate ? item.pubDate.slice(0, 16) : 'RSS',
+          kind: 'rss',
+          onSelect: () => { onOpenRss(item); onClose(); },
+        });
+      }
+      return rssOut;
+    }
+
     if (rssItems.length > 0 && q.length >= 2) {
       const matches = matchRssItems(query, rssItems, 5);
       for (const m of matches) {
@@ -220,7 +237,7 @@ export default function CommandPalette({
             type="text"
             className="cmdk-input"
             value={query}
-            placeholder="Aller à, ouvrir un doc ou coller un titre RSS…"
+            placeholder="Aller à, ouvrir un doc ou taper #cdp…"
             onChange={(e) => setQuery(e.target.value)}
             aria-label="Rechercher dans Séquentia"
           />

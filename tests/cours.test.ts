@@ -5,7 +5,6 @@ import { buildCoursMd, checkMarkdown } from '../src/lib/cours/checks';
 import { splitPdf, type Lot } from '../src/lib/cours/chunk';
 import {
   extractCleanSvg,
-  generateFigureSvgWithGemini,
   inferFigurePage,
   isSafeRasterDataUrl,
   parseFigureBlock,
@@ -384,8 +383,11 @@ describe('renderMarkdownPreview', () => {
     expect(root.querySelector('h2')?.textContent).toBe('Sec');
     expect(root.querySelector('blockquote .katex')).not.toBeNull();
     expect(root.querySelectorAll('ul li')).toHaveLength(2);
-    expect(root.querySelector('.page-marker')?.textContent).toBe('Page 2');
+    expect(root.querySelector('.page-marker')).toBeNull();
     expect(root.textContent).not.toContain('statut');
+    const explicit = document.createElement('div');
+    renderMarkdownPreview(explicit, '<!-- page 2 -->\ntexte', { hidePageMarkers: false });
+    expect(explicit.querySelector('.page-marker')?.textContent).toBe('Page 2');
 
     const bad = rend('# T\n<script>alert(1)</script> $\\inconnue$');
     expect(bad.root.querySelector('script')).toBeNull();
@@ -568,19 +570,9 @@ describe('renderMarkdownPreview', () => {
     expect(pdfRoot.querySelector('.md-figure-actions')).toBeNull();
     expect(pdfRoot.querySelector('img.md-figure-img')).not.toBeNull();
 
-    // 7. generateFigureSvgWithGemini extrait et nettoie le SVG
+    // 7. extractCleanSvg extrait et nettoie le SVG
     expect(extractCleanSvg(`\`\`\`svg\n${sampleSvg.replace('<svg ', '<svg onclick="alert(1)" ')}\n\`\`\``)).not.toContain('onclick');
-    const fetchSvg = vi.fn(async () => new Response(
-      JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: `\`\`\`svg\n${sampleSvg}\n\`\`\`` }] } }] }),
-      { status: 200 },
-    ));
-    const gen = await generateFigureSvgWithGemini({
-      cfg: { key: 'K', models: ['gemini-3.5-flash-lite'], fetchImpl: fetchSvg as unknown as typeof fetch },
-      description: 'diagramme de Venn A et B',
-      matiere: 'maths',
-    });
-    expect(gen).toContain('<svg');
-    expect(gen).toContain('viewBox="0 0 680 240"');
+    expect(extractCleanSvg(`\`\`\`svg\n${sampleSvg}\n\`\`\``)).toContain('viewBox="0 0 680 240"');
   });
 
   it('applique le kit typographique CPGE (macros, micro-typo, doublons, équations larges et checklist PDF)', () => {
@@ -1573,6 +1565,42 @@ describe('Pipeline schémas universel (nettoyage polycopié & QA géométrique)'
     expect(prompt).toContain('3. STRUCTURE & LATEX');
     expect(prompt).toContain('4. SCHÉMAS & JSON STRICT');
     expect(prompt).toContain('Ne reformule JAMAIS');
+  });
+
+  it('rend les <svg> nus, inline les <style> simples, convertit $S_1$ dans <text> et rend les <table> HTML sans code brut', () => {
+    const md = [
+      '# Cinématique',
+      '',
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 120" width="100%" role="img" aria-label="Vecteur">',
+      '  <style>',
+      '    .s1 { fill: #E0F2FE; stroke: #0284C7; stroke-width: 1.5; }',
+      '    .axe0 { stroke: #DC2626; stroke-width: 2; marker-end: url(#arrow0); }',
+      '  </style>',
+      '  <defs><marker id="arrow0" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/></marker></defs>',
+      '  <rect x="10" y="10" width="80" height="30" class="s1"/>',
+      '  <line x1="100" y1="25" x2="200" y2="25" class="axe0"/>',
+      '  <text x="50" y="30">$S_1$</text>',
+      '</svg>',
+      '',
+      '<table>',
+      '<tr><td><strong>Exemple 1</strong></td><td><strong>Exemple 2</strong></td></tr>',
+      '</table>',
+    ].join('\n');
+
+    const root = document.createElement('div');
+    renderMarkdownPreview(root, md, { wikipediaLinks: false });
+
+    const svg = root.querySelector('figure.md-figure svg');
+    expect(svg).not.toBeNull();
+    expect(svg?.querySelector('style')).toBeNull();
+    expect(svg?.querySelector('rect')?.getAttribute('fill')).toBe('#E0F2FE');
+    expect(svg?.querySelector('rect')?.getAttribute('stroke')).toBe('#0284C7');
+    expect(svg?.querySelector('line')?.getAttribute('marker-end')).toBe('url(#arrow0)');
+    expect(svg?.querySelector('text')?.textContent).toBe('S₁');
+    expect(root.textContent).not.toContain('<svg');
+    expect(root.textContent).not.toContain('<table>');
+    expect(root.querySelectorAll('table td')).toHaveLength(2);
+    expect(root.querySelector('table td strong')?.textContent).toBe('Exemple 1');
   });
 });
 

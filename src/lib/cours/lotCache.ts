@@ -47,6 +47,24 @@ export async function setCachedLotMarkdown(db: Db, cacheKey: string, md: string)
   } catch { /* stockage plein ou indisponible */ }
 }
 
+export async function inspectLotCache(db: Db): Promise<{ count: number; bytes: number }> {
+  try {
+    const existing = ((await db.get(INDEX_KEY)) as string[] | undefined) ?? [];
+    let count = 0;
+    let bytes = 0;
+    for (const k of existing) {
+      const entry = (await db.get(entryKey(k))) as CachedLotEntry | undefined;
+      if (entry && typeof entry.md === 'string') {
+        count += 1;
+        bytes += entry.md.length * 2;
+      }
+    }
+    return { count, bytes };
+  } catch {
+    return { count: 0, bytes: 0 };
+  }
+}
+
 export async function clearLotCache(db: Db): Promise<void> {
   try {
     const existing = ((await db.get(INDEX_KEY)) as string[] | undefined) ?? [];

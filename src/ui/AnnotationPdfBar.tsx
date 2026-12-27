@@ -6,12 +6,26 @@ import {
   type CoursPdfPaper,
 } from '../lib/storage/settings';
 
+const MODE_LABELS: Record<CoursPdfAnnotationMode, string> = {
+  standard: 'Standard',
+  cornell: 'Marge 35%',
+  espaces: 'Espaces',
+  double: 'Double',
+};
+
+const PAPER_LABELS: Record<CoursPdfPaper, string> = {
+  blanc: 'Blanc',
+  pointille: 'Pointillé',
+  quadrille: 'Quadrillé',
+};
+
 /**
  * Sélecteur rapide du format PDF pour Wellnote (Standard, Cornell 35%, Espaces preuves/exos, Double)
- * avec papier discret et bascule « Entraînement vierge » / « Corrigé complet ».
+ * replié par défaut en lecture pour laisser la priorité au cours.
  */
-export default function AnnotationPdfBar() {
+export default function AnnotationPdfBar({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [s, setS] = useState(getSettings());
+  const [open, setOpen] = useState(defaultOpen);
 
   useEffect(() => {
     const sync = () => setS(getSettings());
@@ -29,67 +43,73 @@ export default function AnnotationPdfBar() {
     window.dispatchEvent(new Event('sequentia-settings-changed'));
   };
 
+  const summary = `PDF Wellnote · ${MODE_LABELS[mode]} · ${PAPER_LABELS[paper]}${maskPrint ? ' · Vierge' : ''}`;
+
   return (
-    <div
-      className="annotation-pdf-bar"
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: 8,
-        padding: '8px 10px',
-        margin: '8px 0',
-        borderRadius: 12,
-        background: 'rgba(128,128,128,0.07)',
-        fontSize: 12.5,
-      }}
-      role="group"
-      aria-label="Réglages rapides PDF Wellnote"
-    >
-      <span className="muted" style={{ fontWeight: 600 }}>PDF Wellnote</span>
-      <div className="segmented" role="group" aria-label="Mise en page d’annotation">
-        {([
-          ['standard', 'Standard'],
-          ['cornell', 'Marge 35%'],
-          ['espaces', 'Espaces'],
-          ['double', 'Double'],
-        ] as [CoursPdfAnnotationMode, string][]).map(([id, label]) => (
+    <div className="annotation-pdf-fold">
+      {!defaultOpen && (
+        <button
+          type="button"
+          className="annotation-pdf-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <span>{summary}</span>
+          <span className="annotation-pdf-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+        </button>
+      )}
+      {open && (
+        <div
+          className="annotation-pdf-bar"
+          role="group"
+          aria-label="Réglages rapides PDF Wellnote"
+        >
+          <span className="muted" style={{ fontWeight: 600 }}>PDF Wellnote</span>
+          <div className="segmented" role="group" aria-label="Mise en page d’annotation">
+            {([
+              ['standard', 'Standard'],
+              ['cornell', 'Marge 35%'],
+              ['espaces', 'Espaces'],
+              ['double', 'Double'],
+            ] as [CoursPdfAnnotationMode, string][]).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={mode === id}
+                onClick={() => update({ coursPdfAnnotationMode: id })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="segmented" role="group" aria-label="Fond papier">
+            {([
+              ['blanc', 'Blanc'],
+              ['pointille', 'Pointillé'],
+              ['quadrille', 'Quadrillé'],
+            ] as [CoursPdfPaper, string][]).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={paper === id}
+                onClick={() => update({ coursPdfPaper: id })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button
-            key={id}
             type="button"
-            aria-pressed={mode === id}
-            onClick={() => update({ coursPdfAnnotationMode: id })}
+            className="btn ghost"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            aria-pressed={maskPrint}
+            onClick={() => update({ coursPdfMaskMode: !maskPrint })}
+            title="Exporter en version vierge (preuves/corrigés remplacés par des espaces à rédiger)"
           >
-            {label}
+            {maskPrint ? 'Entraînement vierge' : 'Corrigé complet'}
           </button>
-        ))}
-      </div>
-      <div className="segmented" role="group" aria-label="Fond papier">
-        {([
-          ['blanc', 'Blanc'],
-          ['pointille', 'Pointillé'],
-          ['quadrille', 'Quadrillé'],
-        ] as [CoursPdfPaper, string][]).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={paper === id}
-            onClick={() => update({ coursPdfPaper: id })}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <button
-        type="button"
-        className="btn ghost"
-        style={{ padding: '4px 10px', fontSize: 12 }}
-        aria-pressed={maskPrint}
-        onClick={() => update({ coursPdfMaskMode: !maskPrint })}
-        title="Exporter en version vierge (preuves/corrigés remplacés par des espaces à rédiger)"
-      >
-        {maskPrint ? 'Entraînement vierge' : 'Corrigé complet'}
-      </button>
+        </div>
+      )}
     </div>
   );
 }

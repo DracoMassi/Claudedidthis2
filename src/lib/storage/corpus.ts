@@ -1,10 +1,15 @@
-import { ConflictError, NetworkError, NotFoundError } from '../errors';
+import { ConflictError, NotFoundError } from '../errors';
 import { notifyCloudItemDeleted, notifyCloudItemSaved } from '../firebase/sync';
-import type { GithubRepo, TreeEntry } from '../github/repo';
 import type { Fiche } from '../types';
 import type { Db } from './db';
 
 export const CORPUS_KV_KEY = 'sequentia.corpus';
+
+export type TreeEntry = {
+  path: string;
+  type: 'blob' | 'tree';
+  sha: string;
+};
 
 export type CorpusFile = {
   content: string;
@@ -14,9 +19,13 @@ export type CorpusFile = {
 
 export type CorpusMap = Record<string, CorpusFile>;
 
-export type CorpusRepoLike = Pick<GithubRepo, 'listTree' | 'readFile' | 'writeFile'>;
+export type CorpusRepoLike = {
+  listTree(): Promise<TreeEntry[]>;
+  readFile(path: string): Promise<{ content: string; sha: string }>;
+  writeFile(path: string, content: string, opts: { message: string; sha?: string }): Promise<{ sha: string }>;
+};
 
-/** Charte intégrée par défaut : permet de générer et relire hors ligne sans dépôt GitHub. */
+/** Charte intégrée par défaut : permet de générer et relire hors ligne. */
 export const DEFAULT_CHARTE_MD = `# Charte Séquentia
 
 - Fiches claires, rigoureuses et lisibles au format A4 (ou 4:5 pour un post).
@@ -51,56 +60,27 @@ export async function writeLocalCorpus(db: Db, map: CorpusMap): Promise<void> {
 }
 
 /**
- * Espace documentaire hybride : fonctionne 100 % en local dans IndexedDB par défaut,
- * et se synchronise en plus avec GitHub uniquement si un dépôt distant est configuré.
+ * Espace documentaire local (IndexedDB) synchronisé automatiquement avec Firestore
+ * lorsque l'utilisateur est connecté.
  */
 export class CorpusStore implements CorpusRepoLike {
   readonly db: Db;
-  readonly remote: GithubRepo | null;
 
-  constructor(db: Db, remote: GithubRepo | null = null) {
+  constructor(db: Db) {
     this.db = db;
-    this.remote = remote;
-  }
-
-  get hasRemote(): boolean {
-    return this.remote !== null;
   }
 
   async listTree(): Promise<TreeEntry[]> {
     const local = await readLocalCorpus(this.db);
-    const localEntries: TreeEntry[] = Object.entries(local).map(([path, file]) => ({
+    return Object.entries(local).map(([path, file]) => ({
       path,
       type: 'blob',
       sha: file.sha,
     }));
-    if (!this.remote) return localEntries;
-
-    try {
-      const remoteEntries = await this.remote.listTree();
-      const seen = new Set(remoteEntries.map((e) => e.path));
-      return [...remoteEntries, ...localEntries.filter((e) => !seen.has(e.path))];
-    } catch (e) {
-      if (e instanceof NetworkError && localEntries.length > 0) return localEntries;
-      throw e;
-    }
   }
 
   async readFile(path: string): Promise<{ content: string; sha: string }> {
     const local = await readLocalCorpus(this.db);
-    if (this.remote) {
-      try {
-        const res = await this.remote.readFile(path);
-        return res;
-      } catch (e) {
-        if (!(e instanceof NotFoundError) && !(e instanceof NetworkError)) throw e;
-        const cached = local[path];
-        if (cached) return { content: cached.content, sha: cached.sha };
-        if (path === 'charte.md') return { content: DEFAULT_CHARTE_MD, sha: 'default-charte' };
-        throw e;
-      }
-    }
-
     const file = local[path];
     if (file) return { content: file.content, sha: file.sha };
     if (path === 'charte.md') return { content: DEFAULT_CHARTE_MD, sha: 'default-charte' };
@@ -109,18 +89,11 @@ export class CorpusStore implements CorpusRepoLike {
 
   async writeFile(path: string, content: string, opts: { message: string; sha?: string }): Promise<{ sha: string }> {
     const local = await readLocalCorpus(this.db);
-    let sha: string;
-
-    if (this.remote) {
-      const res = await this.remote.writeFile(path, content, opts);
-      sha = res.sha;
-    } else {
-      const existing = local[path];
-      if (existing) {
-        if (!opts.sha || opts.sha !== existing.sha) throw new ConflictError();
-      }
-      sha = localSha(content);
+    const existing = local[path];
+    if (existing) {
+      if (!opts.sha || opts.sha !== existing.sha) throw new ConflictError();
     }
+    const sha = localSha(content);
 
     const entry: CorpusFile = { content, sha, updatedAt: Date.now() };
     local[path] = entry;
@@ -137,14 +110,7 @@ export class CorpusStore implements CorpusRepoLike {
     return true;
   }
 
-  async deleteFile(path: string, opts: { message: string; sha?: string } = { message: 'Suppression' }): Promise<void> {
-    if (this.remote) {
-      try {
-        await this.remote.deleteFile(path, opts);
-      } catch (e) {
-        if (!(e instanceof NotFoundError)) throw e;
-      }
-    }
+  async deleteFile(path: string, _opts: { message: string; sha?: string } = { message: 'Suppression' }): Promise<void> {
     const deleted = await this.deleteLocalFile(path);
     if (deleted) notifyCloudItemDeleted(path);
   }

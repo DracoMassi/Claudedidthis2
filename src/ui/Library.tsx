@@ -23,8 +23,6 @@ import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
 import { refFromFiche, type Ref } from '../lib/generate/refs';
-import { libraryMessage } from '../lib/github/diagnose';
-import type { GithubRepo } from '../lib/github/repo';
 import { filterItems, itemDisplayTitle, loadIndex, setExemple, type LibraryItem } from '../lib/library/index';
 import { reclassifyFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
@@ -68,12 +66,14 @@ import {
   Warning,
 } from './icons';
 import { Empty, Notice } from './kit';
+import { messageFor } from './messages';
 import { StatusBadge } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useFicheStyle } from './useFicheStyle';
 
+const libraryMessage = (e: unknown): string => messageFor(e, { offline: typeof navigator !== 'undefined' && !navigator.onLine });
+
 type Props = {
-  repo: GithubRepo | null;
   db: Db | null;
   onEdit?: (path: string) => void;
   onEditCours?: (seed: CoursEditSeed) => void;
@@ -84,10 +84,11 @@ type Props = {
   openDocPath?: string | null;
   onOpenDocConsumed?: () => void;
   refreshSignal?: number;
+  resetSignal?: number;
 };
 
-export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, onItemDeleted, openDocPath, onOpenDocConsumed, refreshSignal }: Props) {
-  const corpus = useCorpus(db, repo);
+export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, onItemDeleted, openDocPath, onOpenDocConsumed, refreshSignal, resetSignal }: Props) {
+  const corpus = useCorpus(db);
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [msg, setMsg] = useState('');
   const [driveOk, setDriveOk] = useState('');
@@ -219,14 +220,42 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   );
   const coursWikiActive = coursWikiOverride ?? isWikipediaFriendlyMatiere(sel?.matiere);
 
-  const closeSelection = () => {
+  const closeSelection = useCallback(() => {
     setSel(null);
     setFiche(null);
     setCours('');
     setCoursReaderOpen(false);
     setConfirmDelete(false);
     setReclassOpen(false);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!resetSignal) return;
+    closeSelection();
+  }, [resetSignal, closeSelection]);
+
+  useEffect(() => {
+    if (!sel || selectMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (coursReaderOpen || pdfExportOpen || drivePending) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (document.querySelector('.cmdk-backdrop, [role="dialog"]')) return;
+      if (confirmDelete) {
+        setConfirmDelete(false);
+        return;
+      }
+      if (reclassOpen) {
+        setReclassOpen(false);
+        return;
+      }
+      closeSelection();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sel, selectMode, coursReaderOpen, pdfExportOpen, drivePending, confirmDelete, reclassOpen, closeSelection]);
 
   const open = async (item: LibraryItem) => {
     if (!corpus || !db) return;
@@ -722,7 +751,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
   }, [fiche, style]);
 
   useEffect(() => {
-    if (cours && coursMode === 'rendu' && coursPreview.current) {
+    if (cours && !coursReaderOpen && coursMode === 'rendu' && coursPreview.current) {
       const r = renderMarkdownPreview(coursPreview.current, cours, {
         wikipediaLinks: coursWikiActive,
         matiere: sel?.matiere,
@@ -731,7 +760,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       setCoursWikiCount(r.wikiLinkCount);
       setCoursMaskCount(r.maskableCount);
     }
-  }, [cours, coursMode, coursWikiActive, sel?.matiere, coursMaskMode]);
+  }, [cours, coursReaderOpen, coursMode, coursWikiActive, sel?.matiere, coursMaskMode]);
 
   useEffect(() => {
     if (cours && coursReaderOpen && coursModalPreview.current) {
@@ -988,7 +1017,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
       {confirmBulkDelete && selectedItems.length > 0 && (
         <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression multiple" style={{ marginBottom: 14 }}>
           <p style={{ margin: '0 0 10px' }}>
-            Supprimer définitivement <b>{selectedItems.length}</b> document{selectedItems.length > 1 ? 's' : ''}{repo ? ' de cet appareil et de GitHub' : ' de cet appareil'} ?
+            Supprimer définitivement <b>{selectedItems.length}</b> document{selectedItems.length > 1 ? 's' : ''} de cet appareil ?
           </p>
           <div className="toolbar" style={{ marginBottom: 0 }}>
             <button type="button" className="btn" disabled={bulkBusy} onClick={() => void bulkDeleteSelected()}>
@@ -1008,7 +1037,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
             <Empty
               title={items.length === 0 ? 'Aucune fiche ni aucun cours pour l’instant' : 'Aucun résultat'}
               action={
-                items.length === 0 && !repo ? (
+                items.length === 0 ? (
                   <div className="lib-empty-acts">
                     <AsyncButton className="btn" successLabel="Exemple ajouté" run={chargerExemple}>
                       Charger un exemple de démonstration
@@ -1060,7 +1089,12 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                       data-matiere={i.matiere}
                       style={{ ['--card-hue' as string]: meta.hue }}
                       aria-pressed={selectMode ? checked : sel?.path === i.path}
-                      onClick={() => (selectMode ? toggleSelectPath(i.path) : void open(i))}
+                      title={!selectMode && sel?.path === i.path ? 'Recliquer pour revenir à la mosaïque' : undefined}
+                      onClick={() => {
+                        if (selectMode) toggleSelectPath(i.path);
+                        else if (sel?.path === i.path) closeSelection();
+                        else void open(i);
+                      }}
                     >
                       <span className="lib-card-head">
                         <span className="lib-card-ico" style={{ color: meta.hue }} aria-hidden="true">
@@ -1111,9 +1145,15 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
         {sel && (
           <div id="lib-reader" className="card screen lib-reader-pane" key={sel.path}>
             <div className="lib-mobile-back">
-              <button type="button" className="btn ghost expert-mini-btn" onClick={closeSelection}>
-                ← Retour à la bibliothèque
+              <button
+                type="button"
+                className="btn ghost expert-mini-btn"
+                aria-label="Fermer le document et revenir à la mosaïque"
+                onClick={closeSelection}
+              >
+                ← Mosaïque
               </button>
+              <span className="lib-back-hint" aria-hidden="true">Échap</span>
             </div>
             <div className="lib-doc-head">
               <div>
@@ -1265,6 +1305,30 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
                               {coursMode === 'rendu' ? 'Voir la source brute' : 'Voir le rendu'}
                             </button>
                           )}
+                          {onEditCours && sel.kind === 'cours' && cours && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                close();
+                                const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+                                onEditCours({
+                                  path: sel.path,
+                                  sha: coursSha,
+                                  meta: {
+                                    matiere: parsed.meta.matiere,
+                                    niveau: parsed.meta.niveau,
+                                    chapitre: parsed.meta.chapitre || sel.slug,
+                                    source: parsed.meta.source,
+                                  },
+                                  md: parsed.body,
+                                  appendPrompt: true,
+                                });
+                              }}
+                            >
+                              Ajouter des pages (PDF / photos)
+                            </button>
+                          )}
                           {sel.kind === 'cours' && cours && onRedo && (
                             <button type="button" role="menuitem" onClick={() => { close(); onRedo(coursBrief(cours, sel)); }}>
                               Fiche à partir de ce cours
@@ -1316,7 +1380,7 @@ export default function Library({ repo, db, onEdit, onEditCours, onStudy, onRedo
             {confirmDelete && (
               <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression">
                 <p style={{ margin: '0 0 10px' }}>
-                  Supprimer définitivement {sel.kind === 'cours' ? 'ce cours' : 'cette fiche'} (<b>{selectedTitle}</b>){repo ? ' de cet appareil et de GitHub' : ' de cet appareil'} ?
+                  Supprimer définitivement {sel.kind === 'cours' ? 'ce cours' : 'cette fiche'} (<b>{selectedTitle}</b>) de cet appareil ?
                 </p>
                 <div className="toolbar" style={{ marginBottom: 0 }}>
                   <button type="button" className="btn" disabled={deleteBusy} onClick={() => void supprimerItem()}>

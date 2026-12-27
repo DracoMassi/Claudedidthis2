@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  MPSI_PROGRAMME,
   formatProgramContext,
+  getProgrammeForNiveau,
+  getProgrammeLabel,
+  isProgramNiveau,
   matchProgramEntries,
   type ProgramEntry,
 } from '../lib/generate/programmes';
@@ -61,19 +63,20 @@ export function useProgramAndRefs(o: {
     void refreshRefDocs();
   }, [refreshRefDocs]);
 
+  const hasOfficialProg = isProgramNiveau(niveau);
   const availableProgramEntries = useMemo(
-    () => (niveau === 'mpsi' ? MPSI_PROGRAMME.filter((p) => p.matiere === matiere) : []),
-    [matiere, niveau],
+    () => (hasOfficialProg ? getProgrammeForNiveau(niveau).filter((p) => p.matiere === matiere) : []),
+    [hasOfficialProg, matiere, niveau],
   );
   const autoProgramEntries = useMemo(
-    () => matchProgramEntries(matiere, niveau, query, 2),
+    () => matchProgramEntries(matiere, niveau, query, 3),
     [matiere, niveau, query],
   );
   const selectedProgramEntries: ProgramEntry[] = useMemo(() => {
-    if (!useProgram || niveau !== 'mpsi') return [];
+    if (!useProgram || !hasOfficialProg) return [];
     if (manualProgIds === null) return autoProgramEntries;
     return availableProgramEntries.filter((e) => manualProgIds.includes(e.id));
-  }, [useProgram, niveau, manualProgIds, autoProgramEntries, availableProgramEntries]);
+  }, [useProgram, hasOfficialProg, manualProgIds, autoProgramEntries, availableProgramEntries]);
 
   const toggleProgramEntry = (id: string) => {
     const current = manualProgIds ?? autoProgramEntries.map((e) => e.id);
@@ -235,7 +238,7 @@ export default function ProgramAndRefsPanel({
 
   return (
     <div className="gen-based-box">
-      {niveau === 'mpsi' ? (
+      {isProgramNiveau(niveau) ? (
         <div className="prog-box">
           <label className="check-row">
             <input
@@ -244,7 +247,7 @@ export default function ProgramAndRefsPanel({
               onChange={(e) => ctrl.setUseProgram(e.target.checked)}
             />
             <span>
-              <b>Inclure le programme officiel MPSI (BO CPGE)</b>
+              <b>Inclure le programme officiel {getProgrammeLabel(niveau)} (BO CPGE)</b>
               <small className="muted" style={{ display: 'block' }}>
                 {ctrl.availableProgramEntries.length > 0
                   ? `${ctrl.selectedProgramEntries.length} chapitre${ctrl.selectedProgramEntries.length > 1 ? 's' : ''} officiel${ctrl.selectedProgramEntries.length > 1 ? 's' : ''} injecté${ctrl.selectedProgramEntries.length > 1 ? 's' : ''} (exigibles + bornes hors-programme).`
@@ -294,7 +297,7 @@ export default function ProgramAndRefsPanel({
         </div>
       ) : (
         <p className="muted" style={{ margin: '0 0 8px' }}>
-          Le programme officiel intégré est actif en niveau <b>MPSI</b>. Tu peux tout de même joindre un programme ou manuel PDF ci-dessous.
+          Les programmes officiels intégrés couvrent <b>MPSI, PCSI, MP et PSI</b>. Tu peux tout de même joindre un programme ou manuel PDF ci-dessous.
         </p>
       )}
 

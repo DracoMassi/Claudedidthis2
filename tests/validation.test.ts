@@ -137,4 +137,21 @@ describe('graphes (le code dessine, Gemini décrit)', () => {
     expect(buildPrompt({ ...base, brief: { ...base.brief, schemas: 'non' as const } }).system).not.toContain('multiplication TOUJOURS explicite');
     expect(buildPrompt({ ...base, brief: { ...base.brief, schemas: 'oui' as const } }).system).toContain('Ajoute au moins un graphe');
   });
+
+  it('graphe : un long label d’axe Y reste aligné à gauche dans le cadre sans rognage et porte la classe seq-graph', () => {
+    const svg = graphToSvg({
+      type: 'graphe',
+      legende: 'Énergie potentielle',
+      axes: {
+        x: { min: 0, max: 4, label: 'Distance A et B' },
+        y: { min: -2, max: 2, label: "Énergie d'interaction" },
+        grille: true,
+      },
+      courbes: [{ expr: '1/x^2 - 2/x', domaine: [0.35, 4], label: 'Énergie potentielle' }],
+    });
+    expect(svg).toContain('class="seq-graph"');
+    expect(svg).toContain('font-family="Melbourne');
+    expect(svg).toMatch(/<text class="g-label" x="\d+" y="36"[^>]*text-anchor="start"[^>]*>Énergie d&#39;interaction<\/text>/);
+    expect(svg).toContain('paint-order="stroke"');
+  });
 });

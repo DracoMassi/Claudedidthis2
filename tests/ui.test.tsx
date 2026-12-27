@@ -261,16 +261,11 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     expect(onSend.mock.calls[1][0].blocks).toHaveLength(2);
   });
 
-  it('Mode local par défaut : GitHub masqué hors mode avancé et Bibliothèque autonome sans dépôt', async () => {
+  it('Mode local autonome : GitHub supprimé, filtres Réglages et Bibliothèque fonctionnels', async () => {
     const Library = (await import('../src/ui/Library')).default;
     act(() => root.render(<Settings />));
     expect(text()).not.toContain('Jeton GitHub');
-    const toggle = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
-      el.closest('label')?.textContent?.includes('Activer le mode avancé'),
-    )!;
-    act(() => { toggle.click(); });
-    expect(text()).toContain('Jeton GitHub');
-    expect(getSettings().modeAvance).toBe(true);
+    expect(text()).not.toContain('Activer le mode avancé');
 
     // Filtre par catégorie dans Réglages
     click(buttonByText('Clés & Google'));
@@ -278,7 +273,7 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     click(buttonByText('Tout'));
 
     const db = await openDb();
-    await act(async () => { root.render(<Library repo={null} db={db} />); });
+    await act(async () => { root.render(<Library db={db} />); });
     expect(text()).toContain('Charger un exemple de démonstration');
     await act(async () => { buttonByText('Charger un exemple de démonstration')?.click(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });

@@ -1,6 +1,6 @@
 import { jsonSections, type CoursJson } from '../cours/json';
 import { NotFoundError } from '../errors';
-import type { GithubRepo } from '../github/repo';
+import type { CorpusRepoLike } from '../storage/corpus';
 import { loadIndex, type LibraryItem } from '../library/index';
 import type { Db } from '../storage/db';
 import type { Brief, Fiche, Statut } from '../types';
@@ -30,7 +30,7 @@ function rankCourseItems(items: LibraryItem[], brief: Brief): LibraryItem[] {
 
 /** Lit dans Fiches la charte, les fiches exemples (même matière) et les sections de cours utiles au brief. */
 export async function loadSources(
-  repo: Pick<GithubRepo, 'readFile' | 'listTree'>, db: Db, brief: Brief,
+  repo: Pick<CorpusRepoLike, 'readFile' | 'listTree'>, db: Db, brief: Brief,
 ): Promise<{ charte: string; examples: Fiche[]; sections: string[] }> {
   const items = await loadIndex(repo, db);
   let charte = '';

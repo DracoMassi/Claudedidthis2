@@ -473,6 +473,7 @@ export async function buildCoursPdfPages(
       matiere: o.matiere,
       hidePageMarkers: true,
       wikipediaLinks: false,
+      interactiveFigures: false,
       maskForPrint,
     });
     await ensureFontsReady();
@@ -591,6 +592,7 @@ export function printCours(
     matiere: o.matiere,
     hidePageMarkers: true,
     wikipediaLinks: false,
+    interactiveFigures: false,
     maskForPrint,
   });
 

@@ -8,6 +8,7 @@ const FUNCS: Record<string, (x: number) => number> = {
   sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh, exp: Math.exp, ln: Math.log, log: Math.log10, sqrt: Math.sqrt, abs: Math.abs,
 };
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E };
+export const RESERVED_GRAPH_NAMES: ReadonlySet<string> = new Set(['x', ...Object.keys(CONSTS), ...Object.keys(FUNCS)]);
 export const MAX_EXPR = 80;
 
 type Node = (x: number) => number;
@@ -28,11 +29,12 @@ function tokenize(src: string): Tok[] {
   return out;
 }
 
-/** Compile `2*x^2-1`, `sin(x)/x`, `exp(-x^2)`… en fonction JavaScript. Multiplication explicite obligatoire. */
-export function compile(src: string): Node {
+/** Compile `2*x^2-1`, `sin(x)/x`, `exp(-a*x^2)`… en fonction JavaScript. Multiplication explicite obligatoire. */
+export function compile(src: string, params?: Record<string, number>): Node {
   if (typeof src !== 'string' || !src.trim()) throw new ExprError('expression vide');
   if (src.length > MAX_EXPR) throw new ExprError(`expression trop longue (${MAX_EXPR} caractères au plus)`);
   const toks = tokenize(src);
+  const paramNames = params ? Object.keys(params).filter((k) => !RESERVED_GRAPH_NAMES.has(k)) : [];
   let p = 0;
   const peek = () => toks[p];
   const isOp = (v: string) => peek()?.t === 'op' && peek().v === v;
@@ -85,7 +87,12 @@ export function compile(src: string): Node {
         p++;
         return (x) => f(a(x));
       }
-      return fail(`« ${t.v} » inconnu (variable : x ; fonctions : ${Object.keys(FUNCS).join(', ')})`);
+      if (params && Object.prototype.hasOwnProperty.call(params, t.v)) {
+        const name = t.v;
+        return () => params[name];
+      }
+      const varsHint = paramNames.length ? `x, ${paramNames.join(', ')}` : 'x';
+      return fail(`« ${t.v} » inconnu (variable : ${varsHint} ; fonctions : ${Object.keys(FUNCS).join(', ')})`);
     }
     if (t.v === '(') {
       const a = expr();
