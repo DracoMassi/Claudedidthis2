@@ -23,7 +23,7 @@ import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
 import { refFromFiche, type Ref } from '../lib/generate/refs';
-import { filterItems, itemDisplayTitle, loadIndex, setExemple, type LibraryItem } from '../lib/library/index';
+import { itemDisplayTitle, loadIndex, setExemple, type LibraryItem } from '../lib/library/index';
 import { reclassifyFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import { validateFiche } from '../lib/schema/validate';
@@ -70,6 +70,8 @@ import { messageFor } from './messages';
 import { StatusBadge } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useFicheStyle } from './useFicheStyle';
+import { deleteLibraryItemWithSidecar, filterAndSortLibraryItems, type LibrarySortBy } from './library/libraryUtils';
+import { useLibrarySelection } from './library/useLibrarySelection';
 
 const libraryMessage = (e: unknown): string => messageFor(e, { offline: typeof navigator !== 'undefined' && !navigator.onLine });
 
@@ -95,11 +97,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   const [matiere, setMatiere] = useState('');
   const [kindFilter, setKindFilter] = useState<'' | 'fiche' | 'cours'>('');
   const [statutFilter, setStatutFilter] = useState<'' | Statut>('');
-  const [sortBy, setSortBy] = useState<'titre' | 'matiere' | 'type' | 'statut'>('titre');
-  const [selectMode, setSelectMode] = useState(false);
-  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  const [sortBy, setSortBy] = useState<LibrarySortBy>('titre');
   const [text, setText] = useState('');
   const [sel, setSel] = useState<LibraryItem | null>(null);
   const [fiche, setFiche] = useState<Fiche | null>(null);
@@ -162,56 +160,19 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openDocPath, items]);
 
-  const shown = useMemo(() => {
-    const filtered = filterItems(items, {
-      matiere: matiere || undefined,
-      kind: kindFilter || undefined,
-      statut: statutFilter || undefined,
-      text,
-    });
-    const sorted = [...filtered];
-    sorted.sort((a, b) => {
-      if (sortBy === 'matiere') {
-        const cmp = a.matiere.localeCompare(b.matiere, 'fr');
-        if (cmp !== 0) return cmp;
-      } else if (sortBy === 'type') {
-        const cmp = a.kind.localeCompare(b.kind, 'fr');
-        if (cmp !== 0) return cmp;
-      } else if (sortBy === 'statut') {
-        const rank = (s?: Statut) => (s === 'a_verifier' ? 0 : s === 'verifie' ? 1 : 2);
-        const cmp = rank(a.statut) - rank(b.statut);
-        if (cmp !== 0) return cmp;
-      }
-      return itemDisplayTitle(a).localeCompare(itemDisplayTitle(b), 'fr');
-    });
-    return sorted;
-  }, [items, matiere, kindFilter, statutFilter, text, sortBy]);
+  const shown = useMemo(
+    () =>
+      filterAndSortLibraryItems(items, {
+        matiere: matiere || undefined,
+        kind: kindFilter || undefined,
+        statut: statutFilter || undefined,
+        text,
+        sortBy,
+      }),
+    [items, matiere, kindFilter, statutFilter, text, sortBy],
+  );
   const matieres = useMemo(() => [...new Set(items.map((i) => i.matiere))], [items]);
   const hasFilters = !!(text.trim() || matiere || kindFilter || statutFilter);
-  const selectedSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
-  const selectedItems = useMemo(() => items.filter((i) => selectedSet.has(i.path)), [items, selectedSet]);
-  const allShownSelected = shown.length > 0 && shown.every((i) => selectedSet.has(i.path));
-
-  useEffect(() => {
-    setSelectedPaths((prev) => {
-      const valid = new Set(items.map((i) => i.path));
-      const next = prev.filter((p) => valid.has(p));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [items]);
-
-  useEffect(() => {
-    if (!selectMode) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setConfirmBulkDelete(false);
-        setSelectMode(false);
-        setSelectedPaths([]);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selectMode]);
 
   const coursToc = useMemo(() => (cours ? extractCoursToc(cours) : []), [cours]);
   const coursMeta = useMemo(
@@ -228,6 +189,33 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     setConfirmDelete(false);
     setReclassOpen(false);
   }, []);
+
+  const {
+    selectMode,
+    setSelectMode,
+    selectedSet,
+    selectedItems,
+    allShownSelected,
+    confirmBulkDelete,
+    setConfirmBulkDelete,
+    bulkBusy,
+    toggleSelectPath,
+    toggleSelectAllShown,
+    exitSelectMode,
+    bulkDownloadSelected,
+    bulkDeleteSelected,
+  } = useLibrarySelection({
+    corpus,
+    items,
+    shown,
+    activePath: sel?.path ?? null,
+    closeSelection,
+    reloadIndex,
+    onItemDeleted,
+    setMsg,
+    setDriveOk,
+    formatError: libraryMessage,
+  });
 
   useEffect(() => {
     if (!resetSignal) return;
@@ -550,19 +538,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
       const deletedPath = sel.path;
       const deletedKind = sel.kind;
       const deletedLabel = selectedTitle;
-      const sha = itemSha ?? coursSha;
-      await corpus.deleteFile(deletedPath, {
-        message: `Suppression ${deletedKind === 'cours' ? 'cours' : 'fiche'} : ${deletedLabel}`,
-        ...(sha ? { sha } : {}),
-      });
-      if (sel.json) {
-        try {
-          const j = await corpus.readFile(sel.json);
-          await corpus.deleteFile(sel.json, { message: `Suppression sidecar : ${deletedLabel}`, sha: j.sha });
-        } catch {
-          await corpus.deleteLocalFile(sel.json);
-        }
-      }
+      await deleteLibraryItemWithSidecar(corpus, sel, itemSha ?? coursSha, deletedLabel);
       closeSelection();
       setDriveOk(`${deletedKind === 'cours' ? 'Cours supprimé' : 'Fiche supprimée'} : ${deletedLabel}.`);
       onItemDeleted?.(deletedPath);
@@ -571,103 +547,6 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
       setMsg(libraryMessage(e));
     } finally {
       setDeleteBusy(false);
-    }
-  };
-
-  const toggleSelectPath = (path: string) => {
-    setConfirmBulkDelete(false);
-    setSelectedPaths((prev) => (prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]));
-  };
-
-  const toggleSelectAllShown = () => {
-    setConfirmBulkDelete(false);
-    if (allShownSelected) {
-      const shownSet = new Set(shown.map((i) => i.path));
-      setSelectedPaths((prev) => prev.filter((p) => !shownSet.has(p)));
-    } else {
-      const next = new Set(selectedPaths);
-      for (const i of shown) next.add(i.path);
-      setSelectedPaths([...next]);
-    }
-  };
-
-  const exitSelectMode = () => {
-    setConfirmBulkDelete(false);
-    setSelectMode(false);
-    setSelectedPaths([]);
-  };
-
-  const bulkDownloadSelected = async () => {
-    if (!corpus || selectedItems.length === 0) return;
-    setBulkBusy(true);
-    setMsg('');
-    setDriveOk('');
-    try {
-      let count = 0;
-      for (const item of selectedItems) {
-        const { content } = await corpus.readFile(item.path);
-        const isCours = item.kind === 'cours';
-        const mime = isCours ? 'text/markdown;charset=utf-8' : 'application/json';
-        const name = isCours ? `${item.slug}.md` : `${item.slug}.fiche.json`;
-        const url = URL.createObjectURL(new Blob([content], { type: mime }));
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-        count += 1;
-        if (selectedItems.length > 1) {
-          await new Promise((r) => setTimeout(r, 90));
-        }
-      }
-      setDriveOk(`${count} fichier${count > 1 ? 's' : ''} téléchargé${count > 1 ? 's' : ''}.`);
-    } catch (e) {
-      setMsg(libraryMessage(e));
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const bulkDeleteSelected = async () => {
-    if (!corpus || selectedItems.length === 0) return;
-    setBulkBusy(true);
-    setMsg('');
-    setDriveOk('');
-    try {
-      let deleted = 0;
-      const toDelete = [...selectedItems];
-      for (const item of toDelete) {
-        const label = itemDisplayTitle(item);
-        let sha: string | undefined;
-        try {
-          const r = await corpus.readFile(item.path);
-          sha = r.sha;
-        } catch {
-          sha = undefined;
-        }
-        await corpus.deleteFile(item.path, {
-          message: `Suppression ${item.kind === 'cours' ? 'cours' : 'fiche'} : ${label}`,
-          ...(sha ? { sha } : {}),
-        });
-        if (item.json) {
-          try {
-            const j = await corpus.readFile(item.json);
-            await corpus.deleteFile(item.json, { message: `Suppression sidecar : ${label}`, sha: j.sha });
-          } catch {
-            await corpus.deleteLocalFile(item.json);
-          }
-        }
-        if (sel?.path === item.path) closeSelection();
-        onItemDeleted?.(item.path);
-        deleted += 1;
-      }
-      exitSelectMode();
-      setDriveOk(`${deleted} document${deleted > 1 ? 's' : ''} supprimé${deleted > 1 ? 's' : ''}.`);
-      reloadIndex();
-    } catch (e) {
-      setMsg(libraryMessage(e));
-    } finally {
-      setBulkBusy(false);
     }
   };
 

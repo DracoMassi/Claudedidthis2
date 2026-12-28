@@ -56,19 +56,19 @@ type SettingsGroup = 'all' | 'compte' | 'modele' | 'apparence' | 'avance';
 
 const SETTINGS_GROUP_OPTIONS = [
   { value: 'all', label: 'Tout' },
-  { value: 'compte', label: 'Clés & Google' },
+  { value: 'compte', label: 'Compte' },
   { value: 'modele', label: 'Modèle' },
-  { value: 'apparence', label: 'Apparence & PDF' },
+  { value: 'apparence', label: 'Apparence' },
   { value: 'avance', label: 'Avancé' },
 ] as const;
 
 const FILIERE_OPTIONS = ['MPSI', 'MP', 'PCSI', 'PC', 'PSI', 'Autre'] as const;
 
 const PDF_STYLE_OPTIONS = [
-  { value: 'auto', label: 'Auto selon matière' },
-  { value: 'serif', label: 'Classique serif' },
-  { value: 'sans', label: 'Net sans-serif' },
-  { value: 'hybride', label: 'Hybride sobre' },
+  { value: 'auto', label: 'Auto' },
+  { value: 'serif', label: 'Serif' },
+  { value: 'sans', label: 'Sans-serif' },
+  { value: 'hybride', label: 'Hybride' },
 ] as const;
 
 export default function Settings({ db: propDb, account }: { db?: Db | null; account?: AccountState } = {}) {
@@ -543,6 +543,19 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
               hint="Vérifie l’espace utilisé par chaque couche IndexedDB et purge-la séparément sans jamais supprimer tes fiches ni tes cours."
             >
               <CacheDiagnosticPanel db={propDb} />
+            </Section>
+
+            <Section
+              title="Confidentialité & données"
+              hint="Résumé transparent du stockage local et des services externes optionnels (détails complets dans PRIVACY.md)."
+            >
+              <p className="hint" style={{ margin: 0, lineHeight: 1.55 }}>
+                Tes fiches, cours, flashcards et réglages restent stockés localement dans ton navigateur (IndexedDB et
+                <code> localStorage</code>). Aucun traqueur ni publicité. Les échanges externes n’ont lieu qu’à ta
+                demande : appels Gemini avec ta propre clé (jamais sauvegardée sur Drive), synchronisation Firebase
+                isolée sous ton compte (<code>/users/&#123;uid&#125;/</code>) si tu te connectes, et sauvegardes ou
+                polices Google Drive sur action explicite.
+              </p>
             </Section>
           </div>
         </details>

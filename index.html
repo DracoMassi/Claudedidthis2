@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; font-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' https://gen-lang-client-0745402665.firebaseapp.com https://accounts.google.com; connect-src 'self' data: blob: https://api.github.com https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com https://firestore.googleapis.com wss://firestore.googleapis.com https://firebaseinstallations.googleapis.com" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; font-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' https://gen-lang-client-0745402665.firebaseapp.com https://accounts.google.com; connect-src 'self' data: blob: https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com https://firestore.googleapis.com wss://firestore.googleapis.com https://firebaseinstallations.googleapis.com" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -11,10 +11,37 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <meta name="theme-color" content="#DD0033" />
-    <meta name="description" content="Fiches de révision, cours Markdown et flashcards Anki hors ligne sur tous tes appareils." />
-    <meta property="og:title" content="Séquentia" />
-    <meta property="og:description" content="Fiches de révision, cours Markdown et flashcards Anki hors ligne." />
-    <title>Séquentia</title>
+    <meta name="description" content="Révise efficacement en CPGE (MPSI, PCSI, MP, PSI) : fiches structurées, cours Markdown/LaTeX, graphes animés, flashcards Anki et export PDF A4 hors ligne." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Séquentia" />
+    <meta property="og:title" content="Séquentia – Fiches, cours Markdown &amp; flashcards CPGE" />
+    <meta property="og:description" content="Révise efficacement en CPGE (MPSI, PCSI, MP, PSI) : fiches structurées, cours Markdown/LaTeX, graphes animés, flashcards Anki et export PDF A4 hors ligne." />
+    <meta property="og:image" content="./og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="675" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Séquentia – Fiches, cours Markdown &amp; flashcards CPGE" />
+    <meta name="twitter:description" content="Fiches structurées, cours Markdown/LaTeX, graphes animés, flashcards Anki et export PDF A4 hors ligne pour CPGE." />
+    <meta name="twitter:image" content="./og-image.jpg" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Séquentia",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "All",
+        "inLanguage": "fr",
+        "description": "Fiches de révision, cours Markdown/LaTeX, graphes interactifs animés, flashcards Anki et export PDF A4 hors ligne pour CPGE.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EUR"
+        }
+      }
+    </script>
+    <title>Séquentia – Fiches, cours Markdown &amp; flashcards CPGE</title>
   </head>
   <body>
     <div id="root">
@@ -22,7 +49,7 @@
         <a href="#accueil" aria-label="Séquentia, retour en haut">Séquentia</a>
         <nav aria-label="Navigation principale">
           <a href="#generer">Générer</a>
-          <a href="#relire">Relire</a>
+          <a href="#flashcards">Flashcards</a>
           <a href="#bibliotheque">Bibliothèque</a>
           <a href="#kholles">Khôlles et TD</a>
           <a href="#cours">Cours</a>

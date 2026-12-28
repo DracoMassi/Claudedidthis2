@@ -991,7 +991,7 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     expect(host.textContent).toContain('Partager l’application à un ami');
     expect(host.textContent).toContain('Mise en page des PDF de cours');
     const serifRadio = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('Classique serif'),
+      b.textContent?.trim() === 'Serif',
     )!;
     expect(serifRadio).toBeTruthy();
     await act(async () => {

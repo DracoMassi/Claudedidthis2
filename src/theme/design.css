@@ -198,10 +198,15 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   .notice > button,
   .notice > :nth-child(3) { grid-column: 1 / -1; width: 100%; }
   .notice > :nth-child(3) > button { flex: 1 1 auto; }
-  .actionbar { padding: 12px; }
-  .actionbar .btns, .actionbar .btns > *, .actionbar .btns button { width: 100%; }
+  .actionbar { padding: 10px; gap: 8px; }
+  .actionbar .btns { width: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+  .actionbar .btns > *, .actionbar .btns button { flex: 1 1 auto; min-height: 40px; }
+  .btn { min-height: 36px; padding: 0 12px; font-size: 13.5px; }
+  .btn-lg { min-height: 42px; padding: 0 18px; font-size: 15px; }
+  .toolbar { gap: 6px; margin-bottom: 12px; }
+  .segmented button { min-height: 30px; padding: 0 11px; font-size: 12.5px; }
   .rowcard .acts button { flex: 1 1 auto; }
-  .app .card { padding: 16px; }
+  .app .card { padding: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) { .screen { animation: none; } .stepper span[data-s="now"] { animation: none; } }

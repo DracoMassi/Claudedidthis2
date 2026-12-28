@@ -7,17 +7,14 @@ import {
   withCurrentOption,
 } from '../lib/classification';
 import { printCours } from '../lib/export/coursPdf';
-import { analyzePdfPages, filterPdfPages, mergePdfs, splitPdf, type Lot } from '../lib/cours/chunk';
-import { checkMarkdown, parseCoursMd, type CoursMeta } from '../lib/cours/checks';
+import type { Lot } from '../lib/cours/chunk';
+import { checkMarkdown } from '../lib/cours/checks';
 import { estimateCoursImport, formatImportEstimate } from '../lib/cours/estimate';
 import { extractFigureContext, findFigureOriginalInMarkdown, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
 import { parseDataUrlBytes, runUniversalFigurePipeline, type PipelineDiscipline } from '../lib/cours/figureQuality';
-import { fetchRssPdfAsFile, type RssItem } from '../lib/cours/kholle';
-import { computeLotCacheKey, getCachedLotMarkdown, setCachedLotMarkdown } from '../lib/cours/lotCache';
 import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { extractCoursTitle, extractCoursToc, mergePdfScanPageBreaks, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
-import { ImportQueue, type LotInfo } from '../lib/cours/queue';
-import { transcribeLot, transcribeRobust, transcriptionContextSignature } from '../lib/cours/transcribe';
+import type { LotInfo } from '../lib/cours/queue';
 import { captureCoursRenderSnapshot } from '../lib/cours/renderSnapshot';
 import {
   auditAndRepairFinalCours,
@@ -29,14 +26,12 @@ import {
 } from '../lib/cours/repair';
 import { enrichCoursWikipediaWithGemini, isWikipediaFriendlyMatiere } from '../lib/cours/wikipedia';
 import { saveCours } from '../lib/cours/save';
-import { verifyLot } from '../lib/cours/verify';
 import { ConflictError } from '../lib/errors';
 import { getProgrammeLabel, isProgramNiveau } from '../lib/generate/programmes';
 import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask } from '../lib/gemini/router';
 import { dismissJob } from '../lib/jobs/store';
-import { slugify } from '../lib/slug';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Problem } from '../lib/types';
@@ -62,107 +57,26 @@ import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
 import SlidingGroup from './SlidingGroup';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
-import { cancelAuto, rerunCoursLot, resumeNow, startCoursRun } from './runCours';
+import { cancelAuto, resumeNow } from './runCours';
 import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useJob } from './useJobs';
+import {
+  captureSourcePageForGemini,
+  EDITOR_LAYOUT_OPTIONS,
+  MORE_INSERTS,
+  PRIMARY_INSERTS,
+  renderPdfPage,
+  RIGHT_PANE_OPTIONS,
+  type CoursEditSeed,
+  type CoursMetaDraft,
+  type CoursView,
+} from './cours/coursHelpers';
+import { useImportPipeline } from './cours/useImportPipeline';
 
-type Meta = Omit<CoursMeta, 'statut'>;
-export type CoursEditSeed = { path: string; sha?: string; meta: Meta; md: string; appendPrompt?: boolean };
-type View = { id: string | null; originalPath?: string; baseSha?: string; meta: Meta; md: string };
-type Row = { id: string; done: number; total: number; lots: LotInfo[]; meta?: Meta };
-
-const EDITOR_LAYOUT_OPTIONS = [
-  { value: 'split', label: 'Édition + Aperçu' },
-  { value: 'edit', label: 'Édition seule' },
-  { value: 'preview', label: 'Lecture seule' },
-] as const;
-
-const RIGHT_PANE_OPTIONS = [
-  { value: 'rendu', label: 'Rendu' },
-  { value: 'source', label: 'Source' },
-] as const;
-
-const PRIMARY_INSERTS: { label: string; snippet: string }[] = [
-  { label: 'Théorème', snippet: '\n> **Théorème (Nom).** Soit $...$ alors $...$.\n' },
-  { label: 'Définition', snippet: '\n> **Définition (Terme).** On appelle ... tout ...\n' },
-  { label: 'Méthode', snippet: '\n> **Méthode.** Pour montrer que ..., procéder ainsi :\n> 1. ...\n> 2. ...\n' },
-  {
-    label: 'Schéma circuit',
-    snippet:
-      '\n```circuit\n{\n  "legende": "Filtre RC passe-bas",\n  "entree": "uₑ(t)",\n  "sortie": "uₛ(t)",\n  "composants": [\n    { "type": "R", "position": "serie", "label": "R" },\n    { "type": "C", "position": "parallele", "label": "C" }\n  ]\n}\n```\n',
-  },
-];
-
-const MORE_INSERTS: { label: string; snippet: string }[] = [
-  { label: 'Propriété', snippet: '\n> **Propriété.** ...\n' },
-  { label: 'Exemple', snippet: '\n> **Exemple.** ...\n' },
-  { label: 'Piège', snippet: '\n> **Piège.** Attention à ne pas confondre ...\n' },
-  { label: 'Formule $$', snippet: '\n$$\n\\begin{aligned}\n  ...\n\\end{aligned}\n$$\n' },
-  {
-    label: 'Graphe',
-    snippet:
-      '\n```graphe\n{\n  "legende": "Courbe de f(x)",\n  "axes": { "x": { "min": -3, "max": 3, "label": "x" }, "y": { "min": -1, "max": 5, "label": "y" }, "grille": true },\n  "courbes": [{ "expr": "x^2", "label": "x²", "style": "plein" }]\n}\n```\n',
-  },
-  {
-    label: 'Graphe animé',
-    snippet:
-      '\n```graphe\n{\n  "legende": "Oscillateur harmonique amorti",\n  "axes": { "x": { "min": 0, "max": 10, "label": "t" }, "y": { "min": -1.2, "max": 1.2, "label": "u(t)" }, "grille": true },\n  "parametres": [\n    { "nom": "Q", "label": "Q", "min": 0.3, "max": 5, "pas": 0.1, "valeur": 1.2 },\n    { "nom": "w", "label": "ω₀", "min": 1, "max": 4, "pas": 0.1, "valeur": 2 }\n  ],\n  "courbes": [\n    { "expr": "exp(-w*x/(2*Q))*cos(w*x)", "label": "u(t)", "style": "plein" },\n    { "expr": "exp(-w*x/(2*Q))", "style": "tirets" },\n    { "expr": "-exp(-w*x/(2*Q))", "style": "tirets" }\n  ]\n}\n```\n',
-  },
-  { label: 'Tableau', snippet: '\n| Hypothèse | Résultat | Condition |\n| --- | --- | --- |\n| ... | ... | ... |\n' },
-];
-
-async function renderPdfPage(canvas: HTMLCanvasElement, data: Uint8Array, pageNumber: number): Promise<void> {
-  const { loadPdfJs } = await import('../lib/pdfjs');
-  const pdfjs = await loadPdfJs();
-  const loadingTask = pdfjs.getDocument({ data: data.slice() });
-  const doc = await loadingTask.promise;
-  try {
-    const page = await doc.getPage(pageNumber);
-    const viewport = page.getViewport({ scale: 1.3 });
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    await page.render({ canvas, canvasContext: canvas.getContext('2d') as CanvasRenderingContext2D, viewport }).promise;
-  } finally {
-    await loadingTask.destroy();
-  }
-}
-
-async function captureSourcePageForGemini(
-  lots: Lot[],
-  pageNumber: number,
-): Promise<{ mime: string; data: Uint8Array } | undefined> {
-  const lot = lots.find((l) => pageNumber >= l.fromPage && pageNumber <= l.toPage);
-  if (!lot) return undefined;
-  if (lot.mime?.startsWith('image/')) {
-    return { mime: lot.mime, data: lot.data };
-  }
-  try {
-    const { loadPdfJs } = await import('../lib/pdfjs');
-    const pdfjs = await loadPdfJs();
-    const loadingTask = pdfjs.getDocument({ data: lot.data.slice() });
-    const doc = await loadingTask.promise;
-    try {
-      const pdfPage = await doc.getPage(pageNumber - lot.fromPage + 1);
-      const viewport = pdfPage.getViewport({ scale: 1.4 });
-      const c = document.createElement('canvas');
-      c.width = Math.round(viewport.width);
-      c.height = Math.round(viewport.height);
-      const ctx = c.getContext('2d');
-      if (!ctx) return undefined;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, c.width, c.height);
-      await pdfPage.render({ canvas: c, canvasContext: ctx, viewport }).promise;
-      const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.84));
-      if (!blob) return undefined;
-      return { mime: 'image/jpeg', data: new Uint8Array(await blob.arrayBuffer()) };
-    } finally {
-      await loadingTask.destroy();
-    }
-  } catch {
-    return undefined;
-  }
-}
+export type { CoursEditSeed };
+type Meta = CoursMetaDraft;
+type View = CoursView;
 
 export default function Cours({
   db,
@@ -179,7 +93,6 @@ export default function Cours({
 }) {
   const corpus = useCorpus(db);
   const [meta, setMeta] = useState<Meta>(() => ({ ...loadLastClassification(), chapitre: '', source: '' }));
-  const [rows, setRows] = useState<Row[]>([]);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [repairBusy, setRepairBusy] = useState(false);
@@ -193,26 +106,19 @@ export default function Cours({
   const [auditNote, setAuditNote] = useState<string | undefined>(undefined);
   const [auditBusy, setAuditBusy] = useState(false);
   const [illisibleCursor, setIllisibleCursor] = useState(0);
-  const [autoAuditFinal, setAutoAuditFinal] = useState(true);
-  const [mergeMultiPdfs, setMergeMultiPdfs] = useState(true);
-  const [presortBlankPages, setPresortBlankPages] = useState(true);
-  const [remainingDayQuota, setRemainingDayQuota] = useState<number | undefined>(undefined);
   const [pasted, setPasted] = useState('');
   const [view, setView] = useState<View | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [lots, setLots] = useState<Lot[]>([]);
   const [page, setPage] = useState(1);
   const [conflict, setConflict] = useState<'a_verifier' | 'verifie' | null>(null);
-  const [used, setUsed] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const modalPreview = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
-  const appendInputRef = useRef<HTMLInputElement>(null);
   const rawMdForPagesRef = useRef<string>('');
   const lastPreviewDocKeyRef = useRef<string>('');
   const skipNextPreviewDebounceRef = useRef<boolean>(false);
-  const [appendBusy, setAppendBusy] = useState(false);
   const [imgUrl, setImgUrl] = useState('');
   const [showDrive, setShowDrive] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
@@ -254,22 +160,48 @@ export default function Cours({
   const runningId = jobBusy ? (job?.ref ?? null) : null;
   const finished = job && (job.state === 'done' || job.state === 'error') && !job.dismissed ? job : null;
 
-  const queue = useCallback((t?: (l: Lot) => Promise<string>) => new ImportQueue(db as Db, t ?? (async () => ''), (lot, md) => verifyLot(lot, md)), [db]);
-
-  const refresh = useCallback(async () => {
-    if (!db) return;
-    const q = queue();
-    const out: Row[] = [];
-    for (const id of await q.ids()) out.push({ id, ...(await q.progress(id)), lots: await q.lotInfos(id), meta: (await db.get(`import-meta:${id}`)) as Meta | undefined });
-    setRows(out);
-    onQueueChange?.();
-    const s = getSettings();
-    const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
-    setUsed(`${u.day}/${u.limit}`);
-    setRemainingDayQuota(Math.max(0, u.limit - u.day));
-  }, [db, queue, onQueueChange]);
-  // Les lots changent à chaque étape : on relit la liste quand la tâche avance ou change d'état (pas à chaque message).
-  useEffect(() => { void refresh(); }, [refresh, job?.step, job?.state]);
+  const {
+    rows,
+    used,
+    setUsed,
+    remainingDayQuota,
+    autoAuditFinal,
+    setAutoAuditFinal,
+    mergeMultiPdfs,
+    setMergeMultiPdfs,
+    presortBlankPages,
+    setPresortBlankPages,
+    appendBusy,
+    appendInputRef,
+    queue,
+    refresh,
+    onFiles,
+    appendPagesToOpenCours,
+    run,
+    rerunLot,
+    useRssInCours,
+    useManyRssInCours,
+  } = useImportPipeline({
+    db,
+    meta,
+    setMeta,
+    view,
+    setView,
+    lots,
+    setLots,
+    setProblems,
+    setUndoMd,
+    setIllisibleCursor,
+    setRightPane,
+    setPasted,
+    setBusy,
+    setMsg,
+    rawMdForPagesRef,
+    resolveProgramContext: programCtrl.resolveContext,
+    jobStep: job?.step,
+    jobState: job?.state,
+    onQueueChange,
+  });
 
   useEffect(() => {
     if (!initialEdit) return;
@@ -296,339 +228,7 @@ export default function Cours({
     onEditConsumed?.();
   }, [initialEdit, onEditConsumed]);
 
-  const appendPagesToOpenCours = async (files: FileList | File[] | null) => {
-    if (!files?.length || !view || !db) return;
-    const arr = [...files];
-    const pdfs = arr.filter((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
-    const images = arr.filter((f) => f.type.startsWith('image/'));
-    const texts = arr.filter((f) => /\.(md|tex|txt)$/i.test(f.name));
-    if (!pdfs.length && !images.length && !texts.length) {
-      setMsg('Choisis un PDF, une ou plusieurs photos, ou un fichier .md / .tex / .txt.');
-      return;
-    }
 
-    const s = getSettings();
-    const needsOcr = pdfs.length > 0 || images.length > 0;
-    if (needsOcr && !s.geminiKey) {
-      setMsg('Ajoute ta clé Gemini dans Réglages pour transcrire les pages scannées.');
-      return;
-    }
-
-    setAppendBusy(true);
-    setMsg('Préparation des nouvelles pages…');
-    try {
-      const appendedParts: string[] = [];
-      const newLots: Lot[] = [];
-      let addedPagesCount = 0;
-
-      // 1. Fichiers texte / Markdown ajoutés directement (0 token)
-      for (const f of texts) {
-        const raw = (await f.text()).trim();
-        if (!raw) continue;
-        const parsed = parseCoursMd(raw, { matiere: view.meta.matiere, niveau: view.meta.niveau, chapitre: view.meta.chapitre });
-        appendedParts.push(parsed.body.trim());
-      }
-
-      // 2. PDF(s) et photos transcrits puis ajoutés à la suite
-      if (needsOcr) {
-        const presort = async (input: ArrayBuffer): Promise<ArrayBuffer> => {
-          if (!presortBlankPages) return input;
-          try {
-            const report = await analyzePdfPages(input);
-            if (report.skippedBlankPages.length > 0 && report.keptPages.length > 0) {
-              const filtered = await filterPdfPages(input, report.keptPages);
-              return filtered.data;
-            }
-          } catch {
-            // Garde le PDF intact si l'analyse échoue
-          }
-          return input;
-        };
-
-        const existingMaxPage = lots.reduce((m, l) => Math.max(m, l.toPage), 0);
-        const rawLots: Lot[] = [];
-
-        if (pdfs.length > 1) {
-          const buffers: ArrayBuffer[] = [];
-          for (const f of pdfs) buffers.push(await f.arrayBuffer());
-          const merged = await presort(await mergePdfs(buffers));
-          buffers.length = 0;
-          const split = await splitPdf(merged, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
-          rawLots.push(...split);
-        } else {
-          for (const f of pdfs) {
-            const buf = await presort(await f.arrayBuffer());
-            const split = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
-            rawLots.push(...split);
-          }
-        }
-
-        for (const img of images) {
-          const offset = rawLots.reduce((m, l) => Math.max(m, l.toPage), 0);
-          rawLots.push({
-            index: rawLots.length,
-            fromPage: offset + 1,
-            toPage: offset + 1,
-            data: new Uint8Array(await img.arrayBuffer()),
-            mime: img.type,
-          });
-        }
-
-        const ctx = await programCtrl.resolveContext();
-        const context = {
-          programme: ctx.programme,
-          referenceLabels: ctx.referenceLabels,
-          referenceSnippets: ctx.referenceSnippets,
-          referenceFiles: ctx.referenceFiles,
-          compareMode: ctx.compareMode,
-        };
-        const sig = await transcriptionContextSignature(context);
-        const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
-        const route = resolveModelsForTask('ocr_scan', getSettings());
-        const cfg: RobustCfg = {
-          key: s.geminiKey,
-          models: route.models,
-          budget,
-          task: route.task,
-          taskLabel: route.taskLabel,
-          reason: route.reason,
-          onEvent: (e) => setMsg(`Ajout de pages · ${e.message}`),
-        };
-
-        for (let i = 0; i < rawLots.length; i++) {
-          const lot: Lot = {
-            ...rawLots[i],
-            index: lots.length + i,
-            fromPage: existingMaxPage + rawLots[i].fromPage,
-            toPage: existingMaxPage + rawLots[i].toPage,
-          };
-          setMsg(`Ajout des pages : lot ${i + 1}/${rawLots.length} (p. ${lot.fromPage}${lot.toPage > lot.fromPage ? `–${lot.toPage}` : ''})…`);
-          const cacheKey = await computeLotCacheKey(lot, sig);
-          const cached = await getCachedLotMarkdown(db, cacheKey);
-          let md = cached ?? '';
-          if (!md) {
-            md = await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
-            if (md.trim()) await setCachedLotMarkdown(db, cacheKey, md);
-          }
-          if (md.trim()) {
-            appendedParts.push(md.trim());
-            addedPagesCount += lot.toPage - lot.fromPage + 1;
-          }
-          newLots.push(lot);
-        }
-      }
-
-      if (!appendedParts.length) {
-        setMsg('Aucun nouveau contenu détecté dans les fichiers sélectionnés.');
-        return;
-      }
-
-      const rawAdded = appendedParts.join('\n\n');
-      const cleanedAdded = deduplicateCoursMarkdown(
-        quickCleanCoursMarkdown(mergePdfScanPageBreaks(rawAdded), view.meta.chapitre || 'Cours'),
-      ).md.trim();
-
-      if (!cleanedAdded) {
-        setMsg('Aucun texte exploitable extrait de ces pages.');
-        return;
-      }
-
-      const prevMd = view.md;
-      rawMdForPagesRef.current = `${rawMdForPagesRef.current || prevMd}\n\n${rawAdded}`.trim();
-      const nextMd = `${prevMd.trimEnd()}\n\n${cleanedAdded}\n`;
-      setUndoMd(prevMd);
-      setView((prev) => (prev ? { ...prev, md: nextMd } : prev));
-      if (newLots.length) setLots((prev) => [...prev, ...newLots]);
-      setProblems(checkMarkdown(nextMd, { matiere: view.meta.matiere, niveau: view.meta.niveau }));
-      setRightPane('rendu');
-      const label = addedPagesCount > 0
-        ? `${addedPagesCount} page${addedPagesCount > 1 ? 's' : ''} ajoutée${addedPagesCount > 1 ? 's' : ''}`
-        : `${texts.length} fichier${texts.length > 1 ? 's' : ''} ajouté${texts.length > 1 ? 's' : ''}`;
-      setMsg(`${label} à la fin du cours — pense à cliquer sur « Enregistrer » pour sauvegarder.`);
-    } catch (e) {
-      setMsg(messageFor(e));
-    } finally {
-      setAppendBusy(false);
-      if (appendInputRef.current) appendInputRef.current.value = '';
-    }
-  };
-
-  const onFiles = async (files: FileList | File[] | null) => {
-    if (!files?.length || !db) return;
-    const s = getSettings();
-    setBusy(true); setMsg('');
-    try {
-      const arr = [...files];
-      const q = queue();
-      const images = arr.filter((f) => f.type.startsWith('image/'));
-      const pdfs = arr.filter((x) => x.type === 'application/pdf' || x.name.toLowerCase().endsWith('.pdf'));
-      const presortNotes: string[] = [];
-      const maybePresort = async (input: ArrayBuffer): Promise<ArrayBuffer> => {
-        if (!presortBlankPages) return input;
-        try {
-          const report = await analyzePdfPages(input);
-          if (report.summaryPages.length > 0) {
-            presortNotes.push(`sommaire détecté p. ${report.summaryPages.join(', ')}`);
-          }
-          if (report.skippedBlankPages.length > 0) {
-            const filtered = await filterPdfPages(input, report.keptPages);
-            if (filtered.droppedCount > 0) {
-              presortNotes.push(
-                `${filtered.droppedCount} page${filtered.droppedCount > 1 ? 's' : ''} blanche${filtered.droppedCount > 1 ? 's' : ''} écartée${filtered.droppedCount > 1 ? 's' : ''} (p. ${report.skippedBlankPages.join(', ')})`,
-              );
-            }
-            return filtered.data;
-          }
-        } catch {
-          // En cas d'erreur d'analyse locale, on garde le PDF intact.
-        }
-        return input;
-      };
-      if (pdfs.length > 1 && mergeMultiPdfs) {
-        const buffers: ArrayBuffer[] = [];
-        for (const f of pdfs) buffers.push(await f.arrayBuffer());
-        const merged = await maybePresort(await mergePdfs(buffers));
-        buffers.length = 0;
-        const l = await splitPdf(merged, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
-        const totalPages = l[l.length - 1]?.toPage ?? 0;
-        const firstStem = pdfs[0].name.replace(/\.pdf$/i, '');
-        const id = `${slugify(firstStem)}-multi-${Date.now().toString(36)}`;
-        await q.enqueue(id, l);
-        await db.put(`import-meta:${id}`, {
-          ...meta,
-          chapitre: meta.chapitre || firstStem,
-          source: `${pdfs.length} PDF fusionnés (${pdfs.map((f) => f.name).join(', ')}) — p. 1-${totalPages}`,
-        });
-        setMsg(
-          `${pdfs.length} PDF fusionnés en un seul cours (${totalPages} pages, ${l.length} lot${l.length > 1 ? 's' : ''})${presortNotes.length ? ` — ${presortNotes.join(' ; ')}.` : '.'}`,
-        );
-      } else {
-        for (const f of pdfs) {
-          const buf = await maybePresort(await f.arrayBuffer());
-          const l = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
-          const id = `${slugify(f.name.replace(/\.pdf$/i, ''))}-${Date.now().toString(36)}`;
-          await q.enqueue(id, l);
-          await db.put(`import-meta:${id}`, { ...meta, chapitre: meta.chapitre || f.name.replace(/\.pdf$/i, ''), source: `${f.name} (p. 1-${l[l.length - 1].toPage})` });
-        }
-        if (presortNotes.length) setMsg(`Pré-tri local : ${presortNotes.join(' ; ')}.`);
-      }
-      if (images.length) {
-        const l: Lot[] = [];
-        for (const [i, f] of images.entries()) l.push({ index: i, fromPage: i + 1, toPage: i + 1, data: new Uint8Array(await f.arrayBuffer()), mime: f.type });
-        const id = `photos-${Date.now().toString(36)}`;
-        await q.enqueue(id, l);
-        await db.put(`import-meta:${id}`, { ...meta, chapitre: meta.chapitre || 'Photos de cours', source: `${images.length} photo${images.length > 1 ? 's' : ''}` });
-      }
-      for (const f of arr.filter((x) => /\.(md|tex|txt)$/i.test(x.name))) {
-        // Enregistrés sans conversion : pas de transcription, relecture directe.
-        const raw = await f.text();
-        const stem = f.name.replace(/\.[^.]+$/, '');
-        const parsed = parseCoursMd(raw, {
-          matiere: meta.matiere,
-          niveau: meta.niveau,
-          chapitre: meta.chapitre || extractCoursTitle(raw, stem),
-          source: f.name,
-        });
-        setView({
-          id: null,
-          meta: {
-            ...parsed.meta,
-            chapitre: parsed.meta.chapitre || meta.chapitre || stem,
-            source: parsed.meta.source || f.name,
-          },
-          md: parsed.body,
-        });
-        setLots([]);
-        setUndoMd(null);
-        setIllisibleCursor(0);
-        setRightPane('rendu');
-      }
-      await refresh();
-    } catch { setMsg("Impossible de lire ce fichier. Vérifie que c'est un PDF, une image ou un fichier texte"); } finally { setBusy(false); }
-  };
-
-  const run = async (id: string, title: string) => {
-    if (!getSettings().geminiKey) { setMsg('Ajoute ta clé Gemini dans Réglages'); return; }
-    if (!db) return;
-    setMsg('');
-    const ctx = await programCtrl.resolveContext();
-    void startCoursRun(db, id, title, false, {
-      programme: ctx.programme,
-      referenceLabels: ctx.referenceLabels,
-      referenceSnippets: ctx.referenceSnippets,
-      referenceFiles: ctx.referenceFiles,
-      compareMode: ctx.compareMode,
-      autoAudit: autoAuditFinal,
-    });
-  };
-
-  const useRssInCours = async (item: RssItem, cleanPrefix?: string) => {
-    const nextChap = cleanPrefix || capitalizeFirst(item.title);
-    setMeta((m) => ({ ...m, chapitre: nextChap, source: item.link || item.title }));
-    if (item.link) {
-      const pdf = await fetchRssPdfAsFile(item.link, item.title);
-      if (pdf) {
-        const file = new File([pdf.data.slice()], pdf.name, { type: pdf.mime || 'application/pdf' });
-        await onFiles([file]);
-        setMsg(`PDF « ${pdf.name} » importé directement depuis le flux RSS.`);
-        return;
-      }
-    }
-    if (item.description?.trim()) {
-      setPasted((prev) => (prev ? `${prev}\n\n${item.description.trim()}` : item.description.trim()));
-    }
-    setMsg(`Document RSS « ${item.title} » sélectionné (PDF direct bloqué par CORS : texte pré-rempli si disponible).`);
-  };
-
-  const useManyRssInCours = async (items: RssItem[], cleanPrefix?: string) => {
-    if (!items.length) return;
-    setBusy(true);
-    try {
-      const nextChap = cleanPrefix || capitalizeFirst(items[0].title);
-      setMeta((m) => ({ ...m, chapitre: nextChap, source: `${items.length} documents RSS` }));
-      const fetched = await Promise.all(
-        items.map(async (it) => ({
-          item: it,
-          pdf: it.link ? await fetchRssPdfAsFile(it.link, it.title) : null,
-        })),
-      );
-      const pdfFiles = fetched
-        .filter((x): x is { item: RssItem; pdf: NonNullable<typeof x.pdf> } => Boolean(x.pdf))
-        .map((x) => new File([x.pdf.data.slice()], x.pdf.name, { type: x.pdf.mime || 'application/pdf' }));
-      const missing = fetched.filter((x) => !x.pdf);
-      if (pdfFiles.length > 0) {
-        await onFiles(pdfFiles);
-      }
-      if (missing.length > 0) {
-        const extraText = missing
-          .map((x) => `### ${x.item.title}\n${x.item.description?.trim() || x.item.link || ''}`.trim())
-          .join('\n\n');
-        setPasted((prev) => (prev ? `${prev}\n\n${extraText}` : extraText));
-      }
-      setMsg(
-        missing.length === 0
-          ? `${pdfFiles.length} PDF importé${pdfFiles.length > 1 ? 's' : ''} depuis #cdp${pdfFiles.length > 1 && mergeMultiPdfs ? ' et fusionné(s) en un seul cours' : ''}.`
-          : `${pdfFiles.length} PDF importé${pdfFiles.length > 1 ? 's' : ''} (${missing.length} bloqué${missing.length > 1 ? 's' : ''} par CORS : textes/liens ajoutés).`,
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const rerunLot = async (id: string, i: number, title: string) => {
-    if (!getSettings().geminiKey) { setMsg('Ajoute ta clé Gemini dans Réglages'); return; }
-    if (!db) return;
-    setMsg('');
-    const ctx = await programCtrl.resolveContext();
-    void rerunCoursLot(db, id, i, title, {
-      programme: ctx.programme,
-      referenceLabels: ctx.referenceLabels,
-      referenceSnippets: ctx.referenceSnippets,
-      referenceFiles: ctx.referenceFiles,
-      compareMode: ctx.compareMode,
-      autoAudit: autoAuditFinal,
-    });
-  };
 
   const openReview = async (id: string) => {
     if (!db) return;
@@ -1792,7 +1392,7 @@ export default function Cours({
               </div>
             </div>
             <SegmentBar label={`${r.done} lots traités sur ${r.total}, ${bad} à contrôler`} segments={r.lots.map((l, i) => ({ state: stateOf(l, i), title: `Lot ${i + 1}` }))} />
-            <details className="adv" style={{ marginTop: 8, paddingTop: 8 }} open={bad > 0}>
+            <details className="adv" name="cours-import-lots" style={{ marginTop: 8, paddingTop: 8 }} open={bad > 0}>
               <summary>{ok} lot{ok > 1 ? 's' : ''} vérifié{ok > 1 ? 's' : ''}{bad > 0 ? `, ${bad} à contrôler` : ''}</summary>
               <ul className="lots">
                 {r.lots.map((l, i) => (

@@ -2439,17 +2439,17 @@ button:hover > .menu-caret {
     display: none !important;
   }
   .app {
-    padding-bottom: 72px;
+    padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
   }
   .mobile-tabbar {
     position: fixed;
-    left: 10px;
-    right: 10px;
-    bottom: max(10px, env(safe-area-inset-bottom));
+    left: 8px;
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
     z-index: 120;
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 2px;
+    gap: 1px;
     padding: 4px;
     border-radius: var(--ui-r-pill);
     border: 1px solid var(--ui-line-strong);
@@ -2464,28 +2464,83 @@ button:hover > .menu-caret {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    min-height: 46px;
+    gap: 3px;
+    min-width: 0;
+    min-height: 48px;
+    padding: 4px 1px;
     border: 0;
     border-radius: var(--ui-r-pill);
     background: transparent;
     color: var(--ui-ink-muted);
-    font-size: 10.5px;
+    font-size: 9.5px;
     font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
     cursor: pointer;
+  }
+  .mobile-tabbar-btn > span {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .mobile-tabbar-btn[aria-current="page"] {
     background: color-mix(in srgb, var(--accent) 16%, transparent);
     color: var(--ui-ink);
+    font-weight: 600;
   }
   .mobile-tabbar-dot {
     position: absolute;
-    top: 7px;
-    right: calc(50% - 14px);
+    top: 6px;
+    right: calc(50% - 12px);
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
+  }
+}
+@media (max-width: 640px) {
+  .app .segbar-control {
+    flex-wrap: nowrap;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+  .app .segbar-control::-webkit-scrollbar { display: none; }
+  .app .segbar-btn,
+  .app .segbar-more {
+    flex: 0 0 auto;
+    min-height: 32px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  .app .segmented-sliding {
+    padding: 3px;
+    gap: 2px;
+  }
+  .app .segmented-sliding button {
+    min-height: 30px;
+    padding: 0 11px;
+    font-size: 12.5px;
+  }
+  .app .kholle-main-card,
+  .app .settings-card {
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .app .settings-fold-summary {
+    padding: 13px 14px;
+    font-size: 13.5px;
+  }
+  .app .hud-drawer-head {
+    padding: 11px 12px;
+  }
+  .app .hud-drawer-body {
+    padding: 0 12px 12px;
   }
 }
 

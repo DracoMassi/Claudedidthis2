@@ -114,4 +114,13 @@ describe('graphes interactifs & animation par paramètres', () => {
     expect(pdfHost.querySelector('.md-graph-anim-bar')).toBeNull();
     expect(pdfHost.querySelector('svg.seq-graph')).not.toBeNull();
   });
+
+  it('le cours d’exemple (STARTER_COURS_MD) embarque un graphe animé valide du TVI', async () => {
+    const { STARTER_COURS_MD } = await import('../src/lib/storage/corpus');
+    const host = document.createElement('div');
+    renderMarkdownPreview(host, STARTER_COURS_MD, { hidePageMarkers: true });
+    expect(host.querySelector('.md-graph-anim-bar')).not.toBeNull();
+    expect(host.querySelector('svg.seq-graph')).not.toBeNull();
+    expect(host.textContent).not.toContain('Graphe invalide');
+  });
 });

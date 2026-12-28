@@ -156,3 +156,70 @@ Icônes de matières (`src/ui/icons.tsx:43-53`, `weight="fill"`) :
 - **Autre** : `SquaresFour` — `#64748B`
 
 Autres icônes exportées (`src/ui/icons.tsx:81-110`) : `ArrowCounterClockwise`, `ArrowLeft`, `ArrowRight`, `BookOpenText`, `Books`, `Camera`, `CaretRight`, `Check`, `CheckCircle`, `Clock`, `CloudArrowUp`, `Desktop`, `DownloadSimple`, `FileText`, `FolderOpen`, `GearSix`, `Graph`, `MagnifyingGlass`, `MathOperations`, `Scroll`, `SlidersHorizontal`, `Sparkle`, `SquaresFour`, `Stack`, `TerminalWindow`, `Trash`, `UploadSimple`, `Warning`.
+
+---
+
+## 7. Fond d’ambiance obsidienne (`.ambient-field` / `.ambient-orb`)
+
+Source : `src/theme/primitives.css` (lignes 500–560). Permet de donner de la profondeur au fond sombre `#07080A` sans aplat plat ni flou GPU lourd.
+
+- **Halo A (`.ambient-orb-a`, haut-droite)** : `width: min(68vw, 860px)`, `top: -22vh`, `right: -16vw`, `radial-gradient(circle, rgba(110, 138, 225, 0.12) 0%, rgba(110, 138, 225, 0.06) 36%, rgba(110, 138, 225, 0.015) 62%, transparent 78%)` (mode clair : `0.065` / `0.03`). Dérive lente `28s ease-in-out infinite alternate` (`translate3d(-6vw, 8vh, 0) scale(1.08)` à 50 %).
+- **Halo B (`.ambient-orb-b`, bas-gauche)** : `width: min(64vw, 790px)`, `bottom: -26vh`, `left: -18vw`, `radial-gradient(circle, rgba(221, 0, 51, 0.085) 0%, rgba(221, 0, 51, 0.04) 36%, rgba(221, 0, 51, 0.01) 62%, transparent 78%)` (mode clair : `0.045` / `0.02`). Dérive lente `34s ease-in-out infinite alternate`.
+
+---
+
+## 8. Palette exacte des graphes (`svg.seq-graph`) & schémas SVG
+
+Sources : `src/lib/graph/plot.ts` et `src/theme/design.css` (lignes 1079–1248).
+
+| Élément | Clair / export PDF (`plot.ts`) | Sombre écran (`design.css:1115-1191`) |
+|---|---|---|
+| Fond `.md-figure-canvas` | `#FFFFFF`, rayon `14px`, padding `14px 16px` | `color-mix(in srgb, #F5F6F8 3%, #0D0F12)` |
+| Grille `.g-grid` | `#E2E8F0` (`stroke-width: 1`) | `rgba(245, 246, 248, 0.09)` |
+| Cadre `.g-frame` | `#CBD5E1` (`stroke-width: 1.2`) | `rgba(245, 246, 248, 0.16)` |
+| Axes `.g-axis` & flèches `.g-axis-arrow` | `#1E293B` (`stroke-width: 2`) | `rgba(245, 246, 248, 0.78)` |
+| Graduations `.g-tick` | `#475569`, `22px`, `tabular-nums` | `rgba(245, 246, 248, 0.62)` |
+| Labels d’axes `.g-label` | `#0F172A`, `24px`, `italic`, `font-weight: 500` | `rgba(245, 246, 248, 0.92)` |
+| Asymptotes `.g-asym` | `#64748B`, tirets `14 9` | `rgba(245, 246, 248, 0.45)` |
+| **Courbe principale `.g-curve-main`** | **`#DD0033`** (`stroke-width: 4.2`) | `color-mix(in srgb, #DD0033 95%, #FF5C77)` |
+| Courbe secondaire 0 (`.g-curve-sec-0`) | `#1A1A1A` | `#E2E8F0` |
+| Courbe secondaire 1 (`.g-curve-sec-1`) | `#0A66C2` | `#60A5FA` |
+| Courbe secondaire 2 (`.g-curve-sec-2`) | `#555555` | `#94A3B8` |
+| Points `.g-point` | `#0F172A` + halo `#FFFFFF` | `rgba(245, 246, 248, 0.94)` + halo `--fig-bg` |
+
+Notes Remotion :
+- `svg.seq-graph` a un `viewBox="0 0 1096 650"` (`src/lib/graph/plot.ts:15`).
+- Typo : labels en `--font-section` (`Melbourne` puis `IBM Plex Sans`), graduations en `--font-corps` avec `font-variant-numeric: tabular-nums`.
+- En mode sombre, les circuits/Bode/SVG non-`.seq-graph` remappent automatiquement les bleus vers `#60A5FA`, les rouges vers `color-mix(#DD0033 92%, #FF5C77)` et les verts `#16A34A` vers `#34D399` (`src/theme/design.css:1223-1248`).
+
+---
+
+## 9. Teintes des cartes `Flashcards` (`.fc-card[data-kind]`)
+
+Source : `src/theme/design.css` (lignes 4168–4174). Filet gauche `4px` et pastille teintée à `14%` d’opacité (`--fc-tone`).
+
+| Type `data-kind` | Couleur `--fc-tone` |
+|---|---|
+| `definition` | `#3B82F6` (bleu) |
+| `theoreme` | `#A855F7` (violet) |
+| `formule` | `#10B981` (émeraude) |
+| `methode` | `#F59E0B` (ambre) |
+| `question` | `#06B6D4` (cyan) |
+| `piege` | `#EF4444` (rouge) |
+| `libre` | `var(--muted)` |
+
+---
+
+## 10. Typographie du rendu de cours (`.md-preview`)
+
+Source : `src/theme/design.css` (lignes 317–334).
+
+| Élément | Police | Taille / graisse | Couleur |
+|---|---|---|---|
+| Corps `.md-preview` | `--font-corps` | `16px`, `line-height: 1.65` | `var(--text)` |
+| `h1` | `--font-titre` (`Andaluz` / `Source Serif 4`) | `clamp(24px, 3vw, 32px)`, `line-height: 1.15` | `var(--accent-text)` + filet bas `1px solid var(--hair)` |
+| `h2` | `--font-section` (`Melbourne` / `IBM Plex Sans`) | `21px`, `700` | `var(--accent-dark)` |
+| `h3` | `--font-section` | `17px`, `700` | `var(--text)` |
+| `h4` | `--font-corps` | `15px`, `700`, `uppercase`, `0.03em` | `var(--muted)` |
+| `code` inline | `ui-monospace` | `0.88em`, fond `var(--tint)`, rayon `6px` | `var(--text)` |
+| `pre` code | `ui-monospace` | `14px`, `line-height: 1.5`, rayon `12px` | bordure `1px solid var(--hair)` |

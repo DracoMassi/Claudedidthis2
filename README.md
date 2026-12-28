@@ -1,86 +1,100 @@
-# Séquentia : site de génération et de relecture de fiches
+# Séquentia
 
-Site statique (GitHub Pages) pour générer, relire, valider et exporter des fiches, et importer des cours en Markdown, depuis un iPad. Aucun serveur : l'app tourne dans le navigateur, appelle Gemini avec ta clé et lit/écrit tes fiches dans ton dépôt privé `Fiches`.
+Application web **PWA** pour **CPGE** (`MPSI`, `PCSI`, `MP`, `PSI`) : génération et relecture de fiches, importation et édition de cours scannés en Markdown/LaTeX, khôlles & TD, flashcards couplées à Anki, graphes interactifs animés et export PDF A4 optimisé pour iPad et ordinateur.
 
-- Spec : `docs/superpowers/specs/2026-10-26-sequentia-site-design.md`
-- Plan d'implémentation : `docs/superpowers/plans/2026-10-26-sequentia-site.md`
+- **Stack** : React 18, TypeScript, Vite 8, `vite-plugin-pwa`, KaTeX, `pdfjs-dist`, `pdf-lib`, `modern-screenshot`, Firebase Auth & Firestore, API Gemini multi-modèles.
+- **Cartographie détaillée & journal des changements** : `CARTOGRAPHIE_FONCTIONNALITES.md`
+- **Confidentialité & données** : `PRIVACY.md`
+- **Guide motion design (Remotion)** : `sequentia-motion/SKILL.md`
 
-## Mise en route
+---
 
-1. **Dépôt du site** : crée un dépôt **public** (GitHub Pages gratuit l'exige) et pousse ce projet. Il ne contient ni fiches, ni cours, ni polices.
-2. **Activer Pages** : *Settings → Pages → Source : GitHub Actions*. Le workflow `deploy` publie `dist/` à chaque envoi sur `main`.
-3. **Jeton GitHub** (sur ton compte) : *Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token*.
-   - *Repository access* : **Only select repositories**, uniquement `Fiches`.
-   - *Permissions → Repository permissions → Contents* : **Read and write**.
-   Le test GitHub des Réglages vérifie maintenant la lecture du contenu : un jeton qui voit le dépôt mais n'a pas « Contents » est signalé avec la marche à suivre (avant, la bibliothèque affichait « Vérifie ton jeton » pour toutes les erreurs).
-   - *Expiration* : une date (par exemple 90 jours).
-4. **Réglages dans l'app** : colle ta clé Gemini (Google AI Studio), le jeton, le propriétaire et le nom du dépôt (`Fiches`), puis « Tester la connexion » pour GitHub et pour Gemini. Ces valeurs restent sur l'appareil.
-5. **Écran d'accueil de l'iPad** : dans Safari, *Partager → Sur l'écran d'accueil*. Safari peut effacer les données d'un site visité rarement, sauf s'il est installé ainsi (à vérifier sur ton iPad).
-6. **Contenu du dépôt `Fiches`** : `charte.md`, `fonts/` (`Andaluz-Regular.otf`, `melbourne.ttf`, `melbournebold.ttf`), puis `corpus/json/<matière>/` et `corpus/cours/<matière>/` remplis par l'app. Pour la checklist de relecture, ajoute dans `charte.md` une section `## Checklist de relecture` (une puce par contrôle) ; sinon, trois contrôles par défaut s'appliquent.
+## Écrans & fonctionnalités clés
 
-## Développement
+- **Générer** : création de fiches structurées (schéma JSON 1.2, KaTeX, graphes, circuits), choix de modèle principal/secours, appui sur le programme officiel BO (85 modules `MPSI` / `PCSI` / `MP` / `PSI`), références extraites de la Bibliothèque et import `#cdp` multi-PDF.
+- **Flashcards** *(remplace `Relire` dans la barre haute)* : relecture et édition de cartes Recto/Verso stylées (sans mode quiz/SRS), conversion LaTeX ↔ MathJax Anki (`\(...\)` / `\[...\]`), extraction **0 token** depuis Cours et Fiches, import/export **TSV/CSV compatible Anki**. L’écran de relecture de fiche (`Review.tsx`) reste accessible via la bascule **`Flashcards & Anki | Relecture de fiche`**.
+- **Khôlles & TD** : préparation de khôlles, génération de TD et fusion énoncé/corrigé avec sélecteur de **filière** dynamique, injection du **BO**, et recherche/import `#cdp`.
+- **Cours** :
+  - import PDF, photos ou `.md`/`.tex`/`.txt`, **pré-tri local des pages blanches**, **fusion multi-PDF**, **estimation avant lancement** (appels, durée, alerte quota), reprise automatique par lot et mise en cache IndexedDB ;
+  - **ajout progressif (`+ Ajouter des pages`)** pour compléter un chapitre au fil des séances ;
+  - éditeur Markdown/LaTeX split-screen avec inserts rapides (`Théorème`, `Définition`, `Méthode`, `Schéma circuit`, `Graphe`, **`Graphe animé`**, etc.) ;
+  - schémas adaptatifs (`:::figure` : bascule entre scan découpé et SVG généré via Gemini), audit visuel, déduplication automatique, détection **hors-BO / orphelins / renvois cassés** ;
+  - **export PDF A4** (`PDF Wellnote` : pilule compacte repliée en lecture, modes `Standard`, `Marge 35%`, `Espaces`, `Double`, papier blanc/pointillé/quadrillé, mode vierge et éco-encre).
+- **Bibliothèque** : mosaïque filtrable et triable (retour rapide par reclic sur la carte ouverte, barre sticky `← Mosaïque`, touche `Échap` ou reclic sur l’onglet actif), sélection multiple, partage `.md`/`.fiche.json`, ouverture dans `Cours` (`Ajouter des pages`) ou `Générer`.
+- **Réglages** : clé Gemini et routage par tâche, thèmes (`D` obsidienne par défaut et `A+C` rose quadrillé, modes Clair / Sombre / Auto), polices & tailles (`Andaluz`, `Melbourne`, `IBM Plex Sans`, `Inter Variable`, chargement depuis **Google Drive** `Séquentia/fonts`), filière unifiée, **diagnostic & purge sélective IndexedDB** (cache OCR, manuels/BO, polices distantes).
+
+### Graphes & schémas interactifs
+
+- Les blocs **` ```graphe `** sont dessinés en **SVG pur** par un parseur d’expressions TypeScript dédié (`src/lib/graph/expr.ts`, jamais d’`eval`), avec multiplication explicite (`2*x`), découpe aux asymptotes, graduations rondes et format numérique français.
+- Un tableau optionnel **`parametres`** (jusqu’à 6 paramètres) ajoute automatiquement une barre de **curseurs temps réel**, le bouton **▶ Animer / ⏸ Pause** (`requestAnimationFrame` arrêté dès que le bloc quitte l’écran), la sélection du paramètre animé et **↺ Réinitialiser** (ex. insert 1 clic **Graphe animé** : oscillateur harmonique amorti `Q` et `ω₀`).
+- Les contrôles interactifs sont actifs dans **Cours** et **Bibliothèque**, et automatiquement **masqués** dans les exports PDF, l’impression et les **Flashcards**.
+- En mode sombre, `svg.seq-graph`, les circuits et les SVG générés s’adaptent automatiquement au thème obsidienne tout en conservant un fond blanc papier pour les scans `<img>` et les PDF.
+
+---
+
+## Stockage & synchronisation
+
+Les données restent sous ton contrôle (aucune synchro GitHub ni coffre chiffré Drive) :
+
+1. **IndexedDB (local)** : fiches, cours, brouillons, decks Flashcards/Anki, file d’import OCR, caches (lots OCR, manuels/BO, polices distantes).
+2. **Firebase Auth & Firestore** : synchronisation multi-appareils isolée par utilisateur (`/users/{userId}/`) incluant documents, brouillons, lexique d’abréviations et tombstones de suppression.
+3. **Google Drive (optionnel)** : import de fichiers, sauvegarde/export JSON & PDF et chargement de polices depuis `Séquentia/fonts`.
+4. **`localStorage`** : préférences d’interface, thème et filière active.
+
+> **Polices locales** : `IBM Plex Sans`, `Inter Variable`, `Source Serif 4 Variable` et `JetBrains Mono Variable` sont embarquées via `@fontsource`. Les polices **`Andaluz`** et **`Melbourne`** (`Andaluz-Regular.otf`, `melbourne.ttf`, `melbournebold.ttf`) s’importent dans `Réglages` ou depuis Google Drive (`Séquentia/fonts`).
+
+---
+
+## Installation sur iPad (PWA)
+
+1. Ouvre l’application dans Safari.
+2. Appuie sur *Partager → Sur l’écran d’accueil*.
+3. L’application dispose d’un **service worker** (`vite-plugin-pwa`), d’une icône Séquentia dédiée (`#DD0033`) et gère les marges de sécurité iPad (`safe-area-inset-top`).
+
+---
+
+## Développement & vérifications
 
 ```bash
-npm ci
-npm test        # Vitest + jsdom
-npm run build   # tsc + vite build, sortie dans dist/
-npm run dev
+npm ci               # installer les dépendances exactement depuis package-lock.json
+npm run dev          # serveur local Vite sur le port 3000
+npm run typecheck    # vérification TypeScript sans émission (tsc -b --noEmit)
+npm run check:mpsi   # garde-fou anti-« MPSI » codé en dur dans les modules partagés
+npm test             # suite Vitest + jsdom (19 suites, 178 tests)
+npm run build        # build production (tsc -b && vite build → dist/)
+npm run preview      # prévisualiser dist/
 ```
 
-Parité avec `validate.py` (en local, avec un dossier de fiches) : `node scripts/parity.mjs ../Fiches/corpus/json` doit donner les mêmes verdicts OK/ERREUR que `python validate.py`.
+---
 
-## Checklist de contrôle manuel (à faire sur l'iPad)
+## Architecture rapide
 
-Les tests automatiques ne couvrent ni les écrans, ni Safari. Coche chaque ligne :
+```text
+src/
+├── lib/
+│   ├── cours/        # import PDF, pré-tri, lots, cache, réparation, figures SVG, estimation
+│   ├── export/       # pagination PDF A4, impression, PNG
+│   ├── firebase/     # synchro Firestore & tombstones
+│   ├── flashcards/   # decks Anki, extraction 0 token, export/import TSV MathJax
+│   ├── gemini/       # routage multi-modèles, budget/quota, reprises
+│   ├── generate/     # génération de fiches & programmes BO (MPSI, PCSI, MP, PSI)
+│   ├── graph/        # parseur d'expressions pur TS & rendu SVG paramétré
+│   └── storage/      # CorpusStore, IndexedDB, réglages, polices, partage
+├── theme/            # themes.ts, tokens.css, apple.css, design.css, primitives.css
+└── ui/
+    ├── cours/        # useImportPipeline.ts, coursHelpers.ts
+    ├── library/      # useLibrarySelection.ts, libraryUtils.ts
+    └── *.tsx         # Generate, Flashcards, KhollesTd, Cours, Library, Settings, Review…
+sequentia-motion/     # skill & références Remotion extraites du code source
+scripts/              # check-no-hardcoded-mpsi.mjs
+tests/                # 19 suites Vitest
+```
 
-- [ ] Le site s'ouvre depuis l'écran d'accueil, plein écran, avec l'icône.
-- [ ] Réglages : « Tester la connexion » répond « connecté » pour GitHub et pour Gemini.
-- [ ] Les polices Andaluz et Melbourne se chargent (titres des fiches en Andaluz, titres de section en Melbourne) ; sans jeton, Inter prend le relais.
-- [ ] Thème : les quatre préréglages ; mode Auto, Clair et Sombre ; en Auto, la bascule suit le réglage de l'iPad ; alerte de contraste sur une couleur illisible ; « Réinitialiser le thème ».
-- [ ] **Générer** : importer un brief (`continuite-2-tvi.json`), lancer, voir la progression par tour ; vérifier qu'une fiche arrive en brouillon ; le compteur de requêtes avance.
-- [ ] **Relire** : modifier un bloc, voir l'aperçu et les contrôles changer ; cocher la checklist ; **Valider** n'est actif qu'ensuite ; valider crée un commit dans `Fiches/corpus/json/…` ; provoquer un conflit (modifier le fichier sur GitHub puis valider) : l'app propose comparer, écraser ou annuler.
-- [ ] **Bibliothèque** : la fiche validée apparaît ; filtres et recherche ; « Marquer comme exemple de style » ; « Refaire à partir de ce brief ».
-- [ ] **Export PDF** : l'impression Safari donne des pages aux bonnes dimensions ; « Enregistrer dans Fichiers » ; formules et polices visibles.
-- [ ] **Export PNG** : l'image n'est pas blanche, formules et polices visibles. Sinon : retire le bouton PNG de `src/ui/Library.tsx` et garde le PDF (spec §12, risque 1).
-- [ ] **Cours** : importer un PDF de 3 pages, lancer, relire côte à côte (page source à gauche, rendu à droite), enregistrer ; retrouver le cours dans la Bibliothèque ; couper le réseau en cours d'import puis reprendre : la progression est conservée.
-- [ ] Hors connexion : un message clair s'affiche à l'enregistrement et le brouillon est conservé.
+---
 
-## Robustesse (erreurs 529/503, contrôle des imports, export vérifié)
+## Notes & limites connues
 
-- **Reprises** : surcharge (500, 502, 503, 504, 529) = attentes de 1, 2 et 4 s avec un peu d'aléa, 4 essais par modèle. Un quota court (≤ 20 s) est attendu ; un quota long fait passer au modèle suivant. Une clé refusée arrête tout de suite.
-- **Modèle de secours** : Réglages → « Modèle de secours ». Il n'est essayé que si le principal reste indisponible. Vide : pas de secours.
-- **Plafonds locaux** : une tentative refusée par le serveur (5xx) est remboursée dans le compteur.
-- **Import de cours** : chaque lot est contrôlé (repères `<!-- page N -->` attendus, et, si le PDF a du texte, part des mots du PDF retrouvés dans la transcription, lot par lot et page par page). Un lot douteux est marqué « À contrôler » et peut être relancé seul. Une réponse coupée (MAX_TOKENS) est retranscrite page par page.
-- **Reprise automatique** : après une pause réseau ou quota court, l'import repart seul (3 fois au plus).
-- **Journal des appels** : « Détails des appels » (modèle, essai, résultat, durée) dans Générer et Cours.
-- **Export PDF vérifié** : le PDF est fabriqué à partir des pages rendues, les pages vides sont refusées, puis le fichier est relu (en-tête, nombre de pages). « Imprimer » reste disponible pour un PDF vectoriel, mais l'appli ne peut pas savoir si le fichier a été créé.
-
-À vérifier sur l'iPad : un PDF de plusieurs pages en mode avion à mi-parcours (pause puis reprise), un lot suspect relancé seul, et l'export PDF vérifié d'une fiche de 3 pages.
-
-### Tâches longues, bascule de modèle, références et couleurs
-
-- **Progression conservée** : la génération et la transcription tournent hors des écrans. En changeant d'onglet, un bandeau garde la progression visible (phrase d'état, étape, temps écoulé qui défile, compte à rebours avant reprise), le titre de l'onglet du navigateur affiche « ⏳ Tour 2/4 », et une alerte prévient avant de recharger la page. Sur iPad, mettre l'appli en arrière-plan peut suspendre la requête en cours : reste dans l'appli pendant une génération.
-- **Modèle utilisé** : bouton Principal / Secours dans Réglages, Générer et Cours. Le modèle choisi passe en premier, l'autre sert de repli ; la bascule agit dès le prochain envoi.
-- **Bibliothèque vers Générer** : « Envoyer vers Générer » (fiche entière) ou « Choisir des blocs pour Générer » (cases à cocher). Les blocs deviennent des références dans Générer (retrait bloc par bloc, mode « s'en inspirer » ou « les reprendre dans la fiche »). On peut aussi déposer un .json de fiche ou coller du JSON. Les références sont gardées sur l'appareil.
-- **Couleurs des fiches** : Réglages → Couleurs des fiches (palettes prêtes ou personnalisées : titres, sous-titres et pièges, logo), et un choix rapide à côté de l'aperçu. Elles s'appliquent à l'aperçu, à l'impression et aux exports PDF et PNG de toutes les fiches de cet appareil ; elles ne sont pas écrites dans le JSON de la fiche (le schéma refuse les champs inconnus).
-
-### Un JSON non validé : le garder, le modifier, en générer une fiche
-
-- **Le garder sans valider** : un JSON (valide ou non) s'importe comme **brouillon** depuis Générer (« Importer un JSON de fiche », ou « Ouvrir comme brouillon » dans la zone de collage). Il reste **sur l'appareil** ; rien n'est écrit sur GitHub tant que tu ne cliques pas sur « Valider ». Un JSON cassé est gardé tel quel, avec le message d'erreur, pour être corrigé.
-- **Le modifier** : « Relire » ouvre le brouillon (édition par blocs ou JSON brut). Les modifications sont **enregistrées automatiquement** sur l'appareil (« Brouillon enregistré sur cet appareil ») et survivent au changement d'onglet ; « Enregistrer le brouillon » force l'enregistrement. Seule la validation (contrôles verts + checklist) écrit dans `corpus/json/` et supprime le brouillon.
-- **En générer une fiche** : dans Relire, « Utiliser dans Générer » envoie la fiche (validée ou non) vers Générer avec son brief, en mode « les reprendre dans la fiche » ; « Corriger avec Gemini » régénère directement la fiche affichée avec ton instruction.
-- **Limite connue** : une fiche déjà validée, ouverte depuis la Bibliothèque avec « Modifier », n'est pas un brouillon : ses modifications ne sont enregistrées qu'en la validant.
-
-### Aperçu, polices, graphes, cours en JSON, génération en arrière-plan
-
-- **Aperçu à l'écran** : la page entière s'ajuste à la largeur de l'écran (boutons « Ajuster à l'écran » / « 100 % »). L'échelle ne touche que l'affichage : les PNG et PDF sont refaits à taille réelle hors écran, l'impression neutralise l'échelle.
-- **Polices et tailles des fiches** : Réglages → « Polices et tailles des fiches » (police des titres, des sections et du texte ; curseurs 70 à 150 % : tout, titres, sections, texte ; préréglages Compact / Normal / Confort) et un choix rapide de la taille à côté de l'aperçu. Les polices déposées dans `fonts/` du dépôt Fiches (`.otf`, `.ttf`, `.woff`, `.woff2`) sont proposées automatiquement. Le contrôle de débordement pendant la génération utilise les mêmes polices et tailles que l'affichage final.
-- **Graphes** : nouveau bloc `graphe` (schéma 1.2). Gemini DÉCRIT le graphe (axes, courbes `expr`, points, droites, zones) et l'appli le DESSINE en SVG (asymptotes, graduations rondes, couleurs de la palette). Les expressions (`x^2-1`, `sin(x)/x`…) sont analysées par un petit parseur, jamais exécutées ; multiplication explicite obligatoire (`2*x`). Réglage « Schémas et graphes » dans Générer. **Si le pipeline Python du dépôt Fiches valide aussi les fiches avec son propre schéma, il faut y ajouter le bloc `graphe`** (schéma partagé : `src/lib/schema/schema.json`).
-- **Cours en JSON** : à l'enregistrement, chaque cours est écrit aussi en `corpus/cours-json/<matière>/<slug>.json` (sections par titre, pages, formules). La génération lit ce JSON quand il existe (sinon le Markdown). Dans Bibliothèque, « Fiche à partir de ce cours » préremplit Générer.
-- **Génération en arrière-plan** : voir `remote/README.md` (envoi unique des PDF et du brief sur la branche `jobs`, GitHub Actions fait le travail, l'appli importe le résultat à son retour).
-
-## Limites connues
-
-- Le site ne se recharge pas hors connexion (pas de service worker).
-- L'icône est un gabarit : remplace `public/*.png` par le logo Séquentia.
-- Les appels réels à Gemini et à GitHub n'ont été testés qu'avec des réponses simulées.
+- La transcription OCR et la génération nécessitent une **clé API Gemini** (configurée dans `Réglages`).
+- Sur iPad, laisser Safari/PWA en arrière-plan peut interrompre une requête réseau longue : rester dans l’app pendant un import ou une génération.
+- Certains flux RSS `#cdp` bloquent le téléchargement direct du PDF par CORS : l’app pré-remplit alors le texte et le lien source.
+- Le fichier `sequentia-motion/` attend encore tes polices locales (`Andaluz`, `Melbourne`), ton futur logo final et tes bruitages/musique (voir `sequentia-motion/assets/README.md`).

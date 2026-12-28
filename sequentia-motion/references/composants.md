@@ -168,3 +168,75 @@ Source : `src/theme/design.css:335-394` (voir hex exacts dans `references/charte
 - **Théorème** : `border-left-color: #0A66C2`
 - **Propriété** : `border-left-color: #7B3FE4`
 - **Démonstration** : sans fond ni cadre, filet gauche `2.5px`, `padding: 6px 2px 10px 18px`
+
+---
+
+## 9. Graphe interactif & animé (`.md-graph-anim-bar`)
+
+Sources : `src/theme/design.css:1359-1480`, `src/lib/graph/plot.ts`, `src/lib/cours/figureSvg.ts`, `src/ui/Cours.tsx:108-111`.
+
+Composant signature très visuel pour la séquence **Cours** (zéro dépendance lourde, SVG pur + curseurs temps réel) :
+
+- **Barre de contrôle** `.md-graph-anim-bar` : `padding: 10px 12px`, `border-radius: 10px`, `border: 1px solid var(--hair)`, `background: var(--card)`, `gap: 8px`.
+- **Bouton `▶ Animer` / `⏸ Pause`** (`.md-graph-anim-play`) : police `--font-section`, `font-weight: 700`. Actif (`aria-pressed="true"`) : fond `#DD0033`, bordure `#DD0033`, texte `#FFFFFF`.
+- **Bouton `↺ Réinitialiser`** (`.md-graph-anim-reset`) : aligné à droite, texte `--muted` (passe en `--ink` au survol).
+- **Ligne de paramètre** (`.md-graph-param-row`) : grille `auto 1fr auto`, `gap: 10px`.
+  - Label / sélecteur (`.md-graph-param-pick`) : `min-width: 44px`, `13px`, `700`. Sélectionné (`.is-selected`) : bordure `#DD0033`, fond `color-mix(#DD0033 14%, transparent)`, texte `#DD0033`.
+  - Curseur `<input type="range">` : rail `4px` (`var(--hair)`), poignée ronde `16px × 16px` fond **`#DD0033`**, bordure `2px solid var(--card)`, ombre `0 1px 4px rgba(0, 0, 0, 0.28)`.
+  - Valeur `<output>` : `min-width: 48px`, `13px`, `600`, `tabular-nums`, format français (virgule, vrai signe `−`).
+- **Exemple réel d’insertion 1 clic dans `Cours.tsx:108-111` (prêt à tracer en Remotion)** :
+  - Légende : `Oscillateur harmonique amorti`
+  - Axes : `x = t ∈ [0, 10]`, `y = u(t) ∈ [-1.2, 1.2]`
+  - Paramètres : `Q ∈ [0.3, 5]` (défaut `1.2`, pas `0.1`), `ω₀ ∈ [1, 4]` (défaut `2`, pas `0.1`)
+  - Courbe principale (`#DD0033` / `#FF5C77`) : `exp(-w*t/(2*Q)) * cos(w*t)`
+  - Enveloppes en tirets : `+exp(-w*t/(2*Q))` et `-exp(-w*t/(2*Q))`
+  - Balayage `requestAnimationFrame` dans l’app : `sweepMs = 4200ms` (aller simple `min → max`).
+
+---
+
+## 10. Carte `Flashcards` Recto / Verso (`.fc-card`)
+
+Source : `src/theme/design.css:4158-4232`.
+
+- Conteneur : `border-radius: 16px`, `border: 1px solid var(--sep)`, `border-left: 4px solid var(--fc-tone)`, fond `var(--card)`.
+- En-tête `.fc-card-head` : `padding: 10px 14px`, fond `color-mix(in srgb, var(--fc-tone) 5%, var(--card))`, filet bas `1px solid var(--sep)`.
+  - Pastille type `.fc-kind-tag` : `12px`, `600`, `border-radius: 999px`, texte `var(--fc-tone)`, fond `color-mix(var(--fc-tone) 14%, transparent)`.
+  - Numéro `.fc-card-num` : `12px`, `600`, `var(--muted)`, `tabular-nums`.
+- Corps `.fc-split-read` : grille `1fr 1.15fr` (`1fr` sous `760px`), séparation verticale `1px dashed var(--sep)`.
+  - Face `.fc-face` : `padding: 14px 18px`, label uppercase `11px` (`700`, `letter-spacing: 0.06em`, `var(--muted)`).
+  - Verso `.fc-face-back` : fond `color-mix(in srgb, var(--text) 2%, var(--card))`.
+  - Texte `.fc-face-md` : `15px`, `line-height: 1.55`.
+
+---
+
+## 11. Barre d’outils & inserts de l’éditeur `Cours`
+
+Sources : `src/ui/Cours.tsx:86-113, 1390-1460`.
+
+Libellés exacts disponibles dans l’interface réelle :
+- Inserts directs (`PRIMARY_INSERTS`) : **`Théorème`**, **`Définition`**, **`Méthode`**, **`Schéma circuit`** (+ action **`+ Ajouter des pages`** pour compléter un cours au fil des séances).
+- Menu **`+ Plus d’inserts ▾`** (`MORE_INSERTS`) : `Propriété`, `Exemple`, `Piège`, `Formule $$`, `Graphe`, **`Graphe animé`**, `Tableau`.
+- Barre d’actions basse (`Cours.tsx:1452-1460`) :
+  - Primaire : **`Valider le cours`** (`.btn`, rouge `#DD0033`)
+  - Secondaires (`.btn.ghost`) : **`Enregistrer sans valider`**, **`Exporter le rendu en PDF`**, **`Créer des flashcards`**
+
+---
+
+## 12. Checklist de relecture (`Review.tsx`)
+
+Sources : `src/ui/Review.tsx:699-725`, `src/lib/relire/checklist.ts:1-16`, `src/theme/design.css:168-170`.
+
+- Ligne `.checklist label` : `display: flex`, `gap: 10px`, `padding: 8px 4px`, `min-height: 44px`, `line-height: 1.35`.
+- Libellés par défaut réels du code (`src/lib/relire/checklist.ts:1`) :
+  1. `Hypothèses explicites (intervalle, a ≤ b)`
+  2. `Quantificateurs corrects`
+  3. `Notations et macros de la charte`
+- Barre basse `.actionbar` : état `Prête à valider` + bouton primaire **`Valider la fiche`** (`.btn.btn-lg`, devient `Validée` au succès).
+
+---
+
+## 13. Réticule armé du bouton `Générer` (`.cta-reticle`)
+
+Sources : `src/ui/Generate.tsx:714-725`, `src/theme/design.css:3017-3065`.
+
+Dans l’écran réel `Générer`, le bouton principal `.btn.btn-lg` est entouré d’un conteneur `.cta-reticle` portant `data-armed="1"` quand le formulaire est prêt et `data-busy="1"` pendant la génération (halo/cadre subtil réagissant à l’état armé). Utile en vidéo pour annoncer visuellement que le bouton est prêt juste avant le clic sec.

@@ -195,6 +195,28 @@ Soit $f : I \\to \\mathbb{R}$ et $a \\in I$. On dit que $f$ est **continue en $a
 ## 2. Théorème des valeurs intermédiaires
 
 > **Théorème :** Si $f : [a, b] \\to \\mathbb{R}$ est continue, tout réel compris entre $f(a)$ et $f(b)$ possède au moins un antécédent dans $[a, b]$.
+
+\`\`\`graphe
+{
+  "legende": "Illustration interactive du TVI : fais glisser m entre f(0) = −1 et f(1) = 1",
+  "axes": {
+    "x": { "min": -0.2, "max": 1.2, "label": "x" },
+    "y": { "min": -1.5, "max": 2, "label": "y" },
+    "grille": true
+  },
+  "parametres": [
+    { "nom": "m", "label": "m", "min": -1, "max": 1, "pas": 0.05, "valeur": 0 }
+  ],
+  "courbes": [
+    { "expr": "x^3+x-1", "domaine": [-0.2, 1.2], "label": "f(x) = x³ + x − 1", "style": "plein" },
+    { "expr": "m", "domaine": [-0.2, 1.2], "label": "y = m", "style": "tirets" }
+  ],
+  "points": [
+    { "x": 0, "y": -1, "label": "f(0) = −1", "marque": "rond" },
+    { "x": 1, "y": 1, "label": "f(1) = 1", "marque": "rond" }
+  ]
+}
+\`\`\`
 `;
 
 /** Ajoute une fiche et un cours d'exemple dans l'espace local pour découvrir l'application immédiatement. */

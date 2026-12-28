@@ -36,7 +36,7 @@ describe('theme.css, index.html CSP & thèmes de l’interface', () => {
     const m = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/);
     expect(m).not.toBeNull();
     const connect = m![1].split(';').map((s) => s.trim()).find((s) => s.startsWith('connect-src'));
-    expect(connect).toBe("connect-src 'self' data: blob: https://api.github.com https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com https://firestore.googleapis.com wss://firestore.googleapis.com https://firebaseinstallations.googleapis.com");
+    expect(connect).toBe("connect-src 'self' data: blob: https://generativelanguage.googleapis.com https://www.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://gen-lang-client-0745402665.firebaseapp.com https://firestore.googleapis.com wss://firestore.googleapis.com https://firebaseinstallations.googleapis.com");
     expect(html).not.toMatch(/<script[^>]+src="https?:/);
   });
 
@@ -213,7 +213,10 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     click(contenuToggle);
     expect(contenuToggle.getAttribute('aria-expanded')).toBe('true');
     const refsToggle = buttonByText('Références')!;
+    expect(refsToggle.getAttribute('aria-expanded')).toBe('false');
+    click(refsToggle);
     expect(refsToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(contenuToggle.getAttribute('aria-expanded')).toBe('false');
     click(host.querySelector('[aria-label="Retirer Théorème : TVI"]'));
     expect(onRefsChange.mock.calls[0][0].items[0].blocks).toHaveLength(1);
     const reprendreBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent?.includes('Les reprendre'))!;
@@ -268,7 +271,7 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     expect(text()).not.toContain('Activer le mode avancé');
 
     // Filtre par catégorie dans Réglages
-    click(buttonByText('Clés & Google'));
+    click(buttonByText('Compte'));
     expect(host.querySelector('.settings-fold')?.closest('[hidden]')).not.toBeNull();
     click(buttonByText('Tout'));
 

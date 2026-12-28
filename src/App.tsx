@@ -29,8 +29,8 @@ import {
   CaretRight,
   GearSix,
   MagnifyingGlass,
+  PenNib,
   Scroll,
-  Sparkle,
   Stack,
 } from './ui/icons';
 import { Notice, PageHead } from './ui/kit';
@@ -49,8 +49,8 @@ const LEAD: Record<Entree, string> = {
   Réglages: 'Connecte ton compte Google, ajoute ta clé Gemini et choisis tes modèles (Flash-Lite par défaut).',
 };
 
-const MOBILE_TABS: { id: Entree; label: string; Icon: typeof Sparkle }[] = [
-  { id: 'Générer', label: 'Générer', Icon: Sparkle },
+const MOBILE_TABS: { id: Entree; label: string; Icon: typeof PenNib }[] = [
+  { id: 'Générer', label: 'Générer', Icon: PenNib },
   { id: 'Flashcards', label: 'Cartes', Icon: Scroll },
   { id: 'Bibliothèque', label: 'Biblio', Icon: Books },
   { id: 'Khôlles & TD', label: 'Khôlles', Icon: Stack },

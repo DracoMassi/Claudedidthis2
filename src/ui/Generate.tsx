@@ -157,7 +157,17 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
   const prevCount = useRef(countBlocks(refs));
 
   const togglePanel = (key: keyof typeof openPanels) => {
-    setOpenPanels((prev) => ({ ...prev, [key]: !prev[key] }));
+    setOpenPanels((prev) => {
+      const willOpen = !prev[key];
+      return {
+        cours: false,
+        contenu: false,
+        programme: false,
+        refs: false,
+        options: false,
+        [key]: willOpen,
+      };
+    });
   };
 
   const programCtrl = useProgramAndRefs({
@@ -218,14 +228,14 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
   useEffect(() => {
     const n = countBlocks(refs);
     if (n > prevCount.current) {
-      setOpenPanels((prev) => ({ ...prev, refs: true }));
+      setOpenPanels({ cours: false, contenu: false, programme: false, refs: true, options: false });
       refsEl.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
     }
     prevCount.current = n;
   }, [refs]);
   useEffect(() => {
     if (f.densite === 'exhaustif' && subjectCourses.length > 0) {
-      setOpenPanels((prev) => ({ ...prev, cours: true }));
+      setOpenPanels({ cours: true, contenu: false, programme: false, refs: false, options: false });
     }
   }, [f.densite, subjectCourses.length]);
 
@@ -612,7 +622,7 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
                     <li key={r.id} className="rowcard">
                       <div className="what"><b>{r.titre}</b><small>{r.blocks.length} bloc{r.blocks.length > 1 ? 's' : ''}{r.matiere ? ` · ${r.matiere}` : ''}</small></div>
                       <div className="acts"><button type="button" onClick={() => onRefsChange(removeRef(refs, r.id))}>Retirer</button></div>
-                      <details className="adv" style={{ flexBasis: '100%', marginTop: 0, paddingTop: 8 }}>
+                      <details className="adv" name="gen-ref-blocks" style={{ flexBasis: '100%', marginTop: 0, paddingTop: 8 }}>
                         <summary>Voir les blocs</summary>
                         <ul className="lots">
                           {r.blocks.map((b) => (

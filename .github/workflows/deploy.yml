@@ -13,7 +13,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
       - name: Installer les dépendances npm
-        run: npm ci || npm install --no-audit --no-fund
+        run: npm ci
+      - run: npm run typecheck
+      - run: npm run check:mpsi
       - run: npm test
       - run: VITE_BASE_PATH="/${GITHUB_REPOSITORY#*/}/" npm run build
       - uses: actions/upload-pages-artifact@v3

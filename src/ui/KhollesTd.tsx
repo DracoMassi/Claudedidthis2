@@ -39,8 +39,8 @@ type SubMode = 'kholle' | 'td' | 'fusion' | 'veille';
 const MODE_OPTIONS = [
   { value: 'kholle', label: 'Khôlle' },
   { value: 'td', label: 'TD' },
-  { value: 'fusion', label: 'Fusion Poly' },
-  { value: 'veille', label: 'Veille & S2I' },
+  { value: 'fusion', label: 'Fusion' },
+  { value: 'veille', label: 'Veille' },
 ] as const;
 
 const RSS_FILTER_OPTIONS = [
