@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoursTocEntry } from '../lib/cours/preview';
+import { InkCanvasLayer, InkToolbar, useInkAnnotations } from './InkOverlay';
 
 export const COURS_FONT_SIZES = [13, 14, 15, 17, 19] as const;
 
@@ -188,10 +189,13 @@ export function CoursReaderModal({
   onClose: () => void;
 }) {
   const [focusMode, setFocusMode] = useState(false);
+  const [inkMode, setInkMode] = useState(false);
+  const ink = useInkAnnotations(title || 'cours');
 
   useEffect(() => {
     if (!open) {
       setFocusMode(false);
+      setInkMode(false);
       return;
     }
     const prevOverflow = document.body.style.overflow;
@@ -279,6 +283,14 @@ export function CoursReaderModal({
           <div className="reader-zoom-group">
             <button
               type="button"
+              className={`btn ghost${inkMode ? ' is-active' : ''}`}
+              aria-pressed={inkMode}
+              onClick={() => setInkMode((v) => !v)}
+            >
+              {inkMode ? 'Fin d’annotation' : 'Annoter'}
+            </button>
+            <button
+              type="button"
               className="btn ghost"
               aria-pressed={focusMode}
               onClick={() => setFocusMode((v) => !v)}
@@ -288,9 +300,29 @@ export function CoursReaderModal({
             <button type="button" className="btn reader-close-btn" onClick={onClose}>Fermer</button>
           </div>
         </div>
+        {inkMode && (
+          <InkToolbar
+            tool={ink.tool}
+            color={ink.color}
+            count={ink.strokes.length}
+            onTool={ink.setTool}
+            onColor={ink.setColor}
+            onUndo={ink.undo}
+            onClear={ink.clear}
+          />
+        )}
         <div className="reader-modal-body reader-cours-body">
           {!focusMode && <CoursToc entries={toc} containerRef={previewRef} />}
-          <div ref={previewRef} className="md-preview cours-reader-surface" data-font-step={fontStep} />
+          <div className="reader-ink-wrap">
+            <div ref={previewRef} className="md-preview cours-reader-surface" data-font-step={fontStep} />
+            <InkCanvasLayer
+              active={inkMode}
+              tool={ink.tool}
+              color={ink.color}
+              strokes={ink.strokes}
+              setStrokes={ink.setStrokes}
+            />
+          </div>
         </div>
       </div>
     </div>

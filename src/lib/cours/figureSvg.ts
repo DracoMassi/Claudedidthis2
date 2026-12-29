@@ -14,6 +14,8 @@ import {
   type FigureChoice,
   type ParsedFigureBlock,
 } from './figureBlocks';
+import { parseChronoBlock, chronoSpecToSvg } from './chronoSvg';
+import { parseSmilesBlock, smilesSpecToSvg } from './smilesSvg';
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -1069,6 +1071,24 @@ export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureR
       desc: caption,
       ctx,
     });
+  }
+
+  if (lang === 'chrono' || lang === 'chronogramme' || lang === 'wavedrom') {
+    const spec = parseChronoBlock(code);
+    if (spec) {
+      const svg = chronoSpecToSvg(spec);
+      if (svg) return buildFigureEl(svg, spec.legende ?? 'Chronogramme logique');
+    }
+    return null;
+  }
+
+  if (lang === 'chimie' || lang === 'smiles' || lang === 'molecule' || lang === 'mol') {
+    const spec = parseSmilesBlock(code);
+    if (spec) {
+      const rendered = smilesSpecToSvg(spec);
+      if (rendered) return buildFigureEl(rendered.svg, rendered.caption);
+    }
+    return null;
   }
 
   const isExplicitGraph = lang === 'graphe' || lang === 'graph';

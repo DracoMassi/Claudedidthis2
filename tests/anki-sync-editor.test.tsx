@@ -192,7 +192,7 @@ describe('UI : Studio Réviser à la demande, Export PDF Cours, Scanner, Review 
     // 2. Bouton ← Mosaïque
     await act(async () => { card.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    const backBtn = buttonByText('Mosaïque');
+    const backBtn = buttonByText('← Mosaïque');
     expect(backBtn).toBeDefined();
     await act(async () => { backBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(host.querySelector('#lib-reader')).toBeNull();

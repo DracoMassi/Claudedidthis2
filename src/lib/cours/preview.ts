@@ -1,4 +1,5 @@
 import { renderRich } from '../render/rich';
+import { getCodeLanguageLabel, highlightCodeInto } from './codeHighlight';
 import { parseFigureBlock, type FigureActionPayload } from './figureBlocks';
 import { buildDualFigureEl, buildFigureEl, descriptionToFigureSvg, renderCodeFigure, type FigureRenderContext } from './figureSvg';
 import { isWikipediaFriendlyMatiere, splitTextWithWikipediaLinks } from './wikipedia';
@@ -756,9 +757,14 @@ export function renderMarkdownPreview(
         root.append(fig);
       } else {
         const pre = document.createElement('pre');
-        if (lang) pre.dataset.lang = lang;
         const code = document.createElement('code');
-        code.textContent = rawCode;
+        const highlightedLang = highlightCodeInto(code, lang, rawCode);
+        if (highlightedLang) {
+          pre.dataset.lang = highlightedLang;
+          pre.dataset.langLabel = getCodeLanguageLabel(highlightedLang);
+        } else if (lang) {
+          pre.dataset.lang = lang;
+        }
         pre.append(code);
         root.append(pre);
       }

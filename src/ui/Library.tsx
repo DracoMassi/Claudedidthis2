@@ -23,12 +23,14 @@ import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
 import { refFromFiche, type Ref } from '../lib/generate/refs';
+import { buildLibrarySearchIndex, searchLibraryIndex, type SnippetPart } from '../lib/library/fullTextSearch';
 import { itemDisplayTitle, loadIndex, setExemple, type LibraryItem } from '../lib/library/index';
+import { buildKnowledgeGraph } from '../lib/library/knowledgeGraph';
 import { reclassifyFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import { validateFiche } from '../lib/schema/validate';
 import { slugify } from '../lib/slug';
-import { seedStarterExample } from '../lib/storage/corpus';
+import { readLocalCorpus, seedStarterExample, type CorpusMap } from '../lib/storage/corpus';
 import type { Db } from '../lib/storage/db';
 import { getSettings, saveSettings, type CoursPdfStyle } from '../lib/storage/settings';
 import {
@@ -71,6 +73,7 @@ import { StatusBadge } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useFicheStyle } from './useFicheStyle';
 import { deleteLibraryItemWithSidecar, filterAndSortLibraryItems, type LibrarySortBy } from './library/libraryUtils';
+import LibraryGraphView from './library/LibraryGraphView';
 import { useLibrarySelection } from './library/useLibrarySelection';
 
 const libraryMessage = (e: unknown): string => messageFor(e, { offline: typeof navigator !== 'undefined' && !navigator.onLine });
@@ -92,12 +95,14 @@ type Props = {
 export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSendRefs, onItemDeleted, openDocPath, onOpenDocConsumed, refreshSignal, resetSignal }: Props) {
   const corpus = useCorpus(db);
   const [items, setItems] = useState<LibraryItem[]>([]);
+  const [corpusMap, setCorpusMap] = useState<CorpusMap>({});
   const [msg, setMsg] = useState('');
   const [driveOk, setDriveOk] = useState('');
   const [matiere, setMatiere] = useState('');
   const [kindFilter, setKindFilter] = useState<'' | 'fiche' | 'cours'>('');
   const [statutFilter, setStatutFilter] = useState<'' | Statut>('');
   const [sortBy, setSortBy] = useState<LibrarySortBy>('titre');
+  const [libView, setLibView] = useState<'grid' | 'graph'>('grid');
   const [text, setText] = useState('');
   const [sel, setSel] = useState<LibraryItem | null>(null);
   const [fiche, setFiche] = useState<Fiche | null>(null);
@@ -143,7 +148,12 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
 
   const reloadIndex = useCallback(() => {
     if (!corpus || !db) return;
-    loadIndex(corpus, db).then(setItems, (e) => setMsg(libraryMessage(e)));
+    Promise.all([loadIndex(corpus, db), readLocalCorpus(db).catch(() => ({} as CorpusMap))])
+      .then(([idx, local]) => {
+        setItems(idx);
+        setCorpusMap(local);
+      })
+      .catch((e) => setMsg(libraryMessage(e)));
   }, [corpus, db]);
 
   useEffect(() => {
@@ -160,18 +170,35 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openDocPath, items]);
 
-  const shown = useMemo(
-    () =>
-      filterAndSortLibraryItems(items, {
-        matiere: matiere || undefined,
-        kind: kindFilter || undefined,
-        statut: statutFilter || undefined,
-        text,
-        sortBy,
-      }),
-    [items, matiere, kindFilter, statutFilter, text, sortBy],
-  );
+  const searchIndex = useMemo(() => buildLibrarySearchIndex(items, corpusMap), [items, corpusMap]);
+
+  const { shown, searchSnippets } = useMemo((): { shown: LibraryItem[]; searchSnippets: Map<string, SnippetPart[]> } => {
+    const q = text.trim();
+    if (!q) {
+      return {
+        shown: filterAndSortLibraryItems(items, {
+          matiere: matiere || undefined,
+          kind: kindFilter || undefined,
+          statut: statutFilter || undefined,
+          sortBy,
+        }),
+        searchSnippets: new Map(),
+      };
+    }
+    const res = searchLibraryIndex(searchIndex, q);
+    const filtered = res.items.filter((i) => {
+      if (matiere && i.matiere !== matiere) return false;
+      if (kindFilter && i.kind !== kindFilter) return false;
+      if (statutFilter && i.statut !== statutFilter) return false;
+      return true;
+    });
+    return { shown: filtered, searchSnippets: res.snippets };
+  }, [items, searchIndex, matiere, kindFilter, statutFilter, text, sortBy]);
   const matieres = useMemo(() => [...new Set(items.map((i) => i.matiere))], [items]);
+  const knowledgeGraph = useMemo(
+    () => (libView === 'graph' ? buildKnowledgeGraph(shown, corpusMap) : { nodes: [], edges: [], width: 960, height: 600 }),
+    [libView, shown, corpusMap],
+  );
   const hasFilters = !!(text.trim() || matiere || kindFilter || statutFilter);
 
   const coursToc = useMemo(() => (cours ? extractCoursToc(cours) : []), [cours]);
@@ -223,14 +250,38 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   }, [resetSignal, closeSelection]);
 
   useEffect(() => {
-    if (!sel || selectMode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
       if (coursReaderOpen || pdfExportOpen || drivePending) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
       if (document.querySelector('.cmdk-backdrop, [role="dialog"]')) return;
+
+      if (e.key === '/') {
+        const searchInput = document.querySelector<HTMLInputElement>('[data-ui="lib-search"] input');
+        if (searchInput && searchInput.offsetParent !== null) {
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select();
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'g' && items.length > 0 && !sel) {
+        const searchInput = document.querySelector<HTMLInputElement>('[data-ui="lib-search"] input');
+        if (searchInput && searchInput.offsetParent !== null) {
+          e.preventDefault();
+          setLibView((v) => (v === 'graph' ? 'grid' : 'graph'));
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'm' && sel?.kind === 'cours' && cours) {
+        e.preventDefault();
+        if (coursMode !== 'rendu') setCoursMode('rendu');
+        setCoursReaderOpen(true);
+        return;
+      }
+      if (e.key !== 'Escape' || !sel || selectMode) return;
       if (confirmDelete) {
         setConfirmDelete(false);
         return;
@@ -243,7 +294,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sel, selectMode, coursReaderOpen, pdfExportOpen, drivePending, confirmDelete, reclassOpen, closeSelection]);
+  }, [sel, selectMode, items.length, cours, coursMode, coursReaderOpen, pdfExportOpen, drivePending, confirmDelete, reclassOpen, closeSelection]);
 
   const open = async (item: LibraryItem) => {
     if (!corpus || !db) return;
@@ -762,7 +813,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
       <div className="lib-bar search" data-ui="lib-toolbar">
         <div className="lib-search-wrap" data-ui="lib-search">
           <MagnifyingGlass weight="bold" size={16} aria-hidden="true" className="lib-search-ico" />
-          <TextField label="Rechercher une fiche ou un cours" value={text} onChange={(e) => setText(e.target.value)} fieldStyle={{ margin: 0 }} />
+          <TextField label="Rechercher (titre, théorème, formule…)" value={text} onChange={(e) => setText(e.target.value)} fieldStyle={{ margin: 0 }} />
         </div>
         <CustomSelect
           label="Matière"
@@ -799,6 +850,19 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
 
         {items.length > 0 && (
           <div className="lib-filters-row">
+            <SlidingGroup
+              ariaLabel="Mode d’affichage de la bibliothèque"
+              value={libView}
+              onChange={(val) => {
+                const next = val as 'grid' | 'graph';
+                setLibView(next);
+                if (next === 'graph' && selectMode) exitSelectMode();
+              }}
+              options={[
+                { value: 'grid', label: 'Mosaïque' },
+                { value: 'graph', label: 'Graphe' },
+              ]}
+            />
             <SlidingGroup
               ariaLabel="Filtrer par type"
               value={kindFilter}
@@ -950,6 +1014,12 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                 ? 'Valide une fiche ou enregistre un cours : il apparaîtra ici sur ton appareil.'
                 : 'Essaie un autre mot ou élargis les filtres.'}
             </Empty>
+          ) : libView === 'graph' ? (
+            <LibraryGraphView
+              graph={knowledgeGraph}
+              activePath={sel?.path ?? null}
+              onOpenItem={(item) => void open(item)}
+            />
           ) : (
             <ul
               key={`${matiere}|${kindFilter}|${statutFilter}|${sortBy}`}
@@ -987,6 +1057,13 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                         )}
                       </span>
                       <b>{itemDisplayTitle(i)}</b>
+                      {text.trim() && searchSnippets.get(i.path) && (
+                        <span className="lib-search-snippet">
+                          {searchSnippets.get(i.path)!.map((part, pi) =>
+                            part.hit ? <mark key={pi}>{part.text}</mark> : <span key={pi}>{part.text}</span>,
+                          )}
+                        </span>
+                      )}
                       <span className="lib-meta-line">
                         {i.kind === 'cours' ? (
                           <BookOpenText weight="fill" size={13} aria-hidden="true" className="lib-meta-ico" />

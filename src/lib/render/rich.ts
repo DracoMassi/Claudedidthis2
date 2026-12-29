@@ -1,4 +1,5 @@
 import katex from 'katex';
+import 'katex/contrib/mhchem';
 import { MACROS } from './macros';
 
 function isEscaped(s: string, idx: number): boolean {

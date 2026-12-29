@@ -1,15 +1,48 @@
+import { diffLines, diffWordsWithSpace } from 'diff';
 import { useMemo, useState } from 'react';
 
 export type AuditStatusKind = 'corrected' | 'partial' | 'failed' | 'clean';
 
-export type DiffLine = {
+export type DiffToken = {
   kind: 'same' | 'add' | 'del';
   text: string;
 };
 
+export type DiffLine = {
+  kind: 'same' | 'add' | 'del' | 'sep';
+  text: string;
+  tokens?: DiffToken[];
+};
+
+const CONTEXT_LINES = 2;
+
+function splitChunkLines(chunk: string): string[] {
+  const normalized = chunk.replace(/\r\n/g, '\n');
+  const parts = normalized.split('\n');
+  if (parts.length > 0 && parts[parts.length - 1] === '') parts.pop();
+  return parts;
+}
+
+function buildWordPairTokens(delLine: string, addLine: string): { delTokens: DiffToken[]; addTokens: DiffToken[] } {
+  const parts = diffWordsWithSpace(delLine, addLine);
+  const delTokens: DiffToken[] = [];
+  const addTokens: DiffToken[] = [];
+  for (const part of parts) {
+    if (part.added) {
+      addTokens.push({ kind: 'add', text: part.value });
+    } else if (part.removed) {
+      delTokens.push({ kind: 'del', text: part.value });
+    } else {
+      delTokens.push({ kind: 'same', text: part.value });
+      addTokens.push({ kind: 'same', text: part.value });
+    }
+  }
+  return { delTokens, addTokens };
+}
+
 /**
- * Calcule un diff ligne à ligne lisible et rapide (sans dépendance externe) entre deux versions d'un cours Markdown.
- * Garde un petit contexte autour des zones modifiées pour que l'aperçu Avant / Après reste digeste.
+ * Calcule un diff ligne à ligne + mise en évidence mot/symbole via `diff` (jsdiff)
+ * entre deux versions d'un cours Markdown, avec repliement des longs passages inchangés.
  */
 export function computeSimpleLineDiff(before: string, after: string): {
   lines: DiffLine[];
@@ -17,84 +50,84 @@ export function computeSimpleLineDiff(before: string, after: string): {
   removed: number;
   changed: boolean;
 } {
-  const a = before.replace(/\r\n/g, '\n').split('\n');
-  const b = after.replace(/\r\n/g, '\n').split('\n');
-
   if (before === after) {
     return { lines: [], added: 0, removed: 0, changed: false };
   }
 
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) {
-    endA--;
-    endB--;
-  }
-
-  const midA = a.slice(start, endA + 1);
-  const midB = b.slice(start, endB + 1);
-  const out: DiffLine[] = [];
+  const rawChanges = diffLines(before.replace(/\r\n/g, '\n'), after.replace(/\r\n/g, '\n'));
+  const expanded: DiffLine[] = [];
   let added = 0;
   let removed = 0;
 
-  if (start > 0) {
-    const ctxStart = Math.max(0, start - 2);
-    for (let i = ctxStart; i < start; i++) out.push({ kind: 'same', text: a[i] });
-  }
+  for (let i = 0; i < rawChanges.length; i++) {
+    const cur = rawChanges[i];
+    const next = rawChanges[i + 1];
 
-  // Fenêtre LCS bornée pour éviter tout ralentissement sur un très long cours
-  const MAX_LCS = 160;
-  if (midA.length <= MAX_LCS && midB.length <= MAX_LCS) {
-    const n = midA.length;
-    const m = midB.length;
-    const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
-    for (let i = n - 1; i >= 0; i--) {
-      for (let j = m - 1; j >= 0; j--) {
-        dp[i][j] = midA[i] === midB[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < n && j < m) {
-      if (midA[i] === midB[j]) {
-        out.push({ kind: 'same', text: midA[i] });
-        i++;
-        j++;
-      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        out.push({ kind: 'del', text: midA[i] });
+    if (cur.removed && next?.added) {
+      const delLines = splitChunkLines(cur.value);
+      const addLines = splitChunkLines(next.value);
+      const pairCount = Math.min(delLines.length, addLines.length);
+
+      for (let k = 0; k < delLines.length; k++) {
         removed++;
-        i++;
-      } else {
-        out.push({ kind: 'add', text: midB[j] });
-        added++;
-        j++;
+        if (k < pairCount) {
+          const { delTokens } = buildWordPairTokens(delLines[k], addLines[k]);
+          expanded.push({ kind: 'del', text: delLines[k], tokens: delTokens });
+        } else {
+          expanded.push({ kind: 'del', text: delLines[k] });
+        }
       }
+      for (let k = 0; k < addLines.length; k++) {
+        added++;
+        if (k < pairCount) {
+          const { addTokens } = buildWordPairTokens(delLines[k], addLines[k]);
+          expanded.push({ kind: 'add', text: addLines[k], tokens: addTokens });
+        } else {
+          expanded.push({ kind: 'add', text: addLines[k] });
+        }
+      }
+      i++;
+      continue;
     }
-    while (i < n) {
-      out.push({ kind: 'del', text: midA[i++] });
-      removed++;
-    }
-    while (j < m) {
-      out.push({ kind: 'add', text: midB[j++] });
-      added++;
-    }
-  } else {
-    for (const line of midA) {
-      out.push({ kind: 'del', text: line });
-      removed++;
-    }
-    for (const line of midB) {
-      out.push({ kind: 'add', text: line });
-      added++;
+
+    const lines = splitChunkLines(cur.value);
+    if (cur.added) {
+      for (const text of lines) {
+        added++;
+        expanded.push({ kind: 'add', text });
+      }
+    } else if (cur.removed) {
+      for (const text of lines) {
+        removed++;
+        expanded.push({ kind: 'del', text });
+      }
+    } else {
+      for (const text of lines) {
+        expanded.push({ kind: 'same', text });
+      }
     }
   }
 
-  if (endA + 1 < a.length) {
-    const ctxEnd = Math.min(a.length, endA + 3);
-    for (let i = endA + 1; i < ctxEnd; i++) out.push({ kind: 'same', text: a[i] });
+  // Ne garde qu'un petit contexte de 2 lignes autour de chaque modification.
+  const keep = new Uint8Array(expanded.length);
+  for (let i = 0; i < expanded.length; i++) {
+    if (expanded[i].kind === 'add' || expanded[i].kind === 'del') {
+      const s = Math.max(0, i - CONTEXT_LINES);
+      const e = Math.min(expanded.length - 1, i + CONTEXT_LINES);
+      for (let j = s; j <= e; j++) keep[j] = 1;
+    }
+  }
+
+  const out: DiffLine[] = [];
+  let skipping = false;
+  for (let i = 0; i < expanded.length; i++) {
+    if (keep[i]) {
+      out.push(expanded[i]);
+      skipping = false;
+    } else if (!skipping) {
+      out.push({ kind: 'sep', text: '…' });
+      skipping = true;
+    }
   }
 
   return { lines: out, added, removed, changed: added > 0 || removed > 0 };
@@ -178,17 +211,27 @@ export function CoursAuditDiff({
       </div>
       {expanded && diff?.changed && (
         <div className="cours-audit-diff" role="region" aria-label="Diff Avant / Après">
-          {diff.lines.slice(0, 240).map((line, idx) => (
+          {diff.lines.slice(0, 260).map((line, idx) => (
             <div key={idx} className={`cours-diff-line is-${line.kind}`}>
               <span className="cours-diff-sign" aria-hidden="true">
-                {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' '}
+                {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'sep' ? '⋮' : ' '}
               </span>
-              <span className="cours-diff-text">{line.text || ' '}</span>
+              <span className="cours-diff-text">
+                {line.tokens
+                  ? line.tokens.map((tok, ti) =>
+                    tok.kind === 'same' ? (
+                      <span key={ti}>{tok.text}</span>
+                    ) : (
+                      <mark key={ti} className={`cours-diff-tok is-${tok.kind}`}>{tok.text}</mark>
+                    ),
+                  )
+                  : (line.text || ' ')}
+              </span>
             </div>
           ))}
-          {diff.lines.length > 240 && (
+          {diff.lines.length > 260 && (
             <div className="cours-diff-more muted">
-              … {diff.lines.length - 240} lignes supplémentaires modifiées.
+              … {diff.lines.length - 260} lignes supplémentaires modifiées.
             </div>
           )}
         </div>

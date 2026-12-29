@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { extractCdpQuery, loadCachedRssXml, matchRssItems, parseRssXml, type RssItem } from '../lib/cours/kholle';
+import { buildLibrarySearchIndex, searchLibraryIndex, type SnippetPart } from '../lib/library/fullTextSearch';
 import { itemDisplayTitle, loadIndex, type LibraryItem } from '../lib/library/index';
-import type { CorpusStore } from '../lib/storage/corpus';
+import { readLocalCorpus, type CorpusMap, type CorpusStore } from '../lib/storage/corpus';
 import type { Db } from '../lib/storage/db';
 import { getSettings, saveSettings, type NavItemId } from '../lib/storage/settings';
 import { ArrowRight, BookOpenText, Clock, FileText, GearSix, MagnifyingGlass, SquaresFour } from './icons';
@@ -11,6 +12,7 @@ type PaletteEntry = {
   group: 'Navigation' | 'Documents' | 'Flux RSS' | 'Actions';
   label: string;
   meta?: string;
+  snippet?: SnippetPart[];
   kind: 'nav' | 'doc' | 'rss' | 'action';
   onSelect: () => void;
 };
@@ -41,6 +43,7 @@ export default function CommandPalette({
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const [docs, setDocs] = useState<LibraryItem[]>([]);
+  const [corpusMap, setCorpusMap] = useState<CorpusMap>({});
   const [rssItems, setRssItems] = useState<RssItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -53,13 +56,21 @@ export default function CommandPalette({
     setRssItems(cached ? parseRssXml(cached) : []);
     if (corpus && db) {
       let alive = true;
-      void loadIndex(corpus, db)
-        .then((list) => { if (alive) setDocs(list); })
-        .catch(() => { if (alive) setDocs([]); });
+      void Promise.all([loadIndex(corpus, db), readLocalCorpus(db).catch(() => ({} as CorpusMap))])
+        .then(([list, local]) => {
+          if (!alive) return;
+          setDocs(list);
+          setCorpusMap(local);
+        })
+        .catch(() => {
+          if (alive) setDocs([]);
+        });
       return () => { alive = false; window.clearTimeout(t); };
     }
     return () => window.clearTimeout(t);
   }, [open, corpus, db]);
+
+  const searchIndex = useMemo(() => buildLibrarySearchIndex(docs, corpusMap), [docs, corpusMap]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
     const q = query.trim().toLowerCase();
@@ -123,24 +134,6 @@ export default function CommandPalette({
       }
     }
 
-    const filteredDocs = docs
-      .filter((d) => {
-        if (!q) return true;
-        const hay = `${itemDisplayTitle(d)} ${d.matiere} ${d.slug}`.toLowerCase();
-        return hay.includes(q);
-      })
-      .slice(0, q ? 8 : 5);
-    for (const d of filteredDocs) {
-      out.push({
-        id: `doc-${d.path}`,
-        group: 'Documents',
-        label: itemDisplayTitle(d),
-        meta: `${d.kind === 'cours' ? 'Cours' : 'Fiche'} — ${d.matiere}`,
-        kind: 'doc',
-        onSelect: () => { onOpenDoc(d); onClose(); },
-      });
-    }
-
     const cdp = extractCdpQuery(query);
     if (cdp.active) {
       const rssOut: PaletteEntry[] = [];
@@ -158,6 +151,32 @@ export default function CommandPalette({
       return rssOut;
     }
 
+    if (q) {
+      const res = searchLibraryIndex(searchIndex, query.trim());
+      for (const d of res.items.slice(0, 8)) {
+        out.push({
+          id: `doc-${d.path}`,
+          group: 'Documents',
+          label: itemDisplayTitle(d),
+          meta: `${d.kind === 'cours' ? 'Cours' : 'Fiche'} — ${d.matiere}`,
+          snippet: res.snippets.get(d.path),
+          kind: 'doc',
+          onSelect: () => { onOpenDoc(d); onClose(); },
+        });
+      }
+    } else {
+      for (const d of docs.slice(0, 5)) {
+        out.push({
+          id: `doc-${d.path}`,
+          group: 'Documents',
+          label: itemDisplayTitle(d),
+          meta: `${d.kind === 'cours' ? 'Cours' : 'Fiche'} — ${d.matiere}`,
+          kind: 'doc',
+          onSelect: () => { onOpenDoc(d); onClose(); },
+        });
+      }
+    }
+
     if (rssItems.length > 0 && q.length >= 2) {
       const matches = matchRssItems(query, rssItems, 5);
       for (const m of matches) {
@@ -173,7 +192,7 @@ export default function CommandPalette({
     }
 
     return out;
-  }, [query, navOrder, docs, rssItems, onNavigate, onOpenDoc, onOpenRss, onRefreshRss, onClose]);
+  }, [query, navOrder, docs, searchIndex, rssItems, onNavigate, onOpenDoc, onOpenRss, onRefreshRss, onClose]);
 
   useEffect(() => {
     setActiveIdx(0);
@@ -262,7 +281,16 @@ export default function CommandPalette({
                     onClick={entry.onSelect}
                   >
                     <span className="cmdk-item-ico">{renderIcon(entry.kind, entry.label)}</span>
-                    <span className="cmdk-item-label">{entry.label}</span>
+                    <span className="cmdk-item-body">
+                      <span className="cmdk-item-label">{entry.label}</span>
+                      {entry.snippet && (
+                        <span className="cmdk-item-snippet">
+                          {entry.snippet.map((part, pi) =>
+                            part.hit ? <mark key={pi}>{part.text}</mark> : <span key={pi}>{part.text}</span>,
+                          )}
+                        </span>
+                      )}
+                    </span>
                     {entry.meta && <span className="cmdk-item-meta">{entry.meta}</span>}
                   </button>
                 ))}

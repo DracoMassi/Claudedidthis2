@@ -48,6 +48,26 @@ export const MORE_INSERTS: { label: string; snippet: string }[] = [
     snippet:
       '\n```graphe\n{\n  "legende": "Oscillateur harmonique amorti",\n  "axes": { "x": { "min": 0, "max": 10, "label": "t" }, "y": { "min": -1.2, "max": 1.2, "label": "u(t)" }, "grille": true },\n  "parametres": [\n    { "nom": "Q", "label": "Q", "min": 0.3, "max": 5, "pas": 0.1, "valeur": 1.2 },\n    { "nom": "w", "label": "ω₀", "min": 1, "max": 4, "pas": 0.1, "valeur": 2 }\n  ],\n  "courbes": [\n    { "expr": "exp(-w*x/(2*Q))*cos(w*x)", "label": "u(t)", "style": "plein" },\n    { "expr": "exp(-w*x/(2*Q))", "style": "tirets" },\n    { "expr": "-exp(-w*x/(2*Q))", "style": "tirets" }\n  ]\n}\n```\n',
   },
+  {
+    label: 'Molécule',
+    snippet:
+      '\n```chimie\n{\n  "legende": "Acide éthanoïque",\n  "smiles": "CC(=O)O"\n}\n```\n',
+  },
+  {
+    label: 'Réaction',
+    snippet:
+      '\n```chimie\n{\n  "legende": "Estérification de Fischer",\n  "smiles": "CC(=O)O.CCO>>CC(=O)OCC.O",\n  "dessus": "H₂SO₄",\n  "dessous": "Δ"\n}\n```\n',
+  },
+  {
+    label: 'Chronogramme',
+    snippet:
+      '\n```chrono\n{\n  "legende": "Bascule D sur front montant",\n  "signal": [\n    { "name": "clk", "wave": "p......." },\n    { "name": "D", "wave": "0.1..0.1" },\n    { "name": "Q", "wave": "0..1..0." },\n    { "name": "Bus", "wave": "=..==..=", "data": ["A0", "B1", "C2", "D3"] }\n  ]\n}\n```\n',
+  },
+  {
+    label: 'Code Python',
+    snippet:
+      '\n```python\ndef dichotomie(f, a, b, eps=1e-6):\n    while b - a > eps:\n        m = (a + b) / 2\n        if f(a) * f(m) <= 0:\n            b = m\n        else:\n            a = m\n    return (a + b) / 2\n```\n',
+  },
   { label: 'Tableau', snippet: '\n| Hypothèse | Résultat | Condition |\n| --- | --- | --- |\n| ... | ... | ... |\n' },
 ];
 

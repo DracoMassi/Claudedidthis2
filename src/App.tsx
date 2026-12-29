@@ -3,6 +3,7 @@ import { refreshRssCache, type RssItem } from './lib/cours/kholle';
 import { ImportQueue } from './lib/cours/queue';
 import AppLogo from './ui/AppLogo';
 import CommandPalette from './ui/CommandPalette';
+import ShortcutsModal from './ui/ShortcutsModal';
 import Cours, { type CoursEditSeed } from './ui/Cours';
 import KhollesTd from './ui/KhollesTd';
 import Generate from './ui/Generate';
@@ -97,6 +98,7 @@ export default function App() {
   const [, setTick] = useState(0);
   const [backupDismissed, setBackupDismissed] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [rssFeedback, setRssFeedback] = useState('');
 
   const entreeRef = useRef<Entree>('Générer');
@@ -165,13 +167,19 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setShortcutsOpen(false);
         setPaletteOpen((v) => !v);
         return;
       }
-      if (paletteOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (paletteOpen || shortcutsOpen || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < ENTREES.length && e.key === String(idx + 1)) {
         const order = getSettings().uiLayout.navOrder as Entree[];
@@ -184,7 +192,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [paletteOpen, openTab]);
+  }, [paletteOpen, shortcutsOpen, openTab]);
 
   const refreshCounts = useCallback(() => {
     if (db) {
@@ -794,6 +802,7 @@ export default function App() {
         db={db}
         navOrder={orderedEntrees}
       />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

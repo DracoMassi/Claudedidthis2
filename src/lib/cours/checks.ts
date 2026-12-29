@@ -1,4 +1,5 @@
 import katex from 'katex';
+import 'katex/contrib/mhchem';
 import { isProgramNiveau, matchProgramEntries } from '../generate/programmes';
 import { MACROS } from '../render/macros';
 import type { Problem, Statut } from '../types';
