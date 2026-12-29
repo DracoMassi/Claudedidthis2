@@ -40,7 +40,7 @@ import {
   importSharedDocuments,
 } from '../lib/storage/share';
 import type { Brief, Fiche, Format, Statut } from '../lib/types';
-import ActionsMenu from './ActionsMenu';
+import ActionsMenu, { type ActionsMenuSection } from './ActionsMenu';
 import AsyncButton from './AsyncButton';
 import BlockPicker from './BlockPicker';
 import type { CoursEditSeed } from './Cours';
@@ -298,6 +298,9 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
 
   const open = async (item: LibraryItem) => {
     if (!corpus || !db) return;
+    if (typeof window !== 'undefined' && window.innerWidth <= 959 && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0 });
+    }
     setSel(item);
     setFiche(null);
     setCours('');
@@ -1121,6 +1124,29 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                   <span aria-hidden="true">—</span>
                   <span>{sel.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
                 </p>
+                {onEditCours && sel.kind === 'cours' && cours && (
+                  <button
+                    type="button"
+                    className="btn ghost expert-mini-btn lib-cours-quick-add"
+                    onClick={() => {
+                      const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+                      onEditCours({
+                        path: sel.path,
+                        sha: coursSha,
+                        meta: {
+                          matiere: parsed.meta.matiere,
+                          niveau: parsed.meta.niveau,
+                          chapitre: parsed.meta.chapitre || sel.slug,
+                          source: parsed.meta.source,
+                        },
+                        md: parsed.body,
+                        appendPrompt: true,
+                      });
+                    }}
+                  >
+                    + Compléter ce cours (PDF / photos)
+                  </button>
+                )}
               </div>
 
               <div className="lib-primary-acts">
@@ -1174,97 +1200,14 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                   <button type="button" className="btn ghost" onClick={() => onStudy(sel.path)}>Khôlles &amp; TD</button>
                 )}
                 {(fiche || cours) && (
-                  <ActionsMenu>
-                    {(close) => (
-                      <>
-                        {cours && (
-                          <div className="lib-menu-group">
-                            <span className="lib-menu-title">Amélioration IA</span>
-                            <button type="button" role="menuitem" disabled={anyAiBusy} onClick={() => { close(); void proofreadSelectedCours(); }}>
-                              {coursProofBusy ? 'Relecture du scan…' : 'Relire & corriger le scan (IA)'}
-                            </button>
-                            <button type="button" role="menuitem" disabled={anyAiBusy} onClick={() => { close(); void optimizeSelectedCoursPdf(); }}>
-                              {coursLayoutBusy ? 'Mise en page PDF…' : 'Optimiser mise en page PDF (IA)'}
-                            </button>
-                            <button type="button" role="menuitem" disabled={anyAiBusy} onClick={() => { close(); void enrichSelectedCoursWikipedia(); }}>
-                              {coursWikiBusy ? 'Liens Wikipédia…' : 'Lier à Wikipédia (IA)'}
-                            </button>
-                          </div>
-                        )}
-                        <div className="lib-menu-group">
-                          <span className="lib-menu-title">Export &amp; partage</span>
-                          {cours && (
-                            <>
-                              <button type="button" role="menuitem" onClick={() => { close(); void handleShareCoursFile(); }}>
-                                Partager ce cours (.md)
-                              </button>
-                              <button type="button" role="menuitem" onClick={() => { close(); void handleCopyCoursMarkdown(); }}>
-                                Copier en Markdown
-                              </button>
-                            </>
-                          )}
-                          {fiche && (
-                            <button type="button" role="menuitem" onClick={() => { close(); void handleShareFicheFile(); }}>
-                              Partager cette fiche (.json)
-                            </button>
-                          )}
-                          <AsyncButton role="menuitem" className="lib-menu-btn" successLabel="Prêt" run={async () => { close(); return preparerEnvoiDrive(); }}>
-                            Enregistrer sur Drive (PDF)
-                          </AsyncButton>
-                          {fiche && (
-                            <AsyncButton role="menuitem" className="lib-menu-btn" successLabel="Exporté" run={async () => { close(); return exporterPng(); }}>
-                              Exporter en PNG
-                            </AsyncButton>
-                          )}
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              close();
-                              const warn = () => setMsg("La boîte d'impression s'est fermée. Vérifie que le fichier est bien dans Fichiers");
-                              if (fiche) printPages(fiche.meta.format ?? 'fiche', warn);
-                              else if (cours) printCours({ title: extractCoursTitle(cours, sel.slug), matiere: sel.matiere, md: cours, pdfStyle }, warn);
-                            }}
-                          >
-                            Imprimer
-                          </button>
-                          {cours && (
-                            <div className="lib-menu-pdf" role="group" aria-label="Typographie PDF">
-                              <span>Typo PDF</span>
-                              <div className="segmented">
-                                {([
-                                  ['auto', 'Auto'],
-                                  ['serif', 'Serif'],
-                                  ['sans', 'Sans'],
-                                  ['hybride', 'Hybride'],
-                                ] as const).map(([val, label]) => (
-                                  <button
-                                    key={val}
-                                    type="button"
-                                    aria-pressed={pdfStyle === val}
-                                    onClick={() => handlePdfStyleChange(val)}
-                                  >
-                                    {label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        <div className="lib-menu-group">
-                          <span className="lib-menu-title">Organisation</span>
-                          <button type="button" role="menuitem" onClick={() => { close(); setReclassOpen((v) => !v); }}>
-                            {reclassOpen ? 'Fermer reclassement' : 'Reclasser'}
-                          </button>
-                          {cours && (
-                            <button type="button" role="menuitem" onClick={() => { close(); setCoursMode((m) => (m === 'rendu' ? 'brut' : 'rendu')); }}>
-                              {coursMode === 'rendu' ? 'Voir la source brute' : 'Voir le rendu'}
-                            </button>
-                          )}
-                          {onEditCours && sel.kind === 'cours' && cours && (
+                  <ActionsMenu
+                    quickActions={
+                      onEditCours && sel.kind === 'cours' && cours
+                        ? (close) => (
                             <button
                               type="button"
                               role="menuitem"
+                              className="lib-menu-quick-btn"
                               onClick={() => {
                                 close();
                                 const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
@@ -1282,45 +1225,151 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                                 });
                               }}
                             >
-                              Ajouter des pages (PDF / photos)
+                              + Ajouter des pages (PDF / photos)
                             </button>
-                          )}
-                          {sel.kind === 'cours' && cours && onRedo && (
-                            <button type="button" role="menuitem" onClick={() => { close(); onRedo(coursBrief(cours, sel)); }}>
-                              Fiche à partir de ce cours
-                            </button>
-                          )}
-                          {fiche && onSendRefs && (
-                            <button type="button" role="menuitem" onClick={() => { close(); onSendRefs(refFromFiche(fiche, sel.path)); }}>
-                              Envoyer vers Générer
-                            </button>
-                          )}
-                          {fiche && fiche.meta.brief && onRedo && (
-                            <button type="button" role="menuitem" onClick={() => { close(); onRedo(fiche.meta.brief!); }}>
-                              Refaire à partir du brief
-                            </button>
-                          )}
-                          {fiche && (
+                          )
+                        : undefined
+                    }
+                    sections={[
+                      ...(cours
+                        ? ([
+                            {
+                              id: 'ia',
+                              title: 'Amélioration IA',
+                              subtitle: 'Relecture, mise en page PDF, Wikipédia',
+                              render: (close) => (
+                                <>
+                                  <button type="button" role="menuitem" disabled={anyAiBusy} onClick={() => { close(); void proofreadSelectedCours(); }}>
+                                    {coursProofBusy ? 'Relecture du scan…' : 'Relire & corriger le scan (IA)'}
+                                  </button>
+                                  <button type="button" role="menuitem" disabled={anyAiBusy} onClick={() => { close(); void optimizeSelectedCoursPdf(); }}>
+                                    {coursLayoutBusy ? 'Mise en page PDF…' : 'Optimiser mise en page PDF (IA)'}
+                                  </button>
+                                  <button type="button" role="menuitem" disabled={anyAiBusy} onClick={() => { close(); void enrichSelectedCoursWikipedia(); }}>
+                                    {coursWikiBusy ? 'Liens Wikipédia…' : 'Lier à Wikipédia (IA)'}
+                                  </button>
+                                </>
+                              ),
+                            },
+                          ] satisfies ActionsMenuSection[])
+                        : []),
+                      {
+                        id: 'export',
+                        title: 'Export & partage',
+                        subtitle: cours ? 'Markdown, Drive, impression, typo PDF' : 'Partage, Drive, PNG, impression',
+                        render: (close) => (
+                          <>
+                            {cours && (
+                              <>
+                                <button type="button" role="menuitem" onClick={() => { close(); void handleShareCoursFile(); }}>
+                                  Partager ce cours (.md)
+                                </button>
+                                <button type="button" role="menuitem" onClick={() => { close(); void handleCopyCoursMarkdown(); }}>
+                                  Copier en Markdown
+                                </button>
+                              </>
+                            )}
+                            {fiche && (
+                              <button type="button" role="menuitem" onClick={() => { close(); void handleShareFicheFile(); }}>
+                                Partager cette fiche (.json)
+                              </button>
+                            )}
+                            <AsyncButton role="menuitem" className="lib-menu-btn" successLabel="Prêt" run={async () => { close(); return preparerEnvoiDrive(); }}>
+                              Enregistrer sur Drive (PDF)
+                            </AsyncButton>
+                            {fiche && (
+                              <AsyncButton role="menuitem" className="lib-menu-btn" successLabel="Exporté" run={async () => { close(); return exporterPng(); }}>
+                                Exporter en PNG
+                              </AsyncButton>
+                            )}
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={async () => {
+                              onClick={() => {
                                 close();
-                                try {
-                                  await setExemple(corpus, sel.path, !fiche.meta.exemple);
-                                  setFiche({ ...fiche, meta: { ...fiche.meta, exemple: !fiche.meta.exemple } });
-                                } catch {
-                                  setMsg("Impossible d'enregistrer. Réessayer");
-                                }
+                                const warn = () => setMsg("La boîte d'impression s'est fermée. Vérifie que le fichier est bien dans Fichiers");
+                                if (fiche) printPages(fiche.meta.format ?? 'fiche', warn);
+                                else if (cours) printCours({ title: extractCoursTitle(cours, sel.slug), matiere: sel.matiere, md: cours, pdfStyle }, warn);
                               }}
                             >
-                              {fiche.meta.exemple ? 'Retirer des exemples de style' : 'Utiliser comme exemple de style'}
+                              Imprimer
                             </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </ActionsMenu>
+                            {cours && (
+                              <div className="lib-menu-pdf" role="group" aria-label="Typographie PDF">
+                                <span>Typo PDF</span>
+                                <div className="segmented">
+                                  {([
+                                    ['auto', 'Auto'],
+                                    ['serif', 'Serif'],
+                                    ['sans', 'Sans'],
+                                    ['hybride', 'Hybride'],
+                                  ] as const).map(([val, label]) => (
+                                    <button
+                                      key={val}
+                                      type="button"
+                                      aria-pressed={pdfStyle === val}
+                                      onClick={() => handlePdfStyleChange(val)}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        ),
+                      },
+                      {
+                        id: 'org',
+                        title: 'Organisation',
+                        subtitle: cours ? 'Reclasser, source brute, fiche liée' : 'Reclasser, réutiliser, style',
+                        render: (close) => (
+                          <>
+                            <button type="button" role="menuitem" onClick={() => { close(); setReclassOpen((v) => !v); }}>
+                              {reclassOpen ? 'Fermer reclassement' : 'Reclasser'}
+                            </button>
+                            {cours && (
+                              <button type="button" role="menuitem" onClick={() => { close(); setCoursMode((m) => (m === 'rendu' ? 'brut' : 'rendu')); }}>
+                                {coursMode === 'rendu' ? 'Voir la source brute' : 'Voir le rendu'}
+                              </button>
+                            )}
+                            {sel.kind === 'cours' && cours && onRedo && (
+                              <button type="button" role="menuitem" onClick={() => { close(); onRedo(coursBrief(cours, sel)); }}>
+                                Fiche à partir de ce cours
+                              </button>
+                            )}
+                            {fiche && onSendRefs && (
+                              <button type="button" role="menuitem" onClick={() => { close(); onSendRefs(refFromFiche(fiche, sel.path)); }}>
+                                Envoyer vers Générer
+                              </button>
+                            )}
+                            {fiche && fiche.meta.brief && onRedo && (
+                              <button type="button" role="menuitem" onClick={() => { close(); onRedo(fiche.meta.brief!); }}>
+                                Refaire à partir du brief
+                              </button>
+                            )}
+                            {fiche && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={async () => {
+                                  close();
+                                  try {
+                                    await setExemple(corpus, sel.path, !fiche.meta.exemple);
+                                    setFiche({ ...fiche, meta: { ...fiche.meta, exemple: !fiche.meta.exemple } });
+                                  } catch {
+                                    setMsg("Impossible d'enregistrer. Réessayer");
+                                  }
+                                }}
+                              >
+                                {fiche.meta.exemple ? 'Retirer des exemples de style' : 'Utiliser comme exemple de style'}
+                              </button>
+                            )}
+                          </>
+                        ),
+                      },
+                    ]}
+                  />
                 )}
                 <button
                   type="button"

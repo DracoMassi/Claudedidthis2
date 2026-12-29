@@ -16,6 +16,7 @@ import {
 } from './figureBlocks';
 import { parseChronoBlock, chronoSpecToSvg } from './chronoSvg';
 import { parseSmilesBlock, smilesSpecToSvg } from './smilesSvg';
+import { annotateSvgDarkTone } from './svgDarkMode';
 
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
@@ -1430,6 +1431,7 @@ export function buildFigureEl(
   const canvas = document.createElement('div');
   canvas.className = 'md-figure-canvas';
   canvas.innerHTML = clean;
+  annotateSvgDarkTone(canvas);
   fig.append(canvas);
 
   const niceCap = cleanFigureCaption(caption);
@@ -1515,8 +1517,10 @@ export function buildDualFigureEl(
       canvas.append(img);
     } else if (cleanSvg) {
       canvas.innerHTML = cleanSvg;
+      annotateSvgDarkTone(canvas);
     } else {
       canvas.innerHTML = sanitizeSvg(descriptionToFigureSvg(fallbackDesc));
+      annotateSvgDarkTone(canvas);
     }
   };
 

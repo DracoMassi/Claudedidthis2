@@ -36,7 +36,7 @@ import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import type { Problem } from '../lib/types';
 import AbbreviationBanner from './AbbreviationBanner';
-import ActionsMenu from './ActionsMenu';
+import ActionsMenu, { type ActionsMenuSection } from './ActionsMenu';
 import AnnotationPdfBar from './AnnotationPdfBar';
 import { CoursAuditDiff, type AuditStatusKind } from './CoursAuditDiff';
 import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
@@ -123,6 +123,7 @@ export default function Cours({
   const [showDrive, setShowDrive] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
   const [showEditorScanner, setShowEditorScanner] = useState(false);
+  const [appendBannerOpen, setAppendBannerOpen] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [pdfExportOpen, setPdfExportOpen] = useState(false);
   const [generatingFigureKey, setGeneratingFigureKey] = useState<string | null>(null);
@@ -218,13 +219,17 @@ export default function Cours({
     setUndoMd(null);
     setWikiOverride(null);
     setIllisibleCursor(0);
+    setAppendBannerOpen(Boolean(initialEdit.appendPrompt));
     setMsg(
       initialEdit.appendPrompt
-        ? 'Cours ouvert — clique sur « + Ajouter des pages » pour importer la suite du chapitre (PDF, photos ou texte).'
+        ? 'Cours ouvert — ajoute la suite du chapitre (PDF, photos ou texte).'
         : '',
     );
     setRightPane('rendu');
     setMobilePane('editer');
+    if (typeof window !== 'undefined' && window.innerWidth <= 959) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
     onEditConsumed?.();
   }, [initialEdit, onEditConsumed]);
 
@@ -799,10 +804,57 @@ export default function Cours({
               <b>Édition du cours</b>
               <span className="muted">{view.meta.chapitre || 'Sans titre'}</span>
             </div>
-            <button type="button" className="btn ghost cours-close-editor-btn" onClick={closeEditor}>
-              Fermer l’éditeur
-            </button>
+            <div className="cours-editor-exit-acts">
+              <button
+                type="button"
+                className="btn ghost expert-mini-btn cours-top-append-btn"
+                disabled={appendBusy || repairBusy || layoutBusy || wikiBusy || auditBusy}
+                onClick={() => appendInputRef.current?.click()}
+                title="Ajouter la suite du chapitre (PDF, photos ou texte) à ce cours"
+              >
+                {appendBusy ? 'Ajout…' : '+ Pages'}
+              </button>
+              <button type="button" className="btn ghost cours-close-editor-btn" onClick={closeEditor}>
+                Fermer
+              </button>
+            </div>
           </div>
+          <input
+            ref={appendInputRef}
+            type="file"
+            multiple
+            accept="application/pdf,image/*,.md,.tex,.txt"
+            hidden
+            onChange={(e) => {
+              setAppendBannerOpen(false);
+              void appendPagesToOpenCours(e.target.files);
+            }}
+          />
+          {appendBannerOpen && (
+            <div className="cours-append-banner" role="region" aria-label="Compléter ce cours">
+              <div className="cours-append-banner-text">
+                <b>Compléter ce cours</b>
+                <span className="muted">Ajoute la suite du chapitre (PDF, photos ou texte) à la fin du cours.</span>
+              </div>
+              <div className="cours-append-banner-acts">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={appendBusy || repairBusy || layoutBusy || wikiBusy || auditBusy}
+                  onClick={() => appendInputRef.current?.click()}
+                >
+                  {appendBusy ? 'Ajout des pages…' : 'Choisir PDF / photos'}
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost expert-mini-btn"
+                  onClick={() => setAppendBannerOpen(false)}
+                >
+                  Masquer
+                </button>
+              </div>
+            </div>
+          )}
           <RadialMatiereSelector
             compact
             value={view.meta.matiere}
@@ -996,34 +1048,79 @@ export default function Cours({
               >
                 {appendBusy ? 'Ajout des pages…' : '+ Ajouter des pages'}
               </button>
-              <input
-                ref={appendInputRef}
-                type="file"
-                multiple
-                accept="application/pdf,image/*,.md,.tex,.txt"
-                hidden
-                onChange={(e) => void appendPagesToOpenCours(e.target.files)}
+              <ActionsMenu
+                label="+ Plus d’inserts ▾"
+                buttonClassName="btn ghost expert-mini-btn"
+                align="left"
+                sections={([
+                  {
+                    id: 'blocs',
+                    title: 'Blocs & maths',
+                    subtitle: 'Propriété, exemple, piège, formule, tableau',
+                    render: (close) => (
+                      <>
+                        {MORE_INSERTS.filter((i) => ['Propriété', 'Exemple', 'Piège', 'Formule $$', 'Tableau'].includes(i.label)).map((item) => (
+                          <button
+                            key={item.label}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              close();
+                              insertAtCursor(item.snippet);
+                            }}
+                          >
+                            + {item.label}
+                          </button>
+                        ))}
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'schemas',
+                    title: 'Graphes & chimie',
+                    subtitle: 'Graphes, molécules, réactions',
+                    render: (close) => (
+                      <>
+                        {MORE_INSERTS.filter((i) => ['Graphe', 'Graphe animé', 'Molécule', 'Réaction'].includes(i.label)).map((item) => (
+                          <button
+                            key={item.label}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              close();
+                              insertAtCursor(item.snippet);
+                            }}
+                          >
+                            + {item.label}
+                          </button>
+                        ))}
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'code',
+                    title: 'Logique & code',
+                    subtitle: 'Chronogramme, code Python',
+                    render: (close) => (
+                      <>
+                        {MORE_INSERTS.filter((i) => ['Chronogramme', 'Code Python'].includes(i.label)).map((item) => (
+                          <button
+                            key={item.label}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              close();
+                              insertAtCursor(item.snippet);
+                            }}
+                          >
+                            + {item.label}
+                          </button>
+                        ))}
+                      </>
+                    ),
+                  },
+                ] satisfies ActionsMenuSection[])}
               />
-              <ActionsMenu label="+ Plus d’inserts ▾" buttonClassName="btn ghost expert-mini-btn" align="left">
-                {(close) => (
-                  <div className="lib-menu-group">
-                    <span className="lib-menu-title">Blocs &amp; formats</span>
-                    {MORE_INSERTS.map((item) => (
-                      <button
-                        key={item.label}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          close();
-                          insertAtCursor(item.snippet);
-                        }}
-                      >
-                        + {item.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </ActionsMenu>
             </div>
 
             {showEditorScanner && (

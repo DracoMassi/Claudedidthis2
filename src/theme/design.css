@@ -1251,6 +1251,70 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 :root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph) [fill="#16a34a" i] {
   fill: #34d399;
 }
+/* Adaptation automatique par luminance (`data-seq-*` posés au rendu par `svgDarkMode.ts`, sans altérer le SVG source ni les exports PDF) */
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="paper"] {
+  fill: var(--fig-bg) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="ink"] {
+  fill: color-mix(in srgb, var(--text) 92%, transparent) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="muted"] {
+  fill: color-mix(in srgb, var(--text) 74%, transparent) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-blue"] {
+  fill: #60a5fa !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-red"] {
+  fill: color-mix(in srgb, var(--accent) 88%, #ff6b81) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-green"] {
+  fill: #34d399 !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-amber"] {
+  fill: #fbbf24 !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-violet"] {
+  fill: #c084fc !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-cyan"] {
+  fill: #22d3ee !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="paper"] {
+  stroke: var(--fig-bg) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="hair"] {
+  stroke: color-mix(in srgb, var(--text) 20%, transparent) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="ink"] {
+  stroke: color-mix(in srgb, var(--text) 90%, transparent) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="muted"] {
+  stroke: color-mix(in srgb, var(--text) 62%, transparent) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-blue"] {
+  stroke: #60a5fa !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-red"] {
+  stroke: color-mix(in srgb, var(--accent) 92%, #ff5c77) !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-green"] {
+  stroke: #34d399 !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-amber"] {
+  stroke: #fbbf24 !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-violet"] {
+  stroke: #c084fc !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-cyan"] {
+  stroke: #22d3ee !important;
+}
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) text[data-seq-text-halo="1"] {
+  paint-order: stroke fill;
+  stroke: var(--fig-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
 /* Barre PDF Wellnote compacte (repliée par défaut en lecture) */
 .annotation-pdf-fold {
   margin: 6px 0 8px;
@@ -4748,5 +4812,341 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   transform: scale(1.12);
 }
 
+/* ───────── Correctifs mobile : ActionsMenu bottom-sheet, lecteur & safe-area ───────── */
+.lib-actions-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: sheet-fade-in 180ms ease backwards;
+}
+.lib-actions-backdrop[data-state="closing"] {
+  animation: sheet-fade-out 160ms ease forwards;
+}
+.lib-actions-menu.is-sheet {
+  position: relative;
+  left: auto;
+  right: auto;
+  top: auto;
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+  max-height: min(76dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+  border-radius: 22px 22px 0 0;
+  border: 1px solid var(--hair);
+  border-bottom: 0;
+  background: var(--card);
+  box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  transform-origin: bottom center;
+}
+.lib-actions-menu.is-sheet[data-state="open"] {
+  animation: sheet-slide-up 220ms var(--ease-apple) backwards;
+}
+.lib-actions-menu.is-sheet[data-state="closing"] {
+  pointer-events: none;
+  animation: sheet-slide-down 160ms ease forwards;
+}
+.lib-sheet-grab {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  margin: 0 auto 2px;
+  flex: none;
+}
+.lib-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 4px 8px;
+  border-bottom: 1px solid var(--hair);
+  flex: none;
+  font-size: 15px;
+}
+.lib-sheet-body {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+.lib-actions-menu.is-sheet .lib-menu-group > button,
+.lib-actions-menu.is-sheet .lib-menu-group > .lib-menu-btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 15px;
+}
+@keyframes sheet-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sheet-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes sheet-slide-up {
+  from { transform: translateY(28px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+@keyframes sheet-slide-down {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(28px); opacity: 0; }
+}
 
+@media (max-width: 959px) {
+  /* Quand un document est ouvert sur mobile/tablette, masquer les filtres pour libérer l'écran */
+  div:has(> .lib-workspace.has-sel) > .lib-bar,
+  div:has(> .lib-workspace.has-sel) > .lib-bulk-bar {
+    display: none;
+  }
+  .lib-reader-pane {
+    overflow-x: clip;
+  }
+}
 
+@media (max-width: 640px) {
+  .lib-doc-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding-bottom: 12px;
+  }
+  .lib-primary-acts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .lib-primary-acts > .btn,
+  .lib-primary-acts > .lib-actions-wrap,
+  .lib-primary-acts > .lib-actions-wrap > .btn {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 13px;
+    justify-content: center;
+  }
+  .lib-mobile-back {
+    margin-bottom: 8px;
+  }
+  .lib-mobile-back .lib-back-hint {
+    display: none;
+  }
+  .lib-filters-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .lib-filters-row::-webkit-scrollbar {
+    display: none;
+  }
+  .lib-filters-row > * {
+    flex: 0 0 auto;
+  }
+  /* Évite tout débordement horizontal et garde une marge lisible sous la barre d'état iOS */
+  .app {
+    overflow-x: clip;
+    padding-top: max(10px, env(safe-area-inset-top, 0px));
+  }
+}
+
+/* ───────── Sous-menus mobiles & parcours « Compléter un cours » ───────── */
+.lib-sheet-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lib-sheet-head-left > b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-sheet-back {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  flex: none;
+}
+.lib-menu-quick {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hair);
+}
+.lib-menu-quick-btn {
+  width: 100%;
+  text-align: left;
+  font-weight: 600 !important;
+  color: var(--accent-text) !important;
+  background: color-mix(in srgb, var(--accent) 12%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent) !important;
+  border-radius: 10px;
+}
+.lib-menu-quick-btn:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
+}
+.lib-menu-rootview,
+.lib-menu-subview {
+  display: grid;
+  gap: 10px;
+}
+.lib-menu-subview {
+  animation: submenu-slide-in 160ms var(--ease-apple) backwards;
+}
+.lib-menu-subnav {
+  display: grid;
+  gap: 6px;
+}
+.lib-menu-subitem {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.lib-menu-subitem:active {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.lib-menu-subitem-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.lib-menu-subitem-text strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.lib-menu-subitem-text span {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-menu-subitem-caret {
+  color: var(--muted);
+  flex: none;
+}
+@keyframes submenu-slide-in {
+  from { transform: translateX(14px); opacity: 0.55; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.lib-cours-quick-add {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.lib-cours-quick-add:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.cours-editor-exit-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.cours-top-append-btn {
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  white-space: nowrap;
+}
+.cours-append-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+.cours-append-banner-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.cours-append-banner-text b {
+  font-size: 14.5px;
+}
+.cours-append-banner-text span {
+  font-size: 13px;
+}
+.cours-append-banner-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .lib-cours-quick-add {
+    width: 100%;
+    justify-content: center;
+  }
+  .cours-editor-exit-row {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .cours-editor-exit-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    overflow: hidden;
+  }
+  .cours-editor-exit-meta span {
+    max-width: 100%;
+    font-size: 12.5px;
+  }
+  .cours-top-append-btn,
+  .cours-close-editor-btn {
+    min-height: 36px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+  .cours-append-banner-acts {
+    width: 100%;
+  }
+  .cours-append-banner-acts > .btn:first-child {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
