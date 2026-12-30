@@ -16,6 +16,7 @@ import '@fontsource/ibm-plex-sans/700-italic.css';
 import '@fontsource-variable/jetbrains-mono';
 import '@fontsource-variable/jetbrains-mono/wght-italic.css';
 import 'katex/dist/katex.min.css';
+import './theme/fonts.css';
 import './theme/theme.css';
 import './theme/tokens.css';
 import './theme/apple.css';
