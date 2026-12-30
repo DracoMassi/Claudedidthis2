@@ -1,0 +1,62 @@
+/* Séquentia — polices signature embarquées (fichiers dans public/fonts/).
+   Andaluz : titres et logo. Melbourne : sections. Déposées le 2026-12-30
+   depuis le dépôt Sequentia (dossier fonts/) pour que l'app ne dépende plus
+   d'une installation locale ni d'IndexedDB. */
+
+@font-face {
+  font-family: "Andaluz";
+  src: url("/fonts/Andaluz-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Andaluz";
+  src: url("/fonts/Andaluz-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Melbourne";
+  src: url("/fonts/melbourne-thin.ttf") format("truetype");
+  font-weight: 100;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Melbourne";
+  src: url("/fonts/melbourne-thin-italic.ttf") format("truetype");
+  font-weight: 100;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Melbourne";
+  src: url("/fonts/melbourne.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Melbourne";
+  src: url("/fonts/melbourne-italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Melbourne";
+  src: url("/fonts/melbournebold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Melbourne";
+  src: url("/fonts/melbourne-bold-italic.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
