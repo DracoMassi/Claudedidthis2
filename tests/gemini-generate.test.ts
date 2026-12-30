@@ -373,7 +373,9 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     up = true;
     resumeNow();
     await vi.waitFor(() => expect(getJob('cours')?.state).toBe('done'));
-  });
+    // Timeout explicite : enchaînement IndexedDB + fake timers + reprise auto,
+    // le défaut Vitest (5 s) est dépassé sur les runners CI chargés.
+  }, 15_000);
 
   it('runGenerate : 4 tours avec références, erreur dépôt sans appel Gemini, et blocage si tâche en cours', async () => {
     const repo = { listTree: vi.fn(async () => []), readFile: vi.fn(async () => { throw new NotFoundError(); }) } as never;
