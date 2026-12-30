@@ -5,6 +5,7 @@ import {
   type CoursPdfAnnotationMode,
   type CoursPdfPaper,
 } from '../lib/storage/settings';
+import { GearSix } from './icons';
 
 const MODE_LABELS: Record<CoursPdfAnnotationMode, string> = {
   standard: 'Standard',
@@ -21,7 +22,7 @@ const PAPER_LABELS: Record<CoursPdfPaper, string> = {
 
 /**
  * Sélecteur rapide du format PDF pour Wellnote (Standard, Cornell 35%, Espaces preuves/exos, Double)
- * replié par défaut en lecture pour laisser la priorité au cours.
+ * replié par défaut sous un bouton engrenage compact pour laisser la priorité au cours.
  */
 export default function AnnotationPdfBar({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const [s, setS] = useState(getSettings());
@@ -50,12 +51,13 @@ export default function AnnotationPdfBar({ defaultOpen = false }: { defaultOpen?
       {!defaultOpen && (
         <button
           type="button"
-          className="annotation-pdf-toggle"
+          className={`annotation-pdf-toggle annotation-pdf-gear${open ? ' is-open' : ''}`}
           aria-expanded={open}
+          aria-label={summary}
+          title={summary}
           onClick={() => setOpen((v) => !v)}
         >
-          <span>{summary}</span>
-          <span className="annotation-pdf-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+          <GearSix weight={open ? 'fill' : 'regular'} size={16} aria-hidden="true" />
         </button>
       )}
       {open && (

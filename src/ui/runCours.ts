@@ -17,7 +17,71 @@ import { messageFor } from './messages';
 const MAX_AUTO = 3;
 let timer: number | undefined;
 let autoTries = 0;
-let pending: { db: Db; id: string; title: string; context?: TranscriptionContext } | null = null;
+type QueuedCoursTask = { db: Db; id: string; title: string; context?: TranscriptionContext };
+let pending: QueuedCoursTask | null = null;
+const queuedRuns: QueuedCoursTask[] = [];
+const queueListeners = new Set<() => void>();
+
+function notifyQueue(): void {
+  for (const cb of queueListeners) {
+    try { cb(); } catch { /* ignore */ }
+  }
+}
+
+export function getQueuedCoursIds(): string[] {
+  return queuedRuns.map((t) => t.id);
+}
+
+export function subscribeCoursQueue(cb: () => void): () => void {
+  queueListeners.add(cb);
+  return () => { queueListeners.delete(cb); };
+}
+
+export function dequeueCoursRun(id: string): void {
+  const idx = queuedRuns.findIndex((t) => t.id === id);
+  if (idx >= 0) {
+    queuedRuns.splice(idx, 1);
+    notifyQueue();
+  }
+}
+
+export function clearCoursQueue(): void {
+  if (!queuedRuns.length) return;
+  queuedRuns.length = 0;
+  notifyQueue();
+}
+
+function advanceCoursQueue(): void {
+  if (isRunning('cours') || pending || queuedRuns.length === 0) return;
+  const next = queuedRuns.shift()!;
+  notifyQueue();
+  window.setTimeout(() => {
+    void startCoursRun(next.db, next.id, next.title, false, next.context);
+  }, 50);
+}
+
+/**
+ * Lance immédiatement si rien ne tourne, sinon ajoute l'import à la file d'attente FIFO
+ * qui s'enchaînera automatiquement dès la fin du cours en cours.
+ */
+export function enqueueCoursRun(
+  db: Db,
+  id: string,
+  title: string,
+  context?: TranscriptionContext,
+): 'started' | 'queued' | 'already' {
+  const activeRef = getJob('cours')?.state === 'running' ? getJob('cours')?.ref : null;
+  if (activeRef === id || pending?.id === id || queuedRuns.some((t) => t.id === id)) {
+    return 'already';
+  }
+  if (!isRunning('cours') && !pending && getJob('cours')?.state !== 'waiting') {
+    void startCoursRun(db, id, title, false, context);
+    return 'started';
+  }
+  queuedRuns.push({ db, id, title, context });
+  notifyQueue();
+  return 'queued';
+}
 
 /** File d'import branchée sur Gemini : reprises, routeur par tâche, plafonds locaux, contrôle de chaque lot. */
 function buildQueue(
@@ -223,6 +287,7 @@ export async function startCoursRun(
   } catch (e) {
     finishJob('cours', { state: 'error', outcome: 'error', message: messageFor(e) });
   }
+  if (!pending) advanceCoursQueue();
   return true;
 }
 

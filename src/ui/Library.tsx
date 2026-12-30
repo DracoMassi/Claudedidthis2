@@ -39,19 +39,21 @@ import {
   exportSingleFicheFile,
   importSharedDocuments,
 } from '../lib/storage/share';
+import type { ShareBundleItem } from '../lib/storage/shareBundle';
 import type { Brief, Fiche, Format, Statut } from '../lib/types';
 import ActionsMenu, { type ActionsMenuSection } from './ActionsMenu';
 import AsyncButton from './AsyncButton';
 import BlockPicker from './BlockPicker';
 import type { CoursEditSeed } from './Cours';
 import AnnotationPdfBar from './AnnotationPdfBar';
-import { CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
+import { CoursFontStepper, CoursReaderControls, CoursReaderModal, CoursToc, useCoursFontStep } from './CoursReader';
 import DriveConfirmModal, { type DriveUploadPending } from './DriveConfirmModal';
 import CustomSelect from './CustomSelect';
 import { SelectField, TextField } from './Field';
 import FitPreview from './FitPreview';
 import PaletteQuick from './PaletteQuick';
 import PdfExportModal from './PdfExportModal';
+import ShareBundleModal from './ShareBundleModal';
 import SlidingGroup from './SlidingGroup';
 import { useCorpus } from './hooks';
 import {
@@ -61,11 +63,17 @@ import {
   DownloadSimple,
   FileText,
   getMatiereMeta,
+  LinkSimple,
   MagnifyingGlass,
   MatiereIcon,
+  ShareNetwork,
+  SidebarSimple,
+  SlidersHorizontal,
+  Square,
   Trash,
   UploadSimple,
   Warning,
+  X,
 } from './icons';
 import { Empty, Notice } from './kit';
 import { messageFor } from './messages';
@@ -139,8 +147,14 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   const [importing, setImporting] = useState(false);
   const [report, setReport] = useState<PdfReport | null>(null);
   const [pdfExportOpen, setPdfExportOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [listCollapsed, setListCollapsed] = useState(false);
+  const [shareModalMode, setShareModalMode] = useState<'export' | 'import' | null>(null);
+  const [shareExportItems, setShareExportItems] = useState<ShareBundleItem[]>([]);
+  const [sharePrepBusy, setSharePrepBusy] = useState(false);
 
   const importInputRef = useRef<HTMLInputElement>(null);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const coursPreview = useRef<HTMLDivElement>(null);
   const coursModalPreview = useRef<HTMLDivElement>(null);
@@ -208,6 +222,24 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   );
   const coursWikiActive = coursWikiOverride ?? isWikipediaFriendlyMatiere(sel?.matiere);
 
+  const activeFilterCount = (matiere ? 1 : 0) + (kindFilter ? 1 : 0) + (statutFilter ? 1 : 0);
+
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (filtersRef.current && !filtersRef.current.contains(e.target as Node)) setFiltersOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFiltersOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [filtersOpen]);
+
   const closeSelection = useCallback(() => {
     setSel(null);
     setFiche(null);
@@ -215,6 +247,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     setCoursReaderOpen(false);
     setConfirmDelete(false);
     setReclassOpen(false);
+    setListCollapsed(false);
   }, []);
 
   const {
@@ -678,6 +711,47 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     }
   };
 
+  const openBulkShare = async () => {
+    if (!corpus || selectedItems.length === 0) return;
+    setSharePrepBusy(true);
+    setMsg('');
+    setDriveOk('');
+    try {
+      const bundleItems: ShareBundleItem[] = [];
+      for (const item of selectedItems) {
+        const { content } = await corpus.readFile(item.path);
+        bundleItems.push({
+          kind: item.kind,
+          name: itemDisplayTitle(item),
+          content,
+        });
+      }
+      if (!bundleItems.length) {
+        setMsg('Aucun document sélectionné à partager.');
+        return;
+      }
+      setShareExportItems(bundleItems);
+      setShareModalMode('export');
+    } catch (e) {
+      setMsg(libraryMessage(e));
+    } finally {
+      setSharePrepBusy(false);
+    }
+  };
+
+  const openCurrentDocShare = () => {
+    if (!sel) return;
+    if (sel.kind === 'cours' && cours) {
+      setShareExportItems([{ kind: 'cours', name: selectedTitle || sel.slug, content: cours }]);
+      setShareModalMode('export');
+      return;
+    }
+    if (sel.kind === 'fiche' && fiche) {
+      setShareExportItems([{ kind: 'fiche', name: fiche.meta.titre || sel.slug, content: `${JSON.stringify(fiche, null, 2)}\n` }]);
+      setShareModalMode('export');
+    }
+  };
+
   const style = useFicheStyle();
   useEffect(() => {
     if (fiche && preview.current) renderFiche(preview.current, fiche, style);
@@ -814,113 +888,197 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   return (
     <div>
       <div className="lib-bar search" data-ui="lib-toolbar">
-        <div className="lib-search-wrap" data-ui="lib-search">
-          <MagnifyingGlass weight="bold" size={16} aria-hidden="true" className="lib-search-ico" />
-          <TextField label="Rechercher (titre, théorème, formule…)" value={text} onChange={(e) => setText(e.target.value)} fieldStyle={{ margin: 0 }} />
-        </div>
-        <CustomSelect
-          label="Matière"
-          value={matiere}
-          showMatiereIcon
-          style={{ width: 220, flex: '0 1 220px' }}
-          options={[
-            { value: '', label: 'Toutes les matières' },
-            ...matieres.map((m) => ({ value: m, label: m })),
-          ]}
-          onChange={setMatiere}
-        />
-        <input
-          ref={importInputRef}
-          type="file"
-          multiple
-          hidden
-          accept=".md,.markdown,.txt,.tex,.json,application/json,text/markdown,text/plain"
-          aria-label="Importer des fiches ou des cours partagés"
-          onChange={(e) => {
-            void handleImportShared(e.target.files);
-            e.target.value = '';
-          }}
-        />
-        <button
-          type="button"
-          className="btn ghost lib-import-btn"
-          disabled={importing}
-          onClick={() => importInputRef.current?.click()}
-        >
-          <UploadSimple weight="fill" size={15} aria-hidden="true" />
-          <span>{importing ? 'Import…' : 'Importer (.md, .json)'}</span>
-        </button>
-
-        {items.length > 0 && (
-          <div className="lib-filters-row">
-            <SlidingGroup
-              ariaLabel="Mode d’affichage de la bibliothèque"
-              value={libView}
-              onChange={(val) => {
-                const next = val as 'grid' | 'graph';
-                setLibView(next);
-                if (next === 'graph' && selectMode) exitSelectMode();
-              }}
-              options={[
-                { value: 'grid', label: 'Mosaïque' },
-                { value: 'graph', label: 'Graphe' },
-              ]}
-            />
-            <SlidingGroup
-              ariaLabel="Filtrer par type"
-              value={kindFilter}
-              onChange={(val) => setKindFilter(val as '' | 'fiche' | 'cours')}
-              options={[
-                { value: '', label: 'Tout' },
-                { value: 'fiche', label: 'Fiches' },
-                { value: 'cours', label: 'Cours' },
-              ]}
-            />
-            <SlidingGroup
-              ariaLabel="Filtrer par statut"
-              value={statutFilter}
-              onChange={(val) => setStatutFilter(val as '' | Statut)}
-              options={[
-                { value: '', label: 'Tous statuts' },
-                { value: 'verifie', label: 'Validés' },
-                { value: 'a_verifier', label: 'À vérifier' },
-              ]}
-            />
-            <CustomSelect
-              label="Trier"
-              value={sortBy}
-              style={{ width: 156, flex: '0 0 156px' }}
-              options={[
-                { value: 'titre', label: 'Titre A–Z' },
-                { value: 'matiere', label: 'Matière' },
-                { value: 'type', label: 'Type' },
-                { value: 'statut', label: 'Statut' },
-              ]}
-              onChange={(val) => setSortBy(val as 'titre' | 'matiere' | 'type' | 'statut')}
-            />
+        <div className="lib-search-row">
+          <div className="lib-search-wrap" data-ui="lib-search">
+            <MagnifyingGlass weight="bold" size={16} aria-hidden="true" className="lib-search-ico" />
+            <TextField label="Rechercher (titre, théorème, formule…)" value={text} onChange={(e) => setText(e.target.value)} fieldStyle={{ margin: 0 }} />
+          </div>
+          <div className="lib-filters-pop-wrap" ref={filtersRef}>
             <button
               type="button"
-              className={selectMode ? 'btn' : 'btn ghost'}
-              aria-pressed={selectMode}
-              onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+              className={`btn ghost lib-filters-btn${filtersOpen || activeFilterCount > 0 ? ' is-active' : ''}`}
+              aria-expanded={filtersOpen}
+              aria-haspopup="dialog"
+              onClick={() => setFiltersOpen((v) => !v)}
             >
-              {selectMode ? 'Terminer' : 'Sélectionner'}
+              <SlidersHorizontal weight={activeFilterCount > 0 ? 'fill' : 'regular'} size={15} aria-hidden="true" />
+              <span>Filtres</span>
+              {activeFilterCount > 0 && <span className="lib-filters-badge tabular">{activeFilterCount}</span>}
             </button>
-            <span className="muted tabular" style={{ fontSize: 13 }}>
-              {shown.length} sur {items.length}
-            </span>
-            {hasFilters && (
+            {filtersOpen && (
+              <div className="lib-filters-popover" role="dialog" aria-label="Filtres et import">
+                <div className="lib-filters-pop-head">
+                  <b>Filtres</b>
+                  <button
+                    type="button"
+                    className="btn ghost expert-mini-btn lib-filters-close"
+                    aria-label="Fermer les filtres"
+                    onClick={() => setFiltersOpen(false)}
+                  >
+                    <X weight="bold" size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="lib-filters-pop-sec">
+                  <span className="lib-filters-pop-label">Matière</span>
+                  <CustomSelect
+                    label="Matière"
+                    value={matiere}
+                    showMatiereIcon
+                    style={{ width: '100%' }}
+                    options={[
+                      { value: '', label: 'Toutes les matières' },
+                      ...matieres.map((m) => ({ value: m, label: m })),
+                    ]}
+                    onChange={setMatiere}
+                  />
+                </div>
+                <div className="lib-filters-pop-sec">
+                  <span className="lib-filters-pop-label">Type</span>
+                  <SlidingGroup
+                    ariaLabel="Filtrer par type"
+                    value={kindFilter}
+                    onChange={(val) => setKindFilter(val as '' | 'fiche' | 'cours')}
+                    options={[
+                      { value: '', label: 'Tout' },
+                      { value: 'fiche', label: 'Fiches' },
+                      { value: 'cours', label: 'Cours' },
+                    ]}
+                  />
+                </div>
+                <div className="lib-filters-pop-sec">
+                  <span className="lib-filters-pop-label">Statut</span>
+                  <SlidingGroup
+                    ariaLabel="Filtrer par statut"
+                    value={statutFilter}
+                    onChange={(val) => setStatutFilter(val as '' | Statut)}
+                    options={[
+                      { value: '', label: 'Tous statuts' },
+                      { value: 'verifie', label: 'Validés' },
+                      { value: 'a_verifier', label: 'À vérifier' },
+                    ]}
+                  />
+                </div>
+                <div className="lib-filters-pop-foot">
+                  <button
+                    type="button"
+                    className="btn ghost lib-import-btn"
+                    disabled={importing}
+                    onClick={() => {
+                      setFiltersOpen(false);
+                      importInputRef.current?.click();
+                    }}
+                  >
+                    <UploadSimple weight="fill" size={15} aria-hidden="true" />
+                    <span>{importing ? 'Import…' : 'Importer (.md, .json)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost lib-import-btn"
+                    onClick={() => {
+                      setFiltersOpen(false);
+                      setShareExportItems([]);
+                      setShareModalMode('import');
+                    }}
+                  >
+                    <LinkSimple weight="bold" size={15} aria-hidden="true" />
+                    <span>Recevoir un lien</span>
+                  </button>
+                  {hasFilters && (
+                    <button
+                      type="button"
+                      className="btn ghost expert-mini-btn"
+                      onClick={() => {
+                        setText('');
+                        setMatiere('');
+                        setKindFilter('');
+                        setStatutFilter('');
+                      }}
+                    >
+                      Réinitialiser
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          <input
+            ref={importInputRef}
+            type="file"
+            multiple
+            hidden
+            accept=".md,.markdown,.txt,.tex,.json,application/json,text/markdown,text/plain"
+            aria-label="Importer des fiches ou des cours partagés"
+            onChange={(e) => {
+              void handleImportShared(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {items.length > 0 && (
+          <div className="lib-filters-row lib-filters-row-clean">
+            <div className="lib-filters-left">
+              <SlidingGroup
+                ariaLabel="Mode d’affichage de la bibliothèque"
+                value={libView}
+                onChange={(val) => {
+                  const next = val as 'grid' | 'graph';
+                  setLibView(next);
+                  if (next === 'graph' && selectMode) exitSelectMode();
+                }}
+                options={[
+                  { value: 'grid', label: 'Mosaïque' },
+                  { value: 'graph', label: 'Graphe' },
+                ]}
+              />
+              {sel && libView === 'grid' && (
+                <button
+                  type="button"
+                  className={`btn ghost lib-pane-toggle${listCollapsed ? ' is-active' : ''}`}
+                  aria-pressed={listCollapsed}
+                  aria-label={listCollapsed ? 'Afficher la liste latérale' : 'Masquer la liste latérale'}
+                  title={listCollapsed ? 'Afficher la liste latérale' : 'Lire en pleine largeur'}
+                  onClick={() => setListCollapsed((v) => !v)}
+                >
+                  {listCollapsed ? (
+                    <Square weight="regular" size={16} aria-hidden="true" />
+                  ) : (
+                    <SidebarSimple weight="regular" size={16} aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              <CustomSelect
+                label="Trier"
+                value={sortBy}
+                style={{ width: 150, flex: '0 0 150px' }}
+                options={[
+                  { value: 'titre', label: 'Titre A–Z' },
+                  { value: 'matiere', label: 'Matière' },
+                  { value: 'type', label: 'Type' },
+                  { value: 'statut', label: 'Statut' },
+                ]}
+                onChange={(val) => setSortBy(val as 'titre' | 'matiere' | 'type' | 'statut')}
+              />
               <button
                 type="button"
-                className="btn ghost expert-mini-btn"
-                onClick={() => {
-                  setText('');
-                  setMatiere('');
-                  setKindFilter('');
-                  setStatutFilter('');
-                }}
+                className={selectMode ? 'btn' : 'btn ghost'}
+                aria-pressed={selectMode}
+                onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
               >
-                Réinitialiser
+                {selectMode ? 'Terminer' : 'Sélectionner'}
+              </button>
+              <span className="muted tabular" style={{ fontSize: 13 }}>
+                {shown.length} sur {items.length}
+              </span>
+            </div>
+            {sel && (
+              <button
+                type="button"
+                className="btn ghost expert-mini-btn lib-desktop-back"
+                aria-label="Fermer le document et revenir à la mosaïque"
+                onClick={closeSelection}
+              >
+                ← Mosaïque
               </button>
             )}
           </div>
@@ -938,6 +1096,15 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
             </span>
           </div>
           <div className="lib-bulk-acts">
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={bulkBusy || sharePrepBusy || selectedItems.length === 0}
+              onClick={() => void openBulkShare()}
+            >
+              <ShareNetwork weight="regular" size={15} aria-hidden="true" />
+              <span>{sharePrepBusy ? 'Préparation…' : 'Partager'}</span>
+            </button>
             <button
               type="button"
               className="btn ghost"
@@ -977,7 +1144,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
       {msg && <Notice kind="error">{msg}</Notice>}
       {driveOk && <Notice kind="ok">{driveOk}</Notice>}
 
-      <div className={sel ? 'lib-workspace has-sel' : 'lib-workspace'}>
+      <div className={sel ? `lib-workspace has-sel${listCollapsed ? ' is-list-collapsed' : ''}` : 'lib-workspace'}>
         <div className="lib-list-pane">
           {shown.length === 0 ? (
             <Empty
@@ -1115,41 +1282,49 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
               <span className="lib-back-hint" aria-hidden="true">Échap</span>
             </div>
             <div className="lib-doc-head">
-              <div>
-                <h2 className="h2" style={{ margin: 0 }}>{selectedTitle}</h2>
-                <p className="lib-doc-meta">
-                  <span>{fiche?.meta.matiere ?? coursMeta?.matiere ?? sel.matiere}</span>
-                  <span aria-hidden="true">—</span>
-                  <span>{fiche?.meta.niveau ?? coursMeta?.niveau ?? 'cpge'}</span>
-                  <span aria-hidden="true">—</span>
-                  <span>{sel.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
-                </p>
-                {onEditCours && sel.kind === 'cours' && cours && (
-                  <button
-                    type="button"
-                    className="btn ghost expert-mini-btn lib-cours-quick-add"
-                    onClick={() => {
-                      const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
-                      onEditCours({
-                        path: sel.path,
-                        sha: coursSha,
-                        meta: {
-                          matiere: parsed.meta.matiere,
-                          niveau: parsed.meta.niveau,
-                          chapitre: parsed.meta.chapitre || sel.slug,
-                          source: parsed.meta.source,
-                        },
-                        md: parsed.body,
-                        appendPrompt: true,
-                      });
-                    }}
-                  >
-                    + Compléter ce cours (PDF / photos)
-                  </button>
+              <div className="lib-doc-head-top">
+                <div className="lib-doc-title-block">
+                  <h2 className="h2" style={{ margin: 0 }}>{selectedTitle}</h2>
+                  <div className="lib-doc-meta-row">
+                    <p className="lib-doc-meta">
+                      <span>{fiche?.meta.matiere ?? coursMeta?.matiere ?? sel.matiere}</span>
+                      <span aria-hidden="true">—</span>
+                      <span>{fiche?.meta.niveau ?? coursMeta?.niveau ?? 'cpge'}</span>
+                      <span aria-hidden="true">—</span>
+                      <span>{sel.kind === 'cours' ? 'Cours' : 'Fiche'}</span>
+                    </p>
+                    {onEditCours && sel.kind === 'cours' && cours && (
+                      <button
+                        type="button"
+                        className="btn ghost expert-mini-btn lib-cours-quick-add"
+                        onClick={() => {
+                          const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+                          onEditCours({
+                            path: sel.path,
+                            sha: coursSha,
+                            meta: {
+                              matiere: parsed.meta.matiere,
+                              niveau: parsed.meta.niveau,
+                              chapitre: parsed.meta.chapitre || sel.slug,
+                              source: parsed.meta.source,
+                            },
+                            md: parsed.body,
+                            appendPrompt: true,
+                          });
+                        }}
+                      >
+                        + Compléter (PDF / photos)
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {cours && coursMode === 'rendu' && (
+                  <CoursFontStepper fontStep={coursFontStep} onFontStep={setCoursFontStep} />
                 )}
               </div>
+            </div>
 
-              <div className="lib-primary-acts">
+            <div className="lib-primary-acts lib-sticky-acts">
                 {cours && (
                   <button
                     type="button"
@@ -1162,22 +1337,13 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                     Mode lecture
                   </button>
                 )}
-                {(fiche || cours) && (
-                  <button
-                    type="button"
-                    className={cours ? 'btn ghost' : 'btn'}
-                    onClick={() => setPdfExportOpen(true)}
-                  >
-                    Exporter en PDF
-                  </button>
-                )}
                 {onEdit && sel.kind === 'fiche' && (
                   <button type="button" className="btn ghost" onClick={() => onEdit(sel.path)}>Modifier</button>
                 )}
                 {onEditCours && sel.kind === 'cours' && cours && (
                   <button
                     type="button"
-                    className="btn ghost"
+                    className="btn ghost lib-edit-btn"
                     onClick={() => {
                       const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
                       onEditCours({
@@ -1194,6 +1360,15 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                     }}
                   >
                     Modifier
+                  </button>
+                )}
+                {(fiche || cours) && (
+                  <button
+                    type="button"
+                    className={cours ? 'btn ghost' : 'btn'}
+                    onClick={() => setPdfExportOpen(true)}
+                  >
+                    Exporter en PDF
                   </button>
                 )}
                 {(fiche || cours) && onStudy && (
@@ -1259,6 +1434,9 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                         subtitle: cours ? 'Markdown, Drive, impression, typo PDF' : 'Partage, Drive, PNG, impression',
                         render: (close) => (
                           <>
+                            <button type="button" role="menuitem" onClick={() => { close(); openCurrentDocShare(); }}>
+                              Partager un lien chiffré
+                            </button>
                             {cours && (
                               <>
                                 <button type="button" role="menuitem" onClick={() => { close(); void handleShareCoursFile(); }}>
@@ -1380,7 +1558,6 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                   Supprimer
                 </button>
               </div>
-            </div>
 
             {confirmDelete && (
               <div className="reclass-panel" role="alertdialog" aria-label="Confirmer la suppression">
@@ -1521,8 +1698,9 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                       onToggleMask={() => setCoursMaskMode((v) => !v)}
                       onRevealAll={() => setAllSpoilersOpen(coursPreview.current, true)}
                       onHideAll={() => setAllSpoilersOpen(coursPreview.current, false)}
+                      hideFontStepper
+                      leftSlot={<AnnotationPdfBar />}
                     />
-                    <AnnotationPdfBar />
                     <CoursToc entries={coursToc} containerRef={coursPreview} />
                     <div ref={coursPreview} className="md-preview cours-reader-surface" data-font-step={coursFontStep} />
                     <CoursReaderModal
@@ -1542,6 +1720,25 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                       onHideAll={() => setAllSpoilersOpen(coursModalPreview.current, false)}
                       previewRef={coursModalPreview}
                       onClose={() => setCoursReaderOpen(false)}
+                      onEdit={
+                        onEditCours && sel.kind === 'cours' && cours
+                          ? () => {
+                              setCoursReaderOpen(false);
+                              const parsed = parseCoursMd(cours, { matiere: sel.matiere, chapitre: sel.slug });
+                              onEditCours({
+                                path: sel.path,
+                                sha: coursSha,
+                                meta: {
+                                  matiere: parsed.meta.matiere,
+                                  niveau: parsed.meta.niveau,
+                                  chapitre: parsed.meta.chapitre || sel.slug,
+                                  source: parsed.meta.source,
+                                },
+                                md: parsed.body,
+                              });
+                            }
+                          : undefined
+                      }
                     />
                   </div>
                 ) : (
@@ -1573,6 +1770,21 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         }
         onClose={() => setPdfExportOpen(false)}
         onExported={(rep) => setReport(rep)}
+      />
+      <ShareBundleModal
+        open={shareModalMode !== null}
+        mode={shareModalMode ?? 'import'}
+        onClose={() => setShareModalMode(null)}
+        corpus={corpus}
+        exportItems={shareExportItems}
+        defaults={loadLastClassification()}
+        onImported={({ cours: c, fiches: f }) => {
+          reloadIndex();
+          const parts: string[] = [];
+          if (c > 0) parts.push(`${c} cours`);
+          if (f > 0) parts.push(`${f} fiche${f > 1 ? 's' : ''}`);
+          if (parts.length > 0) setDriveOk(`Reçu et ajouté : ${parts.join(', ')}.`);
+        }}
       />
     </div>
   );

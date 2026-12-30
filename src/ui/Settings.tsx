@@ -517,14 +517,13 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
             </Section>
 
             <Section
-              title="Flux RSS Cahier de Prépa (local uniquement)"
-              hint="Ton URL privée reste stockée dans ce navigateur uniquement et n’est jamais incluse dans le code."
+              title="Flux RSS Cahier de Prépa"
+              hint="Synchronisé avec ton compte Google (privé)."
             >
               <TextField
                 label="URL RSS personnelle"
                 type="url"
                 placeholder="https://cahier-de-prepa.fr/.../rss.xml"
-                hint="Tape #cdp suivi d’un mot-clé dans un titre, sujet ou chapitre pour chercher directement dans ce flux."
                 value={s.cahierPrepaRssUrl ?? ''}
                 onChange={(e) => set('cahierPrepaRssUrl', e.target.value)}
               />

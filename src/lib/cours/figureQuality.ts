@@ -55,14 +55,19 @@ export type UniversalFigurePipelineResult = {
  * figure de diffraction, optique, bilan de forces, chimie, graphe libre, etc.).
  */
 export const UNIVERSAL_SVG_DRAWING_GUIDE = [
+  'Démarche de reconstruction conceptuelle (priorité absolue) :',
+  '- Tu es un illustrateur de manuel scientifique (style TikZ / LaTeX propre), PAS un calque du coup de crayon.',
+  '- Comprends d’abord le concept scientifique, la topologie et les relations (axes, parallélisme, orthogonalité, symétries, cercles concentriques, sens des vecteurs, connexions, polarités), puis redessine tout à partir de zéro en géométrie canonique parfaite.',
+  '- Ignore les traits tremblés, lignes tordues, cercles ovales, proportions maladroites, ratures ou déséquilibres du croquis manuscrit : corrige-les spontanément comme le ferait un professeur refaisant le schéma au tableau proprement.',
+  '- Conserve en revanche à 100 % l’exactitude sémantique : tous les noms, indices, symboles, unités, sens de flèches, angles cotés, signes et notations utiles.',
   'Conventions graphiques universelles (valables pour tout schéma scientifique ou technique) :',
   '- Structure en calques lisibles : `<defs>` (marqueurs/motifs/dégradés) → `<g id="fond">` → `<g id="geometrie">` → `<g id="annotations">`.',
   '- Réutilise `<defs>` dès que pertinent : `<marker>` pour des pointes de flèches nettes et alignées, `<pattern>` pour des hachures fines (bâti, coupe, mur, masse), `<radialGradient>` pour les volumes/sphères/atomes.',
   '- Hiérarchie des traits : contours principaux `2–2.5px` (`#1E293B`), axes/repères `1.2–1.5px`, arêtes cachées ou traits de construction en pointillés (`stroke-dasharray="5 4"`), cotes et lignes de rappel fines `0.9–1.2px`.',
-  '- Annotations sans collision : place chaque `<text>` à au moins `8–10px` des traits et des autres labels ; utilise `text-anchor` cohérent (`start`, `middle`, `end`) et `dominant-baseline="middle"` ou `dy` propres ; ajoute un fin halo blanc (`paint-order="stroke" stroke="#FFFFFF" stroke-width="3"`) si un label doit passer près d’une ligne.',
+  '- Annotations sans collision : place chaque `<text>` à au moins `12px` des traits et des autres labels ; utilise `text-anchor` cohérent (`start`, `middle`, `end`) et `dominant-baseline="middle"` ou `dy` propres ; INTERDIT de mettre `stroke` ou `paint-order` sur `<text>`/`<tspan>` (cela crée des contours noirs ou des pâtés en mode sombre).',
+  '- Typographie stricte & zéro LaTeX dans le SVG : utilise uniquement `font-family="IBM Plex Sans, Inter, system-ui, sans-serif"`, aucun `$...$`, aucun `\\simeq`, `\\implies`, `\\dfrac`, `\\text{}` (écris directement `≈`, `⇒`, `k/r⁶`, `δ⁺`, `δ⁻`, `200 nm`), et n’intègre JAMAIS de légende « Figure : ... » ni de grand titre centré (la légende est déjà gérée sous le schéma).',
   '- Si le schéma contient des codes couleur signifiants (ex. solides cinématiques distincts en SI, atomes différents en cristallographie, rayons incidents/réfléchis, forces), conserve des teintes sobres et contrastées.',
-  '- Laisse une marge intérieure d’au moins `28px` sur les 4 bords du `viewBox` pour éviter tout texte ou flèche rogné.',
-  '- Respecte l’exactitude des relations géométriques, des angles, des parallélismes, des symboles normalisés (flèches de vecteurs, double barres, hachures, indices, lettres grecques) visibles sur l’original.',
+  '- Laisse une marge intérieure d’au moins `32px` sur les 4 bords du `viewBox` pour éviter tout texte ou flèche rogné.',
   MATH_SVG_STYLE_RULES,
 ].join('\n');
 
@@ -566,9 +571,9 @@ function buildGenerationPrompt(o: {
   lines.push(
     o.hasImage
       ? o.isCropped
-        ? `Reproduis fidèlement en SVG vectoriel net, épuré et exact le schéma visible sur l’image recadrée jointe${o.matiere ? ` (${o.matiere})` : ''}.`
-        : `Reproduis fidèlement en SVG vectoriel net et épuré le schéma « ${label} » présent sur la page source jointe${o.matiere ? ` (${o.matiere})` : ''}.`
-      : `Génère un code SVG propre, lisible et exact illustrant ce schéma de cours${o.matiere ? ` (${o.matiere})` : ''} : « ${label} ».`,
+        ? `Identifie le concept scientifique représenté sur le croquis/schéma joint${o.matiere ? ` (${o.matiere})` : ''} et redessine-le en un schéma SVG vectoriel de qualité manuel scolaire — propre, symétrique et parfaitement équilibré (ne décalque PAS les traits maladroits ou tremblés du dessin original).`
+        : `Identifie le concept scientifique du schéma « ${label} » sur la page source jointe${o.matiere ? ` (${o.matiere})` : ''} et redessine-le en un schéma SVG vectoriel de qualité manuel scolaire — propre, symétrique et lisible (interprète l’idée plutôt que de recopier les maladresses du tracé).`
+      : `Génère un code SVG propre, lisible et de qualité manuel illustrant ce concept de cours${o.matiere ? ` (${o.matiere})` : ''} : « ${label} ».`,
   );
   if (o.caption && o.caption.trim() && o.caption.trim() !== o.description?.trim()) {
     lines.push(`Légende / note de l’étudiant : ${o.caption.trim()}`);
@@ -584,8 +589,8 @@ function buildGenerationPrompt(o: {
     [
       UNIVERSAL_SVG_DRAWING_GUIDE,
       'Format de réponse STRICT :',
-      '1. Écris d’abord 2 à 3 lignes maximum de cadrage géométrique (`Emprise / repères / éléments clés`) pour verrouiller les coordonnées et les alignements.',
-      '2. Donne ensuite le bloc ```svg complet : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="...">...</svg>` (`W` entre 420 et 680, `H` entre 240 et 560 selon le ratio réel du schéma), sans aucun texte après la fermeture du bloc.',
+      '1. Écris d’abord 2 à 3 lignes maximum : `Concept identifié / géométrie idéale / labels` (corrige les maladresses du croquis dès cette étape).',
+      '2. Donne ensuite le bloc ```svg complet : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="...">...</svg>` (`W` entre 420 et 680, `H` entre 240 et 560 selon le ratio idéal du schéma), sans aucun texte après la fermeture du bloc.',
     ].join('\n\n'),
   );
   return lines.join('\n\n');
@@ -599,17 +604,17 @@ function buildVisualQaPrompt(o: {
 }): string {
   const discHint = o.discipline ? DISCIPLINE_HINT[o.discipline] : '';
   return [
-    'Tu es un relecteur graphique rigoureux de manuels de prépa scientifique.',
-    'L’image jointe montre côte à côte : à gauche l’ORIGINAL, à droite le SVG RENDU actuel (ou uniquement le SVG RENDU s’il n’y a pas d’original).',
+    'Tu es un directeur artistique et relecteur scientifique exigeant pour manuels de prépa.',
+    'L’image jointe montre côte à côte : à gauche le croquis/ORIGINAL (souvent mal dessiné à la main), à droite le SVG RENDU actuel (ou uniquement le SVG RENDU s’il n’y a pas d’original).',
     o.description?.trim() ? `Sujet du schéma : ${o.description.trim()}` : '',
     discHint,
     o.issues.length > 0
       ? `Défauts mesurés automatiquement côté navigateur :\n- ${o.issues.join('\n- ')}`
-      : 'Aucun défaut géométrique automatique détecté : reste critique et contrôle la fidélité visuelle réelle.',
-    'Checklist binaire obligatoire (évalue chaque point par OUI ou NON) :\n1. Aucun texte ne touche ni ne traverse un trait ou un autre label ?\n2. Tous les symboles, cotes et notations de l’original sont présents ?\n3. Le sens de toutes les flèches / vecteurs / polarités est exact ?\n4. Les traits pleins, pointillés et hachures sont fidèles ?\n5. Rien n’est coupé ni collé aux bords du viewBox ?',
+      : 'Aucun défaut géométrique automatique détecté : contrôle la clarté pédagogique et la qualité visuelle réelle.',
+    'Checklist binaire obligatoire (évalue chaque point par OUI ou NON) :\n1. Tous les libellés sont-ils STRICTEMENT en français et SANS LaTeX brut (`$`, `\\simeq`, `\\implies`, `\\dfrac`, `\\text{}`) ?\n2. Aucun texte ne touche ni ne traverse un trait, un cadre ou un autre label, et aucun `<text>` n’a de contour (`stroke` / `paint-order`) ?\n3. Le schéma reflète-t-il fidèlement le CONCEPT scientifique (polarités δ⁺/δ⁻ cohérentes, attractions entre charges opposées, sans recopier les maladresses du croquis) ?\n4. Les proportions, alignements, symétries et sens des flèches sont-ils propres ?\n5. Le `viewBox` est-il bien ajusté autour du dessin (pas de texte rogné à droite ni d’immense marge vide) ?',
     'Consigne stricte :',
     '- Si les 5 points sont **OUI** et qu’aucun défaut automatique n’est listé : réponds UNIQUEMENT par le mot `OK`.',
-    '- Si **au moins un point est NON** : écris d’abord 1 à 3 lignes de diagnostic précis (quel élément corriger et comment), puis renvoie le bloc ```svg complet corrigé en préservant tous les `<defs>` et `id` existants (`marker`, `pattern`, `gradient`) afin de ne casser aucune flèche ni hachure. Interdit : `&nbsp;`, `<script>`, `<style>`, `<foreignObject>`, `on*`, `url(...)` externes.',
+    '- Si **au moins un point est NON** : écris d’abord 1 à 3 lignes de diagnostic concret (traduction en français, espacement des labels, recadrage du viewBox ou géométrie), puis renvoie le bloc ```svg complet amélioré en préservant tous les `<defs>` et `id` existants (`marker`, `pattern`, `gradient`). Interdit : `&nbsp;`, `<script>`, `<style>`, `<foreignObject>`, `on*`, `url(...)` externes.',
     'SVG actuel à vérifier / corriger :',
     '```svg\n' + o.svg + '\n```',
   ]
@@ -668,7 +673,7 @@ export async function runUniversalFigurePipeline(o: {
 
   const r1 = await robustPost(o.cfg, {
     contents: [{ role: 'user', parts: genParts }],
-    generationConfig: { temperature: 0.2, responseMimeType: 'text/plain' },
+    generationConfig: { temperature: 0.25, responseMimeType: 'text/plain' },
   });
   callsUsed++;
   modelUsed = o.cfg.models[0];

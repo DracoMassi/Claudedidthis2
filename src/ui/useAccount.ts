@@ -9,8 +9,8 @@ import {
   notifyCloudDraftDeleted,
   notifyCloudDraftSaved,
   pullCloudAccount,
+  pushCloudPrivateSecrets,
   pushCloudProfile,
-  pushCloudSecretKey,
   setActiveSyncUid,
   syncCloudCorpus,
 } from '../lib/firebase/sync';
@@ -147,7 +147,7 @@ export function useAccount(db: Db | null, onSynced?: () => void): AccountState {
         setSyncState('syncing');
         void Promise.all([
           pushCloudProfile(uid, s),
-          pushCloudSecretKey(uid, s.geminiKey),
+          pushCloudPrivateSecrets(uid, s.geminiKey, s.cahierPrepaRssUrl),
         ])
           .then(() => {
             setLastSyncAt(Date.now());

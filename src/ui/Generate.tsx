@@ -8,7 +8,6 @@ import {
   withCurrentOption,
 } from '../lib/classification';
 import { RequestBudget } from '../lib/gemini/budget';
-import { isProgramNiveau } from '../lib/generate/programmes';
 import { blockLabel, countBlocks, mergeRef, refFromJson, removeBlock, removeRef, type RefMode, type RefSet } from '../lib/generate/refs';
 import { AuthError } from '../lib/errors';
 import { dismissJob, isRunning } from '../lib/jobs/store';
@@ -381,9 +380,9 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
   ].filter(Boolean).join(' · ') || 'Optionnel';
 
   const progMeta = [
-    nProg > 0 ? `${nProg} chap. BO` : '',
     nDocs > 0 ? `${nDocs} manuel${nDocs > 1 ? 's' : ''}` : '',
-  ].filter(Boolean).join(' · ') || (isProgramNiveau(f.niveau) ? 'BO disponible' : 'Manuels PDF');
+    nProg > 0 ? 'Programme actif' : '',
+  ].filter(Boolean).join(' · ') || 'Optionnel';
 
   const refsMeta = nRefs > 0 ? `${nRefs} bloc${nRefs > 1 ? 's' : ''}` : 'Aucun bloc';
   const optionsMeta = nOptionsChanged > 0 ? `${nOptionsChanged} réglage${nOptionsChanged > 1 ? 's' : ''} actif${nOptionsChanged > 1 ? 's' : ''}` : 'Par défaut';
@@ -415,7 +414,6 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
             <TextField
               label="Sujet de la fiche"
               required
-              hint="Astuce : tape #cdp suivi d’un mot-clé pour chercher et utiliser un document de ton flux RSS."
               value={f.sujet}
               autoTypeSamples={[
                 'Continuité et dérivabilité',

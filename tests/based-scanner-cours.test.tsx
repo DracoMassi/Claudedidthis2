@@ -544,8 +544,8 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       );
     });
 
-    // Le panneau Programme officiel MPSI & manuels est présent dans Cours
-    expect(host.textContent).toContain('Programme officiel MPSI');
+    // Le panneau Programme & manuels est présent dans Cours
+    expect(host.textContent).toContain('Inclure le programme officiel MPSI');
     expect(host.querySelector('.cours-live-preview mark.md-illisible')?.textContent).toBe('[illisible]');
 
     // Bouton Aller au prochain [illisible] sélectionne [illisible] dans l'éditeur
@@ -847,12 +847,14 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     expect(liveLinks.length).toBeGreaterThanOrEqual(4);
     expect([...liveLinks].some((a) => a.href === 'https://fr.wikipedia.org/wiki/Emmanuel_Kant')).toBe(true);
 
-    const wikiToggle = [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Wikipédia ('))!;
+    const wikiToggle = [...host.querySelectorAll('button')].find((b) =>
+      (b.getAttribute('aria-label') || b.textContent || '').startsWith('Wikipédia ('),
+    )!;
     expect(wikiToggle).toBeTruthy();
     await act(async () => {
       wikiToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(wikiToggle.textContent).toBe('Wikipédia : non');
+    expect(wikiToggle.getAttribute('aria-label') || wikiToggle.textContent).toBe('Wikipédia : non');
     expect(host.querySelectorAll('.cours-live-preview a.wiki-link')).toHaveLength(0);
 
     await act(async () => {
@@ -918,11 +920,13 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     expect(readerLinks.length).toBeGreaterThanOrEqual(3);
     expect([...readerLinks].some((a) => a.href === 'https://fr.wikipedia.org/wiki/Plan_Marshall')).toBe(true);
 
-    const libToggle = [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Wikipédia ('))!;
+    const libToggle = [...host.querySelectorAll('button')].find((b) =>
+      (b.getAttribute('aria-label') || b.textContent || '').startsWith('Wikipédia ('),
+    )!;
     await act(async () => {
       libToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(libToggle.textContent).toBe('Wikipédia : non');
+    expect(libToggle.getAttribute('aria-label') || libToggle.textContent).toBe('Wikipédia : non');
     expect(host.querySelectorAll('.cours-reader-surface a.wiki-link')).toHaveLength(0);
 
     await act(async () => {
@@ -1006,7 +1010,14 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
     await act(async () => {
       await new Promise((r) => setTimeout(r, 20));
     });
+    const filtersBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith('Filtres'))!;
+    await act(async () => {
+      filtersBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Importer (.md, .json)')).toBe(true);
+    await act(async () => {
+      filtersBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
 
     const woolfCard = host.querySelector<HTMLButtonElement>('button.libcard[data-slug="virginia-woolf"]')!;
     await act(async () => {

@@ -1,6 +1,7 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { CoursTocEntry } from '../lib/cours/preview';
+import { Minus, Plus, WikipediaMark } from './icons';
 import { InkCanvasLayer, InkToolbar, useInkAnnotations } from './InkOverlay';
 
 export const COURS_FONT_SIZES = [13, 14, 15, 17, 19] as const;
@@ -33,6 +34,39 @@ export function scrollToCoursHeading(container: HTMLDivElement | null, id: strin
   target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 }
 
+export function CoursFontStepper({
+  fontStep,
+  onFontStep,
+}: {
+  fontStep: number;
+  onFontStep: (next: number) => void;
+}) {
+  return (
+    <div className="reader-font-stepper" role="group" aria-label="Taille du texte">
+      <button
+        type="button"
+        className="btn ghost reader-font-icon-btn"
+        aria-label="Agrandir la taille du texte"
+        title={`Agrandir (${COURS_FONT_SIZES[fontStep]} px)`}
+        disabled={fontStep >= 4}
+        onClick={() => onFontStep(fontStep + 1)}
+      >
+        <Plus weight="bold" size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="btn ghost reader-font-icon-btn"
+        aria-label="Réduire la taille du texte"
+        title={`Réduire (${COURS_FONT_SIZES[fontStep]} px)`}
+        disabled={fontStep <= 0}
+        onClick={() => onFontStep(fontStep - 1)}
+      >
+        <Minus weight="bold" size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 export function CoursReaderControls({
   fontStep,
   onFontStep,
@@ -45,6 +79,8 @@ export function CoursReaderControls({
   onToggleMask,
   onRevealAll,
   onHideAll,
+  hideFontStepper = false,
+  leftSlot,
 }: {
   fontStep: number;
   onFontStep: (next: number) => void;
@@ -57,29 +93,17 @@ export function CoursReaderControls({
   onToggleMask?: () => void;
   onRevealAll?: () => void;
   onHideAll?: () => void;
+  hideFontStepper?: boolean;
+  leftSlot?: ReactNode;
 }) {
+  const wikiLabel = wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non';
   return (
     <div className="cours-reader-bar" role="toolbar" aria-label="Confort de lecture du cours">
       <div className="reader-zoom-group">
-        <button
-          type="button"
-          className="btn ghost"
-          aria-label="Réduire la taille du texte"
-          disabled={fontStep <= 0}
-          onClick={() => onFontStep(fontStep - 1)}
-        >
-          A−
-        </button>
-        <span className="reader-meta-text">{COURS_FONT_SIZES[fontStep]} px</span>
-        <button
-          type="button"
-          className="btn ghost"
-          aria-label="Agrandir la taille du texte"
-          disabled={fontStep >= 4}
-          onClick={() => onFontStep(fontStep + 1)}
-        >
-          A+
-        </button>
+        {leftSlot}
+        {!hideFontStepper && (
+          <CoursFontStepper fontStep={fontStep} onFontStep={onFontStep} />
+        )}
       </div>
       <div className="reader-zoom-group">
         {onToggleMask && (
@@ -109,11 +133,14 @@ export function CoursReaderControls({
         )}
         <button
           type="button"
-          className="btn ghost"
+          className={`btn ghost reader-wiki-btn${wikiActive ? ' is-active' : ''}`}
           aria-pressed={wikiActive}
+          aria-label={wikiLabel}
+          title={wikiLabel}
           onClick={onToggleWiki}
         >
-          {wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+          <WikipediaMark size={17} />
+          {wikiActive && wikiCount > 0 && <span className="reader-wiki-count">{wikiCount}</span>}
         </button>
         {onOpenModal && (
           <button type="button" className="btn ghost" onClick={onOpenModal}>
@@ -170,6 +197,7 @@ export function CoursReaderModal({
   onHideAll,
   previewRef,
   onClose,
+  onEdit,
 }: {
   open: boolean;
   title: string;
@@ -187,6 +215,7 @@ export function CoursReaderModal({
   onHideAll?: () => void;
   previewRef: RefObject<HTMLDivElement>;
   onClose: () => void;
+  onEdit?: () => void;
 }) {
   const [focusMode, setFocusMode] = useState(false);
   const [inkMode, setInkMode] = useState(false);
@@ -227,77 +256,73 @@ export function CoursReaderModal({
     >
       <div className={`reader-modal${focusMode ? ' is-focus' : ''}`}>
         <div className="reader-modal-head">
-          <div className="reader-modal-title">
-            <b>{title}</b>
-            {subtitle && !focusMode && <span className="reader-meta-text">{subtitle}</span>}
+          <div className="reader-modal-head-top">
+            <div className="reader-modal-title">
+              <b>{title}</b>
+              {subtitle && !focusMode && <span className="reader-meta-text">{subtitle}</span>}
+            </div>
+            <div className="reader-modal-head-acts">
+              {onEdit && (
+                <button type="button" className="btn ghost reader-edit-btn" onClick={onEdit}>
+                  Modifier
+                </button>
+              )}
+              <button type="button" className="btn reader-close-btn" onClick={onClose}>Fermer</button>
+            </div>
           </div>
-          {!focusMode && (
+          <div className="reader-modal-tools">
+            {!focusMode && (
+              <div className="reader-zoom-group">
+                <CoursFontStepper fontStep={fontStep} onFontStep={onFontStep} />
+                {onToggleMask && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      aria-pressed={Boolean(maskMode)}
+                      onClick={onToggleMask}
+                    >
+                      {maskMode ? `Tapotement (${maskCount ?? 0})` : 'Mode masque'}
+                    </button>
+                    {maskMode && (maskCount ?? 0) > 0 && onRevealAll && onHideAll && (
+                      <>
+                        <button type="button" className="btn ghost" onClick={onHideAll}>Tout masquer</button>
+                        <button type="button" className="btn ghost" onClick={onRevealAll}>Tout révéler</button>
+                      </>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  className={`btn ghost reader-wiki-btn${wikiActive ? ' is-active' : ''}`}
+                  aria-pressed={wikiActive}
+                  aria-label={wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+                  title={wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+                  onClick={onToggleWiki}
+                >
+                  <WikipediaMark size={17} />
+                  {wikiActive && wikiCount > 0 && <span className="reader-wiki-count">{wikiCount}</span>}
+                </button>
+              </div>
+            )}
             <div className="reader-zoom-group">
               <button
                 type="button"
-                className="btn ghost"
-                aria-label="Réduire la taille du texte"
-                disabled={fontStep <= 0}
-                onClick={() => onFontStep(fontStep - 1)}
+                className={`btn ghost${inkMode ? ' is-active' : ''}`}
+                aria-pressed={inkMode}
+                onClick={() => setInkMode((v) => !v)}
               >
-                A−
+                {inkMode ? 'Fin d’annotation' : 'Annoter'}
               </button>
-              <span className="reader-meta-text">{COURS_FONT_SIZES[fontStep]} px</span>
               <button
                 type="button"
                 className="btn ghost"
-                aria-label="Agrandir la taille du texte"
-                disabled={fontStep >= 4}
-                onClick={() => onFontStep(fontStep + 1)}
+                aria-pressed={focusMode}
+                onClick={() => setFocusMode((v) => !v)}
               >
-                A+
-              </button>
-              {onToggleMask && (
-                <>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    aria-pressed={Boolean(maskMode)}
-                    onClick={onToggleMask}
-                  >
-                    {maskMode ? `Tapotement (${maskCount ?? 0})` : 'Mode masque'}
-                  </button>
-                  {maskMode && (maskCount ?? 0) > 0 && onRevealAll && onHideAll && (
-                    <>
-                      <button type="button" className="btn ghost" onClick={onHideAll}>Tout masquer</button>
-                      <button type="button" className="btn ghost" onClick={onRevealAll}>Tout révéler</button>
-                    </>
-                  )}
-                </>
-              )}
-              <button
-                type="button"
-                className="btn ghost"
-                aria-pressed={wikiActive}
-                onClick={onToggleWiki}
-              >
-                {wikiActive ? `Wikipédia (${wikiCount})` : 'Wikipédia : non'}
+                {focusMode ? 'Afficher outils' : 'Focus'}
               </button>
             </div>
-          )}
-          <div className="reader-zoom-group">
-            <button
-              type="button"
-              className={`btn ghost${inkMode ? ' is-active' : ''}`}
-              aria-pressed={inkMode}
-              onClick={() => setInkMode((v) => !v)}
-            >
-              {inkMode ? 'Fin d’annotation' : 'Annoter'}
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              aria-pressed={focusMode}
-              onClick={() => setFocusMode((v) => !v)}
-            >
-              {focusMode ? 'Afficher outils' : 'Focus'}
-            </button>
-            <button type="button" className="btn reader-close-btn" onClick={onClose}>Fermer</button>
           </div>
         </div>
         {inkMode && (

@@ -322,7 +322,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .md-preview { max-width: min(78ch, 100%); width: 100%; min-width: 0; font-size: 16px; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
 .md-preview > :first-child { margin-top: 0; }
 .md-preview > :last-child { margin-bottom: 0; }
-.md-preview h1 { font-family: var(--font-titre); font-size: clamp(24px, 3vw, 32px); line-height: 1.15; color: var(--accent-text); margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
+.md-preview h1 { font-family: var(--font-titre); font-size: clamp(24px, 3vw, 32px); line-height: 1.15; color: var(--accent); margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
 .md-preview h2 { font-family: var(--font-section); font-size: 21px; font-weight: 700; color: var(--accent-dark); margin: 24px 0 10px; }
 .md-preview h3 { font-family: var(--font-section); font-size: 17px; font-weight: 700; margin: 18px 0 8px; }
 .md-preview h4 { font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); margin: 14px 0 6px; }
@@ -1093,8 +1093,9 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   background: var(--fig-bg);
   border: 1px solid var(--hair);
   border-radius: 14px;
-  padding: 14px 16px;
+  padding: 12px 14px;
   overflow: hidden;
+  cursor: zoom-in;
 }
 .md-figure-canvas:has(> img.md-figure-img) {
   background: #ffffff;
@@ -1102,9 +1103,14 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 }
 .md-figure-canvas svg {
   display: block;
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   height: auto;
   max-height: 440px;
+  margin: 0 auto;
+}
+.md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) text {
+  font-family: "IBM Plex Sans", Inter, system-ui, -apple-system, sans-serif !important;
 }
 .md-figure-canvas svg.seq-graph {
   font-family: var(--font-corps, "IBM Plex Sans", "Inter Variable", Inter, system-ui, sans-serif);
@@ -1252,68 +1258,71 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   fill: #34d399;
 }
 /* Adaptation automatique par luminance (`data-seq-*` posés au rendu par `svgDarkMode.ts`, sans altérer le SVG source ni les exports PDF) */
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="paper"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="paper"] {
   fill: var(--fig-bg) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="ink"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="ink"] {
   fill: color-mix(in srgb, var(--text) 92%, transparent) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="muted"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="muted"] {
   fill: color-mix(in srgb, var(--text) 74%, transparent) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-blue"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="tone-blue"] {
   fill: #60a5fa !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-red"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="tone-red"] {
   fill: color-mix(in srgb, var(--accent) 88%, #ff6b81) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-green"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="tone-green"] {
   fill: #34d399 !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-amber"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="tone-amber"] {
   fill: #fbbf24 !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-violet"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="tone-violet"] {
   fill: #c084fc !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-fill="tone-cyan"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-fill="tone-cyan"] {
   fill: #22d3ee !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="paper"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="paper"] {
   stroke: var(--fig-bg) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="hair"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="hair"] {
   stroke: color-mix(in srgb, var(--text) 20%, transparent) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="ink"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="ink"] {
   stroke: color-mix(in srgb, var(--text) 90%, transparent) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="muted"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="muted"] {
   stroke: color-mix(in srgb, var(--text) 62%, transparent) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-blue"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="tone-blue"] {
   stroke: #60a5fa !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-red"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="tone-red"] {
   stroke: color-mix(in srgb, var(--accent) 92%, #ff5c77) !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-green"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="tone-green"] {
   stroke: #34d399 !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-amber"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="tone-amber"] {
   stroke: #fbbf24 !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-violet"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="tone-violet"] {
   stroke: #c084fc !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) [data-seq-stroke="tone-cyan"] {
+:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) [data-seq-stroke="tone-cyan"] {
   stroke: #22d3ee !important;
 }
-:root[data-mode="dark"] :is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono) text[data-seq-text-halo="1"] {
-  paint-order: stroke fill;
-  stroke: var(--fig-bg);
-  stroke-width: 3px;
-  stroke-linejoin: round;
+:is(.cours-reader-surface, .fc-face-md) .md-figure-canvas svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) :is(text, tspan) {
+  font-family: "IBM Plex Sans", Inter, system-ui, -apple-system, sans-serif !important;
+  stroke: none !important;
+  paint-order: fill;
+}
+.fig-zoom-svg-host svg:not(.seq-graph):not(.seq-smiles):not(.seq-chrono):not(.seq-bode):not(.seq-bloc):not(.seq-liaison) :is(text, tspan) {
+  stroke: none !important;
+  paint-order: fill;
 }
 /* Barre PDF Wellnote compacte (repliée par défaut en lecture) */
 .annotation-pdf-fold {
@@ -5150,3 +5159,468 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
     justify-content: center;
   }
 }
+
+/* ───────── Optimisations mobile globales (iOS Safari, PWA & tactiles) ───────── */
+.reader-modal-head-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.reader-modal-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+@media (min-width: 641px) {
+  .reader-modal-head-top {
+    display: contents;
+  }
+  .reader-modal-tools {
+    display: contents;
+  }
+  .reader-close-btn {
+    order: 99;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Voile flouté discret sous la barre d'état iOS pour éviter le texte collé sous l'heure */
+  body::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: env(safe-area-inset-top, 0px);
+    z-index: 115;
+    pointer-events: none;
+    background: color-mix(in srgb, var(--page-bg) 82%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  /* Réactivité tactile & suppression du flash gris iOS */
+  button,
+  a,
+  summary,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Barre d'action flottante (Générer / Relire) placée AU-DESSUS de la barre d'onglets mobile */
+  .actionbar {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+    z-index: 90;
+    padding: 10px 12px;
+    gap: 8px;
+    border-radius: 16px;
+  }
+  .actionbar .grow {
+    flex: 1 1 100%;
+    font-size: 13px;
+  }
+  /* Barre d'onglets mobile légèrement plus confortable au pouce */
+  .mobile-tabbar {
+    padding: 5px;
+  }
+  .mobile-tabbar-btn {
+    min-height: 50px;
+    font-size: 10px;
+  }
+  /* Formules et tableaux scrollables sans jamais élargir la page */
+  .md-preview .katex-display,
+  .md-preview pre {
+    -webkit-overflow-scrolling: touch;
+  }
+  .md-preview .table-wrap,
+  .md-preview table {
+    -webkit-overflow-scrolling: touch;
+  }
+  .md-preview table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .app .topbar {
+    padding-top: 6px;
+    gap: 8px;
+    align-items: center;
+  }
+  .app .topbar .app-logo-brand-img {
+    height: 24px !important;
+    max-width: 112px;
+  }
+  .app .topbar .app-logo-wrap {
+    font-size: 17px !important;
+    gap: 7px;
+  }
+  .app .topbar .app-logo-img {
+    height: 22px !important;
+  }
+  .app .topbar .app-logo-badge {
+    width: 24px !important;
+    height: 24px !important;
+  }
+  /* Bibliothèque et Réglages sont déjà dans la barre basse mobile : on garde uniquement la recherche */
+  .app .topbar-quick > button:not(.cmdk-trigger) {
+    display: none;
+  }
+  .app .topbar-quick {
+    gap: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .app .topbar-quick .cmdk-trigger {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Titres, sous-titres et en-têtes centrés sur mobile */
+  .pagehead {
+    text-align: center;
+    margin: 10px 0 14px;
+  }
+  .pagehead .titre {
+    font-size: clamp(26px, 7.6vw, 34px);
+    margin-bottom: 4px;
+  }
+  .pagehead .lead {
+    margin-inline: auto;
+    font-size: 14px;
+    line-height: 1.4;
+    max-width: 32ch;
+  }
+  .group-head,
+  .lib-doc-head > div,
+  .empty,
+  .lib-count {
+    text-align: center;
+  }
+  .group-head p {
+    margin-inline: auto;
+    font-size: 13.5px;
+  }
+
+  /* Onboarding compact mobile */
+  .onboarding-card {
+    padding: 14px;
+  }
+  .onboarding-head {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .onboarding-head .h2 {
+    font-size: 18px;
+  }
+  .onboarding-head .ob-lead {
+    font-size: 13px;
+    line-height: 1.4;
+    max-width: 30ch;
+  }
+  .onboarding-head .ob-dismiss-btn {
+    min-height: 32px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+  .onboarding-steps {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .onboarding-steps li {
+    padding: 12px;
+    gap: 10px;
+  }
+  .ob-num {
+    width: 24px;
+    height: 24px;
+    font-size: 12.5px;
+  }
+  .ob-body {
+    width: 100%;
+    gap: 5px;
+  }
+  .ob-body b {
+    font-size: 14px;
+  }
+  .ob-body p {
+    font-size: 12.5px;
+    line-height: 1.4;
+  }
+  .ob-filiere-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .ob-filiere-grid > button {
+    width: 100%;
+    min-height: 34px;
+    padding: 0 6px;
+    font-size: 12.5px;
+    justify-content: center;
+  }
+  .ob-fields-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .ob-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .ob-actions > .btn,
+  .ob-actions > a.btn {
+    width: 100%;
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 12.5px;
+    justify-content: center;
+    text-align: center;
+  }
+  .ob-actions > .btn:first-child {
+    grid-column: 1 / -1;
+  }
+  .ob-actions > .btn:nth-child(2):last-child {
+    grid-column: 1 / -1;
+  }
+  .ob-step2-actions > .btn:nth-child(4):last-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Police plus compacte dans les zones de texte et champs sur mobile */
+  input[type="text"],
+  input[type="search"],
+  input[type="email"],
+  input[type="number"],
+  input[type="password"],
+  input[type="url"],
+  input:not([type]),
+  select,
+  .fc-search input,
+  .cmdk-input,
+  .cours-repair-input {
+    font-size: 13.5px !important;
+  }
+  textarea,
+  .cours-md-textarea {
+    font-size: 13px !important;
+  }
+
+  /* Lecteur plein écran (CoursReaderModal) : en-tête 2 lignes compact + safe-area iOS */
+  .reader-modal-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: max(10px, env(safe-area-inset-top, 0px)) 12px 8px;
+  }
+  .reader-modal-head-top {
+    justify-content: space-between;
+  }
+  .reader-modal-title {
+    min-width: 0;
+  }
+  .reader-modal-title > b {
+    display: block;
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .reader-modal-tools,
+  .cours-reader-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .reader-modal-tools::-webkit-scrollbar,
+  .cours-reader-bar::-webkit-scrollbar,
+  .ink-toolbar::-webkit-scrollbar,
+  .fc-deck-tabs::-webkit-scrollbar,
+  .fc-anki-actions::-webkit-scrollbar,
+  .app .kholle-tabs-row::-webkit-scrollbar {
+    display: none;
+  }
+  .reader-modal-tools .reader-zoom-group,
+  .cours-reader-bar .reader-zoom-group {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .reader-modal-tools .btn,
+  .cours-reader-bar .btn {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 13px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  .reader-modal-body {
+    padding: 12px 12px max(28px, calc(env(safe-area-inset-bottom, 0px) + 20px));
+  }
+  .ink-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .ink-toolbar > * {
+    flex: 0 0 auto;
+  }
+
+  /* Éditeur Cours : outils réparation empilés, zone de texte fluide et boutons en grille */
+  .cours-repair-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .cours-repair-row .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .cours-md-textarea {
+    min-height: 280px;
+    padding: 12px;
+    line-height: 1.5;
+  }
+  .cours-edit-pane > .toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .cours-edit-pane > .toolbar > .sp {
+    display: none;
+  }
+  .cours-edit-pane > .toolbar > .btn:first-child {
+    grid-column: 1 / -1;
+  }
+  .cours-edit-pane > .toolbar > .btn,
+  .cours-edit-pane > .toolbar > .lib-actions-wrap,
+  .cours-edit-pane > .toolbar > .lib-actions-wrap > .btn {
+    width: 100%;
+    min-height: 38px;
+    padding: 0 10px;
+    font-size: 13px;
+    justify-content: center;
+  }
+
+  /* Flashcards : onglets & barres d'actions sur une ligne fluide, zones tactiles agrandies */
+  .fc-deck-tabs,
+  .fc-anki-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .fc-deck-tabs > *,
+  .fc-anki-actions > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .fc-meta-bar {
+    padding: 12px;
+    gap: 10px;
+  }
+  .fc-subbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .fc-search {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
+  .fc-subbar-acts {
+    gap: 6px;
+  }
+  .fc-subbar-acts > button {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 36px;
+    font-size: 13px;
+  }
+  .fc-card-head {
+    padding: 9px 12px;
+  }
+  .fc-card-tools button {
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .fc-face {
+    padding: 12px 14px;
+  }
+
+  /* Khôlles & TD : onglets fluides et barres empilées proprement */
+  .app .kholle-tabs-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .app .kholle-rss-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .app .kholle-result-bar {
+    gap: 6px;
+  }
+  .app .kholle-result-bar > .btn {
+    min-height: 36px;
+    font-size: 13px;
+  }
+
+  /* Palette de commandes ⌘K : adaptée au clavier mobile */
+  .cmdk-backdrop {
+    padding: max(14px, calc(env(safe-area-inset-top, 0px) + 10px)) 10px 16px;
+  }
+  .cmdk-panel {
+    border-radius: 18px;
+  }
+  .cmdk-kbd {
+    display: none;
+  }
+  .cmdk-list {
+    max-height: min(60dvh, 420px);
+  }
+  .cmdk-item {
+    min-height: 46px;
+  }
+
+  /* Modale raccourcis & Drive */
+  .shortcuts-panel {
+    width: calc(100vw - 20px);
+    max-height: 82dvh;
+    border-radius: 18px;
+  }
+  .drive-modal {
+    width: calc(100vw - 20px);
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+    border-radius: 18px;
+  }
+}
+

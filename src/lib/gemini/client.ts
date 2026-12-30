@@ -106,6 +106,85 @@ export async function postGemini(o: PostOpts): Promise<string> {
   return (await postGeminiDetailed(o)).text;
 }
 
+export const NANO_BANANA_MODEL = 'gemini-3.1-flash-lite-image';
+
+/**
+ * Génère une illustration raster (PNG/JPEG) via Nano Banana (`gemini-3.1-flash-lite-image`)
+ * pour les cas exceptionnels où un schéma vectoriel SVG ne suffit pas (ex. anatomie, illustration organique).
+ */
+export async function generateNanoBananaImage(o: {
+  key: string;
+  prompt: string;
+  sourceImage?: { mime: string; data: Uint8Array };
+  model?: string;
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<{ dataUrl: string; mime: string }> {
+  const f = o.fetchImpl ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const model = (o.model || NANO_BANANA_MODEL).trim();
+  const parts: unknown[] = [];
+  if (o.sourceImage) {
+    parts.push({
+      inlineData: {
+        mimeType: o.sourceImage.mime,
+        data: toBase64(o.sourceImage.data),
+      },
+    });
+  }
+  parts.push({ text: o.prompt });
+
+  const comp = withTimeoutSignal(o.signal, o.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS);
+  try {
+    let r: Response;
+    try {
+      r = await f(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(o.key)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              responseModalities: ['IMAGE'],
+            },
+          }),
+          signal: comp.signal,
+        },
+      );
+    } catch (err) {
+      if (comp.didTimeout()) throw new NetworkError('Nano Banana n’a pas répondu à temps.');
+      if (isAbortError(err) || o.signal?.aborted) throw err;
+      throw new NetworkError('Nano Banana n’a pas répondu.');
+    }
+    if (r.status === 429) throw new RateLimitError(await retryAfterSec(r));
+    if (r.status === 401 || r.status === 403) throw new AuthError('Clé refusée (vérifie que la facturation est active pour la génération d’images).');
+    if (RETRYABLE_STATUS.has(r.status)) throw new ServerBusyError(r.status);
+    if (!r.ok) {
+      const txt = await r.text().catch(() => '');
+      throw new NetworkError(`Nano Banana a répondu ${r.status}${txt && txt.length < 180 ? ` : ${txt}` : ''}`);
+    }
+    const j = (await r.json()) as {
+      candidates?: {
+        content?: {
+          parts?: { inlineData?: { mimeType?: string; data?: string }; text?: string }[];
+        };
+      }[];
+    };
+    const imgPart = j.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
+    if (!imgPart?.inlineData?.data) {
+      throw new NetworkError('Nano Banana n’a renvoyé aucune image (vérifie l’accès au modèle image sur ta clé).');
+    }
+    const mime = imgPart.inlineData.mimeType || 'image/png';
+    return {
+      mime,
+      dataUrl: `data:${mime};base64,${imgPart.inlineData.data}`,
+    };
+  } finally {
+    comp.cleanup();
+  }
+}
+
 /**
  * Envoie un corps `streamGenerateContent?alt=sse` à Gemini et transmet le texte accumulé
  * à chaque morceau reçu. Le délai d'inactivité est réinitialisé à chaque fragment reçu.

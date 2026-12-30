@@ -27,11 +27,12 @@
     },
     "UserSecrets": {
       "title": "UserSecrets",
-      "description": "Clé API Gemini personnelle isolée dans un document strictement privé par utilisateur.",
+      "description": "Clé API Gemini personnelle et URL RSS privée Cahier de Prépa isolées dans un document strictement privé par utilisateur.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "geminiKey": { "type": "string", "maxLength": 256 },
+        "cahierPrepaRssUrl": { "type": "string", "maxLength": 500, "pattern": "^(|https?://.+)$" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "geminiKey", "updatedAt"]
@@ -82,6 +83,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "targetKind", "targetKey", "clientDeletedAt", "createdAt", "updatedAt"]
+    },
+    "SharedBundle": {
+      "title": "SharedBundle",
+      "description": "Paquet chiffré côté client (AES-GCM 256, clé uniquement dans #fragment) de cours et fiches partagés par lien autodestructible.",
+      "type": "object",
+      "properties": {
+        "v": { "type": "number" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ciphertext": { "type": "string", "minLength": 1, "maxLength": 850000 },
+        "iv": { "type": "string", "minLength": 12, "maxLength": 40 },
+        "itemCount": { "type": "number" },
+        "maxReads": { "type": "number" },
+        "reads": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["v", "creatorId", "ciphertext", "iv", "itemCount", "maxReads", "reads", "expiresAt", "createdAt"]
     }
   },
   "firestore": {
@@ -104,6 +122,10 @@
     "/users/{userId}/tombstones/{tombId}": {
       "schema": { "$ref": "#/entities/SyncTombstone" },
       "description": "Tombstones de suppression pour éviter qu'un élément supprimé ne revienne depuis un autre appareil."
+    },
+    "/shared_bundles/{shareId}": {
+      "schema": { "$ref": "#/entities/SharedBundle" },
+      "description": "Liens courts autodestructibles contenant uniquement un blob compressé et chiffré (zero-knowledge)."
     }
   }
 }

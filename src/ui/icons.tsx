@@ -18,12 +18,18 @@ import {
   FolderOpen,
   GearSix,
   Graph,
+  LinkSimple,
   MagnifyingGlass,
   MathOperations,
+  Minus,
   PenNib,
+  Plus,
   Scroll,
+  ShareNetwork,
+  SidebarSimple,
   SlidersHorizontal,
   Sparkle,
+  Square,
   SquaresFour,
   Stack,
   TerminalWindow,
@@ -31,6 +37,7 @@ import {
   Trash,
   UploadSimple,
   Warning,
+  X,
   type IconProps,
 } from '@phosphor-icons/react';
 import type { ComponentType } from 'react';
@@ -79,6 +86,27 @@ export function MatiereIcon({
   );
 }
 
+/** Monogramme « W » minimaliste façon Wikipédia (sans dépendance externe). */
+export function WikipediaMark({ size = 16, className = '' }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className || undefined}
+    >
+      <path
+        d="M3.2 6.5h3.1l2.7 8.8 2.4-7.1-.7-1.7h2.8l2.5 8.8 2.6-8.8h2.2l-3.9 11.4h-2l-2.3-7.6-2.4 7.6h-2L3.2 6.5Z"
+        fill="currentColor"
+      />
+      <line x1="2.8" y1="6.5" x2="6.8" y2="6.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+      <line x1="17.2" y1="6.5" x2="21.2" y2="6.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export {
   ArrowCounterClockwise,
   ArrowLeft,
@@ -97,16 +125,23 @@ export {
   FolderOpen,
   GearSix,
   Graph,
+  LinkSimple,
   MagnifyingGlass,
   MathOperations,
+  Minus,
   PenNib,
+  Plus,
   Scroll,
+  ShareNetwork,
+  SidebarSimple,
   SlidersHorizontal,
   Sparkle,
+  Square,
   SquaresFour,
   Stack,
   TerminalWindow,
   Trash,
   UploadSimple,
   Warning,
+  X,
 };

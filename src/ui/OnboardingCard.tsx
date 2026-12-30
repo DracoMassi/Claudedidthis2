@@ -74,13 +74,13 @@ export default function OnboardingCard({
       <div className="onboarding-head">
         <div>
           <h2 className="h2" style={{ margin: '0 0 4px' }}>Bienvenue sur Séquentia</h2>
-          <p className="muted" style={{ margin: 0, fontSize: 15 }}>
-            Un seul compte pour retrouver tes cours et fiches partout, puis ta clé Gemini gratuite.
+          <p className="muted ob-lead" style={{ margin: 0 }}>
+            Synchronise ton compte, puis configure ta filière et ta clé Gemini.
           </p>
         </div>
         <button
           type="button"
-          className="btn ghost"
+          className="btn ghost ob-dismiss-btn"
           onClick={() => {
             saveSettings({ onboardingDismissed: true });
             onDismiss();
@@ -94,24 +94,24 @@ export default function OnboardingCard({
         <li data-done={step1Done ? '1' : undefined}>
           <div className="ob-num">1</div>
           <div className="ob-body">
-            <b>Connecte ton compte Google</b>
+            <b>Compte Google</b>
             <p>
-              Tes cours, fiches, réglages et ta clé Gemini se synchronisent automatiquement entre ton ordinateur et ton iPad.
+              Synchronise tes cours, fiches et réglages entre tes appareils.
             </p>
             {isSignedIn ? (
-              <div className="muted" style={{ fontSize: 14 }}>
-                Connecté en tant que <b>{account?.user?.displayName || account?.user?.email}</b>
+              <div className="muted" style={{ fontSize: 13.5 }}>
+                Connecté : <b>{account?.user?.displayName || account?.user?.email}</b>
                 {' — '}
                 <span>
                   {account?.syncState === 'syncing'
-                    ? 'Synchronisation…'
+                    ? 'Synchro…'
                     : account?.syncState === 'offline'
-                      ? 'Hors ligne (reprise auto)'
-                      : 'Synchro automatique active'}
+                      ? 'Hors ligne'
+                      : 'Synchro active'}
                 </span>
               </div>
             ) : (
-              <div className="toolbar" style={{ marginBottom: 0 }}>
+              <div className="toolbar ob-actions" style={{ marginBottom: 0 }}>
                 <button
                   type="button"
                   className="btn"
@@ -128,7 +128,7 @@ export default function OnboardingCard({
                     onDismiss();
                   }}
                 >
-                  Continuer sans compte
+                  Sans compte
                 </button>
               </div>
             )}
@@ -139,12 +139,12 @@ export default function OnboardingCard({
         <li data-done={step2Done ? '1' : undefined}>
           <div className="ob-num">2</div>
           <div className="ob-body">
-            <b>Filière, clé Gemini &amp; modèle</b>
+            <b>Filière &amp; clé Gemini</b>
             <p>
-              Flash-Lite est sélectionné par défaut : rapide et suffisant pour la plupart des cours et fiches sur le quota gratuit.
+              Flash-Lite est actif par défaut.
             </p>
 
-            <div className="toolbar" style={{ marginBottom: 10 }} role="group" aria-label="Filière">
+            <div className="toolbar ob-filiere-grid" style={{ marginBottom: 10 }} role="group" aria-label="Filière">
               {FILIERES.map((f) => (
                 <button
                   key={f}
@@ -157,9 +157,9 @@ export default function OnboardingCard({
               ))}
             </div>
 
-            <div className="grid2" style={{ alignItems: 'end', marginBottom: 10 }}>
+            <div className="grid2 ob-fields-grid" style={{ alignItems: 'end', marginBottom: 10 }}>
               <label className="field">
-                <span>Clé Gemini personnelle</span>
+                <span>Clé Gemini</span>
                 <input
                   type="password"
                   autoComplete="off"
@@ -190,7 +190,7 @@ export default function OnboardingCard({
               </label>
             </div>
 
-            <div className="toolbar" style={{ marginBottom: 0 }}>
+            <div className="toolbar ob-actions ob-step2-actions" style={{ marginBottom: 0 }}>
               <button type="button" className="btn" onClick={handleSaveKeyAndModel}>
                 Enregistrer
               </button>
@@ -200,14 +200,14 @@ export default function OnboardingCard({
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Obtenir ma clé gratuite
+                Obtenir ma clé
               </a>
               <button type="button" className="btn ghost" onClick={onGoCours}>
                 Importer un cours
               </button>
               {!hasContent && corpus && (
                 <AsyncButton className="btn ghost" successLabel="Exemple prêt" run={loadSample}>
-                  Essayer un exemple
+                  Exemple
                 </AsyncButton>
               )}
             </div>

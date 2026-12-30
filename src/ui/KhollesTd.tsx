@@ -174,6 +174,15 @@ export default function KhollesTd({
   const [rssQuery, setRssQuery] = useState('');
   const [rssFilter, setRssFilter] = useState<'all' | 'kholle' | 'td' | 'cours'>('all');
 
+  useEffect(() => {
+    const syncRssFromSettings = () => {
+      const next = getSettings().cahierPrepaRssUrl ?? '';
+      setRssUrl((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener('sequentia-settings-changed', syncRssFromSettings);
+    return () => window.removeEventListener('sequentia-settings-changed', syncRssFromSettings);
+  }, []);
+
   // Document interactif résultant
   const [resultMd, setResultMd] = useState('');
   const [maskMode, setMaskMode] = useState(true);
@@ -587,9 +596,7 @@ export default function KhollesTd({
                   <span>
                     <b>BO {getProgrammeLabel(niveau)}</b>
                     <small className="muted" style={{ display: 'block' }}>
-                      {includeBo && matchedBoEntries.length > 0
-                        ? `${matchedBoEntries.length} module${matchedBoEntries.length > 1 ? 's' : ''} : ${matchedBoEntries.map((e) => e.titre).join(' · ')}`
-                        : 'Injecte automatiquement les exigibles et le hors-programme.'}
+                      Prendre en compte le programme officiel.
                     </small>
                   </span>
                 </label>
@@ -598,8 +605,7 @@ export default function KhollesTd({
             <div className="kholle-title-field">
               <TextField
                 label="Titre du document"
-                placeholder={mode === 'kholle' ? 'Ex. Semaine 12 — Intégration ou #cdp' : mode === 'td' ? 'Ex. TD 8 — Polynômes ou #cdp' : 'Ex. Chapitre 6 — Espaces euclidiens ou #cdp'}
-                hint="Astuce : tape #cdp suivi d’un mot-clé pour chercher un énoncé/corrigé dans ton flux RSS."
+                placeholder={mode === 'kholle' ? 'Ex. Semaine 12 — Intégration' : mode === 'td' ? 'Ex. TD 8 — Polynômes' : 'Ex. Chapitre 6 — Espaces euclidiens'}
                 value={titre}
                 onChange={(e) => setTitre(e.target.value)}
                 onBlur={() => {
@@ -803,7 +809,7 @@ export default function KhollesTd({
             <div className="kholle-veille-stack">
               <Section
                 title="Flux RSS Cahier de Prépa"
-                hint="Ton URL RSS personnelle reste uniquement dans ce navigateur."
+                hint="Synchronisé avec ton compte Google (privé)."
               >
                 <div className="kholle-rss-form">
                   <div className="kholle-rss-url-wrap">

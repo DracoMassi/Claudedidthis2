@@ -283,8 +283,12 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     const tviCard = host.querySelector('button.libcard[data-slug="theoreme-des-valeurs-intermediaires"]');
     expect(tviCard?.textContent).toContain('Théorème des valeurs intermédiaires');
 
-    // Filtre Type dans Bibliothèque
-    click(buttonByText('Cours'));
+    // Filtre Type dans Bibliothèque (menu Filtres)
+    click(buttonByText('Filtres'));
+    const typeCoursBtn = [...host.querySelectorAll<HTMLButtonElement>('.lib-filters-popover button')].find(
+      (b) => b.textContent?.trim() === 'Cours',
+    );
+    click(typeCoursBtn);
     expect(host.querySelector('button.libcard[data-slug="theoreme-des-valeurs-intermediaires"]')).toBeNull();
     expect(host.querySelector('button.libcard[data-slug="continuite-et-tvi-exemple"]')).not.toBeNull();
   });

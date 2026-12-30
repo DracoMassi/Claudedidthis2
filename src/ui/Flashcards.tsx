@@ -619,7 +619,7 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
             </Empty>
           ) : (
             <div className="fc-grid">
-              {filteredCards.map((card, idx) => {
+              {filteredCards.map((card) => {
                 const isEditing = editingId === card.id && draftCard !== null;
                 const realIdx = activeDeck.cards.findIndex((c) => c.id === card.id);
                 const meta = FLASHCARD_KIND_META[card.kind];
@@ -711,10 +711,6 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
                           <CardFacePreview content={card.verso} placeholder="Verso vide" />
                         </div>
                       </div>
-                    )}
-                    {/* Petite astuce discrète sur la première carte */}
-                    {idx === 0 && !isEditing && (
-                      <div className="fc-card-foot">Double-clique sur une carte pour l’éditer rapidement</div>
                     )}
                   </article>
                 );

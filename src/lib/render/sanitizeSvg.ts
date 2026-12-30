@@ -57,8 +57,8 @@ const SAFE_SVG_STYLE_PROPS = new Set([
   'marker-mid',
 ]);
 const SAFE_FRAGMENT_URL_RE = /^url\(\s*['"]?(#[a-zA-Z_][\w:.-]*)['"]?\s*\)$/i;
-const SUB_MAP: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', i: 'ᵢ', j: 'ⱼ', n: 'ₙ', k: 'ₖ', x: 'ₓ', y: 'ᵧ' };
-const SUP_MAP: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' };
+const SUB_MAP: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', i: 'ᵢ', j: 'ⱼ', n: 'ₙ', k: 'ₖ', x: 'ₓ', y: 'ᵧ', K: 'ₖ', D: 'ᴅ', L: 'ʟ' };
+const SUP_MAP: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', n: 'ⁿ' };
 
 function isSafeSvgPropValue(prop: string, val: string): boolean {
   const v = val.trim();
@@ -112,20 +112,98 @@ function inlineSimpleSvgStyles(root: Element): void {
   }
 }
 
-/** Convertit les micro-formules LaTeX simples (`$S_1$`, `$x^2$`) présentes dans `<text>`/`<tspan>` SVG en Unicode lisible. */
+const LATEX_COMMAND_MAP: [RegExp, string][] = [
+  [/\\(?:d|t)?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}/g, '$1/$2'],
+  [/\\(?:text|mathrm|textbf|textit|mathsf|operatorname)\s*\{([^{}]*)\}/g, '$1'],
+  [/\\vec\s*\{([A-Za-zµμδΔαβγθλωΩ]+)\}/g, '$1\u20D7'],
+  [/\\(?:simeq|approx)\b/g, '≈'],
+  [/\\sim\b/g, '∼'],
+  [/\\(?:implies|Rightarrow)\b/g, '⇒'],
+  [/\\(?:iff|Leftrightarrow)\b/g, '⇔'],
+  [/\\(?:to|rightarrow)\b/g, '→'],
+  [/\\leftarrow\b/g, '←'],
+  [/\\cdot\b/g, '·'],
+  [/\\times\b/g, '×'],
+  [/\\pm\b/g, '±'],
+  [/\\(?:leq|le)\b/g, '≤'],
+  [/\\(?:geq|ge)\b/g, '≥'],
+  [/\\(?:neq|ne)\b/g, '≠'],
+  [/\\infty\b/g, '∞'],
+  [/\\partial\b/g, '∂'],
+  [/\\nabla\b/g, '∇'],
+  [/\\(?:varnothing|emptyset)\b/g, '∅'],
+  [/\\degree\b|\\?\^\\circ\b/g, '°'],
+  [/\\delta\b/g, 'δ'],
+  [/\\Delta\b/g, 'Δ'],
+  [/\\mu\b/g, 'μ'],
+  [/\\alpha\b/g, 'α'],
+  [/\\beta\b/g, 'β'],
+  [/\\gamma\b/g, 'γ'],
+  [/\\theta\b/g, 'θ'],
+  [/\\lambda\b/g, 'λ'],
+  [/\\omega\b/g, 'ω'],
+  [/\\Omega\b/g, 'Ω'],
+  [/\\pi\b/g, 'π'],
+  [/\\varphi\b|\\phi\b/g, 'φ'],
+  [/\\sigma\b/g, 'σ'],
+  [/\\rho\b/g, 'ρ'],
+  [/\\varepsilon\b|\\epsilon\b/g, 'ε'],
+  [/\\quad|\\,|\\;|\\!/g, ' '],
+];
+
+const TEXT_STROKE_ATTRS = new Set(['stroke', 'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'stroke-opacity', 'paint-order']);
+const TEXT_STROKE_STYLE_RE = /(?:^|;)\s*(?:stroke|stroke-width|stroke-linejoin|stroke-linecap|stroke-opacity|paint-order)\s*:[^;]*/gi;
+
+function convertLatexFragmentToUnicode(raw: string): string {
+  let out = raw;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [re, rep] of LATEX_COMMAND_MAP) {
+      out = out.replace(re, rep);
+    }
+  }
+  out = out
+    .replace(/_\{([0-9+\-ijnkxyKDL]+)\}/g, (_m, g: string) => [...g].map((c) => SUB_MAP[c] ?? c).join(''))
+    .replace(/_([0-9ijnkxyK])/g, (_m, c: string) => SUB_MAP[c] ?? c)
+    .replace(/\^\{([0-9+\-n]+)\}/g, (_m, g: string) => [...g].map((c) => SUP_MAP[c] ?? c).join(''))
+    .replace(/\^([0-9n])/g, (_m, c: string) => SUP_MAP[c] ?? c)
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return out;
+}
+
+/** Convertit les formules LaTeX brutes (`$E_K = -\dfrac{k}{r^6}$`, `\simeq`, `\implies`, `\text{...}`) présentes dans `<text>`/`<tspan>` SVG en Unicode lisible. */
 function normalizeSvgLatexLabels(root: Element): void {
   const textEls = [...root.querySelectorAll('text, tspan')];
   for (const el of textEls) {
     for (const node of [...el.childNodes]) {
-      if (node.nodeType !== 3 || !node.nodeValue || !node.nodeValue.includes('$')) continue;
-      node.nodeValue = node.nodeValue.replace(/\$([^$]{1,24})\$/g, (_full, expr: string) => {
-        const cleaned = expr
-          .trim()
-          .replace(/\\vec\{([A-Za-z])\}/g, '$1\u20D7')
-          .replace(/_\{?([0-9ijnkxy]+)\}?/g, (_m, g: string) => [...g].map((c) => SUB_MAP[c] ?? c).join(''))
-          .replace(/\^\{?([0-9]+)\}?/g, (_m, g: string) => [...g].map((c) => SUP_MAP[c] ?? c).join(''));
-        return cleaned;
-      });
+      if (node.nodeType !== 3 || !node.nodeValue) continue;
+      let val = node.nodeValue;
+      if (!val.includes('$') && !val.includes('\\')) continue;
+      val = val.replace(/\$([^$]{1,120})\$/g, (_full, expr: string) => convertLatexFragmentToUnicode(expr));
+      if (val.includes('\\')) val = convertLatexFragmentToUnicode(val);
+      node.nodeValue = val;
+    }
+  }
+}
+
+/** Retire les contours/halos (`stroke`, `paint-order`) sur `<text>`/`<tspan>` qui dégradent la lisibilité et créent des pâtés noirs en mode sombre. */
+function stripSvgTextStrokes(root: Element): void {
+  const textEls = [...root.querySelectorAll('text, tspan')];
+  for (const el of textEls) {
+    for (const attr of [...el.attributes]) {
+      if (TEXT_STROKE_ATTRS.has(attr.name.toLowerCase().trim())) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    const style = el.getAttribute('style');
+    if (style && /stroke|paint-order/i.test(style)) {
+      const cleaned = style
+        .replace(TEXT_STROKE_STYLE_RE, '')
+        .replace(/^\s*;\s*|;\s*$/g, '')
+        .replace(/;\s*;+/g, '; ')
+        .trim();
+      if (cleaned) el.setAttribute('style', cleaned);
+      else el.removeAttribute('style');
     }
   }
 }
@@ -137,6 +215,7 @@ export function sanitizeSvg(svg: string): string {
     if (!root || root.localName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length > 0) return '';
     inlineSimpleSvgStyles(root);
     normalizeSvgLatexLabels(root);
+    stripSvgTextStrokes(root);
     const walk = (el: Element) => {
       for (const child of [...el.children]) {
         if (BAD_TAGS.has(child.localName.toLowerCase())) child.remove();

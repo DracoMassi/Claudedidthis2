@@ -329,14 +329,22 @@ export function mergeCorpusMaps(
 }
 
 let lastPushedProfileJson = '';
-let lastPushedKey = '';
+let lastPushedSecretsJson = '';
 let activeUid: string | null = null;
+
+function sanitizeCloudRssUrl(raw: string | undefined): string {
+  const clean = (raw ?? '').trim().slice(0, 500);
+  if (!clean) return '';
+  return /^https?:\/\/.+/i.test(clean)
+    ? clean.replace(/^https?/i, (m) => m.toLowerCase())
+    : '';
+}
 
 export function setActiveSyncUid(uid: string | null): void {
   if (activeUid !== uid) {
     activeUid = uid;
     lastPushedProfileJson = '';
-    lastPushedKey = '';
+    lastPushedSecretsJson = '';
   }
 }
 
@@ -387,17 +395,29 @@ export async function pullCloudAccount(uid: string): Promise<{ hasProfile: boole
     handleFirestoreError(error, OperationType.GET, profilePath);
   }
 
+  let hasRemoteRss = false;
   try {
     const secSnap = await getDoc(doc(firestore, 'users', uid, 'private', 'secrets'));
     if (secSnap.exists()) {
-      const key = (secSnap.data() as { geminiKey?: unknown }).geminiKey;
-      if (typeof key === 'string' && key.trim()) {
+      const data = secSnap.data() as { geminiKey?: unknown; cahierPrepaRssUrl?: unknown };
+      const remoteKey = typeof data.geminiKey === 'string' ? data.geminiKey.trim() : '';
+      const remoteRss = typeof data.cahierPrepaRssUrl === 'string' ? sanitizeCloudRssUrl(data.cahierPrepaRssUrl) : '';
+      if (remoteKey) {
         hasKey = true;
         if (!current.geminiKey.trim()) {
-          patch.geminiKey = key.trim();
+          patch.geminiKey = remoteKey;
         }
-        lastPushedKey = key.trim();
       }
+      if (typeof data.cahierPrepaRssUrl === 'string') {
+        hasRemoteRss = Boolean(remoteRss);
+        if (remoteRss && !(current.cahierPrepaRssUrl ?? '').trim()) {
+          patch.cahierPrepaRssUrl = remoteRss;
+        }
+      }
+      lastPushedSecretsJson = JSON.stringify({
+        geminiKey: remoteKey,
+        cahierPrepaRssUrl: remoteRss,
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, secretPath);
@@ -408,12 +428,14 @@ export async function pullCloudAccount(uid: string): Promise<{ hasProfile: boole
     if (typeof window !== 'undefined') window.dispatchEvent(new Event('sequentia-settings-changed'));
   }
 
-  // Première connexion : initialise automatiquement le profil distant à partir des réglages locaux.
+  // Première connexion : initialise automatiquement le profil et les secrets distants à partir des réglages locaux.
   if (!hasProfile) {
     await pushCloudProfile(uid, getSettings());
   }
-  if (!hasKey && current.geminiKey.trim()) {
-    await pushCloudSecretKey(uid, current.geminiKey.trim());
+  const localKey = current.geminiKey.trim();
+  const localRss = sanitizeCloudRssUrl(current.cahierPrepaRssUrl);
+  if ((!hasKey && localKey) || (!hasRemoteRss && localRss)) {
+    await pushCloudPrivateSecrets(uid, localKey || (patch.geminiKey ?? ''), localRss || (patch.cahierPrepaRssUrl ?? ''));
   }
 
   return { hasProfile, hasKey };
@@ -454,9 +476,15 @@ export async function pushCloudProfile(uid: string, s: Settings): Promise<boolea
   }
 }
 
-export async function pushCloudSecretKey(uid: string, geminiKey: string): Promise<boolean> {
-  const clean = geminiKey.trim().slice(0, 256);
-  if (clean === lastPushedKey) return false;
+export async function pushCloudPrivateSecrets(
+  uid: string,
+  geminiKey: string,
+  cahierPrepaRssUrl?: string,
+): Promise<boolean> {
+  const cleanKey = geminiKey.trim().slice(0, 256);
+  const cleanRss = sanitizeCloudRssUrl(cahierPrepaRssUrl);
+  const serialized = JSON.stringify({ geminiKey: cleanKey, cahierPrepaRssUrl: cleanRss });
+  if (serialized === lastPushedSecretsJson) return false;
 
   const firestore = getFirebaseDb();
   const ref = doc(firestore, 'users', uid, 'private', 'secrets');
@@ -464,14 +492,19 @@ export async function pushCloudSecretKey(uid: string, geminiKey: string): Promis
   try {
     await setDoc(ref, {
       ownerId: uid,
-      geminiKey: clean,
+      geminiKey: cleanKey,
+      cahierPrepaRssUrl: cleanRss,
       updatedAt: serverTimestamp(),
     });
-    lastPushedKey = clean;
+    lastPushedSecretsJson = serialized;
     return true;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function pushCloudSecretKey(uid: string, geminiKey: string): Promise<boolean> {
+  return pushCloudPrivateSecrets(uid, geminiKey, getSettings().cahierPrepaRssUrl);
 }
 
 export async function pushCloudCorpusItem(uid: string, path: string, file: CorpusFile): Promise<boolean> {

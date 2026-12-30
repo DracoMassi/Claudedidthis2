@@ -109,9 +109,14 @@ service cloud.firestore {
 
     function isValidUserSecrets(data, userId) {
       return data.keys().hasAll(['ownerId', 'geminiKey', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'geminiKey', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'geminiKey', 'cahierPrepaRssUrl', 'updatedAt']) &&
         data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
         data.geminiKey is string && data.geminiKey.size() <= 256 &&
+        (!('cahierPrepaRssUrl' in data) || (
+          data.cahierPrepaRssUrl is string &&
+          data.cahierPrepaRssUrl.size() <= 500 &&
+          (data.cahierPrepaRssUrl == '' || data.cahierPrepaRssUrl.matches('^https?://.+'))
+        )) &&
         data.updatedAt is timestamp;
     }
 
@@ -182,7 +187,7 @@ service cloud.firestore {
         isValidUserSecrets(incoming(), userId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['geminiKey', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['geminiKey', 'cahierPrepaRssUrl', 'updatedAt']);
       allow delete: if isValidId(userId) && docId == 'secrets' && isOwner(userId);
     }
 
@@ -278,6 +283,54 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['clientDeletedAt', 'updatedAt']);
       allow delete: if isValidId(userId) && isValidId(tombId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+
+    function isValidSharedBundle(data) {
+      return data.keys().hasAll(['v', 'creatorId', 'ciphertext', 'iv', 'itemCount', 'maxReads', 'reads', 'expiresAt', 'createdAt']) &&
+        data.keys().hasOnly(['v', 'creatorId', 'ciphertext', 'iv', 'itemCount', 'maxReads', 'reads', 'expiresAt', 'createdAt']) &&
+        data.v is int && data.v == 1 &&
+        data.creatorId is string && isValidId(data.creatorId) &&
+        data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 850000 &&
+        data.iv is string && data.iv.size() >= 12 && data.iv.size() <= 40 &&
+        data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100 &&
+        data.maxReads is int && data.maxReads >= 1 && data.maxReads <= 100 &&
+        data.reads is int && data.reads >= 0 && data.reads <= data.maxReads &&
+        data.expiresAt is timestamp &&
+        data.createdAt is timestamp;
+    }
+
+    // Liens de partage courts autodestructibles et chiffrés côté client (/shared_bundles/{shareId})
+    // Aucun listage autorisé : seul le détenteur de l'ID aléatoire et de la clé (#fragment) peut lire et déchiffrer.
+    match /shared_bundles/{shareId} {
+      allow list: if false;
+      allow get: if isValidId(shareId);
+      allow create: if isVerified() &&
+        isValidId(shareId) &&
+        isValidSharedBundle(incoming()) &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().reads == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().expiresAt > request.time &&
+        incoming().expiresAt <= request.time + duration.value(31, 'd');
+      allow update: if isValidId(shareId) &&
+        isValidSharedBundle(incoming()) &&
+        existing().reads < existing().maxReads &&
+        request.time < existing().expiresAt &&
+        incoming().v == existing().v &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().ciphertext == existing().ciphertext &&
+        incoming().iv == existing().iv &&
+        incoming().itemCount == existing().itemCount &&
+        incoming().maxReads == existing().maxReads &&
+        incoming().expiresAt == existing().expiresAt &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().reads == existing().reads + 1 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reads']);
+      allow delete: if isValidId(shareId) && (
+        isOwner(existing().creatorId) ||
+        existing().reads >= existing().maxReads ||
+        request.time >= existing().expiresAt
+      );
     }
   }
 }

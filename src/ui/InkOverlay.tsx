@@ -1,5 +1,5 @@
 import getStroke from 'perfect-freehand';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowCounterClockwise, PenNib, Trash } from './icons';
 
 export type InkTool = 'pen' | 'highlighter' | 'eraser';
@@ -10,6 +10,8 @@ export type InkStroke = {
   color: string;
   size: number;
   points: [number, number, number][];
+  /** `false` lorsque les points proviennent d'un stylet à pression réelle (Apple Pencil). */
+  simulatePressure?: boolean;
 };
 
 const STORAGE_PREFIX = 'sequentia.ink.';
@@ -49,13 +51,19 @@ export function getSvgPathFromStroke(points: number[][]): string {
   return d.join(' ');
 }
 
-export function strokeToSvgPath(stroke: InkStroke): string {
+export function strokeToSvgPath(stroke: InkStroke, isLast = true): string {
   const isHi = stroke.tool === 'highlighter';
+  const hasRealPressure =
+    stroke.simulatePressure === false ||
+    (stroke.simulatePressure === undefined &&
+      stroke.points.some(([, , p]) => Math.abs(p - 0.5) > 0.02));
   const outline = getStroke(stroke.points, {
     size: stroke.size,
     thinning: isHi ? 0.05 : 0.45,
     smoothing: 0.55,
     streamline: 0.5,
+    simulatePressure: !hasRealPressure,
+    last: isLast,
   });
   return getSvgPathFromStroke(outline);
 }
@@ -170,10 +178,16 @@ export function InkCanvasLayer({
   const svgRef = useRef<SVGSVGElement>(null);
   const [draft, setDraft] = useState<InkStroke | null>(null);
 
-  const toLocalPoint = (e: React.PointerEvent<SVGSVGElement>): [number, number, number] => {
+  const toLocalPoints = (e: React.PointerEvent<SVGSVGElement>): [number, number, number][] => {
     const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return [e.clientX, e.clientY, e.pressure || 0.5];
-    return [e.clientX - rect.left, e.clientY - rect.top, e.pressure > 0 ? e.pressure : 0.5];
+    const native = e.nativeEvent as PointerEvent;
+    const events = typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
+    const list = events.length > 0 ? events : [native];
+    return list.map((ev) => {
+      const p = ev.pressure > 0 ? ev.pressure : 0.5;
+      if (!rect) return [ev.clientX, ev.clientY, p];
+      return [ev.clientX - rect.left, ev.clientY - rect.top, p];
+    });
   };
 
   const eraseNear = (x: number, y: number) => {
@@ -181,6 +195,20 @@ export function InkCanvasLayer({
       prev.filter((s) => !s.points.some(([px, py]) => Math.hypot(px - x, py - y) < Math.max(18, s.size * 1.4))),
     );
   };
+
+  // Met en cache les contours des traits déjà validés pour éviter tout recalcul à chaque mouvement stylet
+  const renderedPaths = useMemo(
+    () =>
+      strokes.map((s) => ({
+        id: s.id,
+        color: s.color,
+        opacity: s.tool === 'highlighter' ? 0.34 : 0.92,
+        d: strokeToSvgPath(s, true),
+      })),
+    [strokes],
+  );
+
+  const draftPath = useMemo(() => (draft ? strokeToSvgPath(draft, false) : ''), [draft]);
 
   return (
     <svg
@@ -192,7 +220,8 @@ export function InkCanvasLayer({
         if (!active) return;
         e.preventDefault();
         (e.currentTarget as SVGSVGElement).setPointerCapture?.(e.pointerId);
-        const pt = toLocalPoint(e);
+        const pts = toLocalPoints(e);
+        const pt = pts[pts.length - 1];
         if (tool === 'eraser') {
           eraseNear(pt[0], pt[1]);
           return;
@@ -202,17 +231,18 @@ export function InkCanvasLayer({
           tool,
           color: tool === 'highlighter' && color === '#0F172A' ? '#EAB308' : color,
           size: tool === 'highlighter' ? 18 : 4,
-          points: [pt],
+          points: pts,
+          simulatePressure: e.pointerType !== 'pen',
         });
       }}
       onPointerMove={(e) => {
         if (!active || e.buttons === 0) return;
-        const pt = toLocalPoint(e);
+        const pts = toLocalPoints(e);
         if (tool === 'eraser') {
-          eraseNear(pt[0], pt[1]);
+          for (const pt of pts) eraseNear(pt[0], pt[1]);
           return;
         }
-        setDraft((prev) => (prev ? { ...prev, points: [...prev.points, pt] } : prev));
+        setDraft((prev) => (prev ? { ...prev, points: [...prev.points, ...pts] } : prev));
       }}
       onPointerUp={() => {
         if (draft) {
@@ -222,17 +252,17 @@ export function InkCanvasLayer({
       }}
       onPointerCancel={() => setDraft(null)}
     >
-      {strokes.map((s) => (
+      {renderedPaths.map((p) => (
         <path
-          key={s.id}
-          d={strokeToSvgPath(s)}
-          fill={s.color}
-          fillOpacity={s.tool === 'highlighter' ? 0.34 : 0.92}
+          key={p.id}
+          d={p.d}
+          fill={p.color}
+          fillOpacity={p.opacity}
         />
       ))}
       {draft && (
         <path
-          d={strokeToSvgPath(draft)}
+          d={draftPath}
           fill={draft.color}
           fillOpacity={draft.tool === 'highlighter' ? 0.34 : 0.92}
         />

@@ -215,12 +215,17 @@ export function FigureCropModal({
       }}
     >
       <div className="reader-modal figure-crop-modal">
-        <div className="reader-modal-head">
-          <div className="reader-modal-title">
-            <b>Mon schéma original</b>
-            <span className="reader-meta-text">{title || 'Figure du cours'}</span>
+        <div className="reader-modal-head figure-crop-head">
+          <div className="figure-crop-head-top">
+            <div className="reader-modal-title">
+              <b>Mon schéma original</b>
+              <span className="reader-meta-text">{title || 'Figure du cours'}</span>
+            </div>
+            <button type="button" className="btn ghost figure-crop-close-btn" onClick={onClose}>
+              Fermer
+            </button>
           </div>
-          <div className="reader-zoom-group">
+          <div className="figure-crop-head-tools">
             <label className="btn ghost figure-upload-btn">
               Importer une image
               <input
@@ -233,57 +238,80 @@ export function FigureCropModal({
                 }}
               />
             </label>
-            <button type="button" className="btn ghost" onClick={onClose}>
-              Fermer
-            </button>
           </div>
         </div>
 
         <div className="figure-crop-body">
           {totalPages > 0 ? (
             <>
-              <div className="toolbar" style={{ marginBottom: 10 }}>
-                <button type="button" className="btn ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                  Précédente
-                </button>
-                <span className="muted tabular">Page {page} sur {totalPages}</span>
-                <button type="button" className="btn ghost" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>
-                  Suivante
-                </button>
-                <span className="sp" />
-                <span className="muted" style={{ fontSize: 13 }}>
-                  Glisse pour entourer le schéma
-                </span>
+              <div className="figure-crop-controls">
+                <div className="figure-crop-pager">
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={page <= 1}
+                    aria-label="Page précédente"
+                    onClick={() => setPage(page - 1)}
+                  >
+                    ‹ Préc.
+                  </button>
+                  <span className="muted tabular">Page {page} / {totalPages}</span>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={page >= totalPages}
+                    aria-label="Page suivante"
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Suiv. ›
+                  </button>
+                </div>
+                <div className="figure-crop-quick-select">
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setRect({ x: 0.08, y: 0.16, w: 0.84, h: 0.5 })}
+                  >
+                    Zone rapide
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => setRect({ x: 0, y: 0, w: 1, h: 1 })}
+                  >
+                    Tout
+                  </button>
+                </div>
               </div>
-              <div
-                ref={stageRef}
-                className="figure-crop-stage"
-                onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={onPointerUp}
-              >
-                <canvas ref={canvasRef} className="figure-crop-canvas" />
-                {rect && (
-                  <div
-                    className="figure-crop-box"
-                    style={{
-                      left: `${rect.x * 100}%`,
-                      top: `${rect.y * 100}%`,
-                      width: `${rect.w * 100}%`,
-                      height: `${rect.h * 100}%`,
-                    }}
-                  />
-                )}
-                {loading && <div className="figure-crop-loading">Chargement de la page…</div>}
+              <div className="figure-crop-stage-wrap">
+                <div
+                  ref={stageRef}
+                  className="figure-crop-stage"
+                  onPointerDown={onPointerDown}
+                  onPointerMove={onPointerMove}
+                  onPointerUp={onPointerUp}
+                  onPointerCancel={onPointerUp}
+                >
+                  <canvas ref={canvasRef} className="figure-crop-canvas" />
+                  {rect && (
+                    <div
+                      className="figure-crop-box"
+                      style={{
+                        left: `${rect.x * 100}%`,
+                        top: `${rect.y * 100}%`,
+                        width: `${rect.w * 100}%`,
+                        height: `${rect.h * 100}%`,
+                      }}
+                    />
+                  )}
+                  {loading && <div className="figure-crop-loading">Chargement de la page…</div>}
+                </div>
               </div>
             </>
           ) : (
             <div className="figure-crop-empty">
               <p>
-                Les pages PDF source ne sont plus en file d’attente pour ce cours.
-                Tu peux importer une photo ou une capture d’écran de ton schéma original :
-                tu pourras ensuite basculer librement entre <b>Mon schéma</b> et <b>Schéma généré</b>.
+                Importe une photo ou une capture de ton schéma original pour pouvoir basculer entre <b>Mon schéma</b> et <b>Schéma généré</b>.
               </p>
               <label className="btn" style={{ display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
                 Choisir une image
@@ -303,10 +331,7 @@ export function FigureCropModal({
         </div>
 
         <div className="figure-crop-foot">
-          <button type="button" className="btn ghost" onClick={() => setRect(null)} disabled={!rect}>
-            Effacer la zone
-          </button>
-          <div className="schema-lab-seg-group" role="group" aria-label="Nettoyage polycopié">
+          <div className="schema-lab-seg-group figure-crop-filters" role="group" aria-label="Nettoyage polycopié">
             {CLEANUP_MODES.map((m) => (
               <button
                 key={m.value}
@@ -319,15 +344,19 @@ export function FigureCropModal({
               </button>
             ))}
           </div>
-          <span className="sp" />
-          <button type="button" className="btn ghost" onClick={onClose}>
-            Annuler
-          </button>
-          {totalPages > 0 && (
-            <button type="button" className="btn" disabled={!rect || loading} onClick={applyCrop}>
-              Garder cet extrait
+          <div className="figure-crop-foot-actions">
+            <button type="button" className="btn ghost" onClick={() => setRect(null)} disabled={!rect}>
+              Effacer
             </button>
-          )}
+            <button type="button" className="btn ghost" onClick={onClose}>
+              Annuler
+            </button>
+            {totalPages > 0 && (
+              <button type="button" className="btn figure-crop-save-btn" disabled={!rect || loading} onClick={applyCrop}>
+                Garder cet extrait
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -232,7 +232,7 @@ function classifyStrokeTone(rgb: Rgb): StrokeTone | null {
 }
 
 /**
- * Parcourt les `<svg>` génériques (hors `seq-graph`, `seq-smiles`, `seq-chrono`) dans `container`
+ * Parcourt les `<svg>` génériques (hors `seq-graph`, `seq-smiles`, `seq-chrono`, `seq-bode`, `seq-bloc`, `seq-liaison`) dans `container`
  * et pose `data-seq-fill`, `data-seq-stroke` et `data-seq-text-halo` pour garantir la lisibilité
  * en mode sombre sans altérer les attributs de couleur d'origine.
  */
@@ -242,7 +242,10 @@ export function annotateSvgDarkTone(container: ParentNode): void {
     if (
       svg.classList.contains('seq-graph') ||
       svg.classList.contains('seq-smiles') ||
-      svg.classList.contains('seq-chrono')
+      svg.classList.contains('seq-chrono') ||
+      svg.classList.contains('seq-bode') ||
+      svg.classList.contains('seq-bloc') ||
+      svg.classList.contains('seq-liaison')
     ) {
       return;
     }
@@ -266,16 +269,14 @@ export function annotateSvgDarkTone(container: ParentNode): void {
         el.setAttribute('data-seq-fill', 'ink');
       }
 
+      const isTextNode = tag === 'text' || tag === 'tspan';
       const rawStroke = getEffectivePaintValue(el, 'stroke');
-      if (rawStroke !== null) {
+      if (rawStroke !== null && !isTextNode) {
         const rgb = parseSvgColor(rawStroke);
         if (rgb) {
           const tone = classifyStrokeTone(rgb);
           if (tone) el.setAttribute('data-seq-stroke', tone);
         }
-      } else if (tag === 'text') {
-        // Halo discret en mode sombre pour éviter qu'un trait pointillé ne coupe un libellé.
-        el.setAttribute('data-seq-text-halo', '1');
       }
 
       const nextHasAncestorFill = hasAncestorFill || hasExplicitFillHere;
@@ -285,5 +286,43 @@ export function annotateSvgDarkTone(container: ParentNode): void {
     };
 
     walk(svg, false);
+    tightenSvgViewBox(svg);
   });
 }
+
+/**
+ * Recadre automatiquement un `viewBox` excessivement vide sur les schémas générés
+ * (sans jamais rogner les tracés ni modifier les SVG sans boîte mesurable).
+ */
+export function tightenSvgViewBox(svg: SVGSVGElement): void {
+  const rawVb = svg.getAttribute('viewBox');
+  if (!rawVb) return;
+  const parts = rawVb.trim().split(/[\s,]+/).map(Number);
+  if (parts.length !== 4 || !parts.every(Number.isFinite) || parts[2] <= 0 || parts[3] <= 0) return;
+  const [vx, vy, vw, vh] = parts;
+  if (typeof svg.getBBox !== 'function') return;
+
+  let bb: DOMRect;
+  try {
+    bb = svg.getBBox();
+  } catch {
+    return;
+  }
+  if (!bb || !Number.isFinite(bb.width) || !Number.isFinite(bb.height) || bb.width < 20 || bb.height < 20) return;
+
+  const pad = 20;
+  const nextX = bb.x - pad;
+  const nextY = bb.y - pad;
+  const nextW = bb.width + pad * 2;
+  const nextH = bb.height + pad * 2;
+
+  // Ne recadre que s'il y a vraiment un excès d'espace vide (> 18% d'aire en trop) ou un léger débordement.
+  const areaRatio = (nextW * nextH) / (vw * vh);
+  const overflows = bb.x < vx || bb.y < vy || bb.x + bb.width > vx + vw || bb.y + bb.height > vy + vh;
+  if (!overflows && areaRatio > 0.82) return;
+  if (areaRatio < 0.08 || nextW > vw * 1.5 || nextH > vh * 1.5) return;
+
+  const f = (n: number) => Math.round(n * 10) / 10;
+  svg.setAttribute('viewBox', `${f(nextX)} ${f(nextY)} ${f(nextW)} ${f(nextH)}`);
+}
+

@@ -3,6 +3,7 @@ import { refreshRssCache, type RssItem } from './lib/cours/kholle';
 import { ImportQueue } from './lib/cours/queue';
 import AppLogo from './ui/AppLogo';
 import CommandPalette from './ui/CommandPalette';
+import FigureZoomModal from './ui/FigureZoomModal';
 import ShortcutsModal from './ui/ShortcutsModal';
 import Cours, { type CoursEditSeed } from './ui/Cours';
 import KhollesTd from './ui/KhollesTd';
@@ -17,11 +18,14 @@ import Flashcards, { type FlashcardSeed } from './ui/Flashcards';
 import Library from './ui/Library';
 import Review from './ui/Review';
 import SlidingGroup from './ui/SlidingGroup';
+import { loadLastClassification } from './lib/classification';
 import { slugify } from './lib/slug';
 import { createBackup, formatBackupAge } from './lib/storage/backup';
+import { parseShareInput } from './lib/storage/shareBundle';
 import type { Brief, Fiche } from './lib/types';
 import type { Draft } from './lib/storage/db';
 import Settings from './ui/Settings';
+import ShareBundleModal from './ui/ShareBundleModal';
 import { useAccount } from './ui/useAccount';
 import { useCorpus, useDb } from './ui/hooks';
 import {
@@ -42,12 +46,12 @@ export const ENTREES = ['Générer', 'Flashcards', 'Bibliothèque', 'Khôlles & 
 export type Entree = (typeof ENTREES)[number];
 
 const LEAD: Record<Entree, string> = {
-  Générer: 'Décris le sujet, Gemini écrit la fiche et la vérifie jusqu’à 4 fois avant de te la rendre.',
-  Flashcards: 'Relis, organise et modifie tes cartes Recto / Verso avec LaTeX, puis exporte ou importe directement vers Anki.',
-  Bibliothèque: 'Retrouve tes fiches et tes cours sur cet appareil, puis exporte-les en PDF, PNG ou vers Drive.',
-  'Khôlles & TD': 'Prépare tes programmes de khôlle, feuilles de TD et fusions poly + notes avec révélation par tapotement et recherche RSS (#cdp).',
-  Cours: 'Transforme un PDF, un scan ou des photos en cours structuré, vérifié page par page et exportable en PDF.',
-  Réglages: 'Connecte ton compte Google, ajoute ta clé Gemini et choisis tes modèles (Flash-Lite par défaut).',
+  Générer: 'Crée et vérifie une fiche à partir de ton sujet.',
+  Flashcards: 'Révise tes cartes Recto / Verso et exporte vers Anki.',
+  Bibliothèque: 'Tes fiches et cours, prêts à lire ou exporter.',
+  'Khôlles & TD': 'Programmes de khôlle, TD et fusions de cours.',
+  Cours: 'Transforme un PDF ou des photos en cours structuré.',
+  Réglages: 'Compte Google, clé Gemini et préférences.',
 };
 
 const MOBILE_TABS: { id: Entree; label: string; Icon: typeof PenNib }[] = [
@@ -100,6 +104,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [rssFeedback, setRssFeedback] = useState('');
+  const [incomingShare, setIncomingShare] = useState<string | null>(null);
 
   const entreeRef = useRef<Entree>('Générer');
   entreeRef.current = entree;
@@ -257,6 +262,13 @@ export default function App() {
   const liveTabs = new Set(Object.values(jobs).filter((j) => j && (j.state === 'running' || j.state === 'waiting')).map((j) => tabOfJob(j!)));
   const blocking = Object.values(jobs).find((j) => j && (j.state === 'running' || j.state === 'waiting') && !(j.kind === 'remote' && j.step >= 2));
   useEffect(() => { document.title = 'Séquentia'; }, []);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const href = window.location.href;
+    if (!parseShareInput(href)) return;
+    setIncomingShare(href);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
   useEffect(() => {
     if (!blocking) return;
     const f = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
@@ -803,6 +815,20 @@ export default function App() {
         navOrder={orderedEntrees}
       />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <FigureZoomModal />
+      <ShareBundleModal
+        open={incomingShare !== null}
+        mode="import"
+        onClose={() => setIncomingShare(null)}
+        corpus={corpus}
+        initialImportInput={incomingShare ?? ''}
+        defaults={loadLastClassification()}
+        onImported={() => {
+          refreshCounts();
+          setLibraryResetSeq((n) => n + 1);
+          openTab('Bibliothèque');
+        }}
+      />
     </div>
   );
 }

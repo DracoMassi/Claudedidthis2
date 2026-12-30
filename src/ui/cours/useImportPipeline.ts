@@ -17,7 +17,7 @@ import type { Problem } from '../../lib/types';
 import type { ResolvedProgramContext } from '../ProgramAndRefsPanel';
 import { capitalizeFirst } from '../kit';
 import { messageFor } from '../messages';
-import { rerunCoursLot, startCoursRun } from '../runCours';
+import { dequeueCoursRun, enqueueCoursRun, getQueuedCoursIds, rerunCoursLot, subscribeCoursQueue } from '../runCours';
 import { buildGeminiTaskCfg, maybePresortPdfBuffer, type CoursMetaDraft, type CoursQueueRow, type CoursView } from './coursHelpers';
 
 type Params = {
@@ -71,7 +71,10 @@ export function useImportPipeline({
   const [mergeMultiPdfs, setMergeMultiPdfs] = useState(true);
   const [presortBlankPages, setPresortBlankPages] = useState(true);
   const [appendBusy, setAppendBusy] = useState(false);
+  const [queuedIds, setQueuedIds] = useState<string[]>(() => getQueuedCoursIds());
   const appendInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => subscribeCoursQueue(() => setQueuedIds(getQueuedCoursIds())), []);
 
   const queue = useCallback(
     (t?: (l: Lot) => Promise<string>) =>
@@ -344,7 +347,7 @@ export function useImportPipeline({
     if (!db) return;
     setMsg('');
     const ctx = await resolveProgramContext();
-    void startCoursRun(db, id, title, false, {
+    const res = enqueueCoursRun(db, id, title, {
       programme: ctx.programme,
       referenceLabels: ctx.referenceLabels,
       referenceSnippets: ctx.referenceSnippets,
@@ -352,6 +355,39 @@ export function useImportPipeline({
       compareMode: ctx.compareMode,
       autoAudit: autoAuditFinal,
     });
+    if (res === 'queued') {
+      const pos = getQueuedCoursIds().indexOf(id) + 1;
+      setMsg(`« ${title} » ajouté à la file d’attente (#${pos}). Il démarrera automatiquement.`);
+    }
+  };
+
+  const enqueueAll = async (items: Array<{ id: string; title: string }>) => {
+    if (!getSettings().geminiKey) {
+      setMsg('Ajoute ta clé Gemini dans Réglages');
+      return;
+    }
+    if (!db || !items.length) return;
+    setMsg('');
+    const ctx = await resolveProgramContext();
+    let added = 0;
+    let startedNow = false;
+    for (const item of items) {
+      const res = enqueueCoursRun(db, item.id, item.title, {
+        programme: ctx.programme,
+        referenceLabels: ctx.referenceLabels,
+        referenceSnippets: ctx.referenceSnippets,
+        referenceFiles: ctx.referenceFiles,
+        compareMode: ctx.compareMode,
+        autoAudit: autoAuditFinal,
+      });
+      if (res === 'started') startedNow = true;
+      if (res === 'queued') added++;
+    }
+    if (startedNow && added > 0) {
+      setMsg(`Import lancé, puis ${added} cours placé${added > 1 ? 's' : ''} en file d’attente.`);
+    } else if (added > 0) {
+      setMsg(`${added} cours ajouté${added > 1 ? 's' : ''} à la file d’attente.`);
+    }
   };
 
   const rerunLot = async (id: string, i: number, title: string) => {
@@ -441,6 +477,9 @@ export function useImportPipeline({
     onFiles,
     appendPagesToOpenCours,
     run,
+    enqueueAll,
+    dequeueRun: dequeueCoursRun,
+    queuedIds,
     rerunLot,
     useRssInCours,
     useManyRssInCours,

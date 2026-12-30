@@ -59,6 +59,21 @@ export const MORE_INSERTS: { label: string; snippet: string }[] = [
       '\n```chimie\n{\n  "legende": "Estérification de Fischer",\n  "smiles": "CC(=O)O.CCO>>CC(=O)OCC.O",\n  "dessus": "H₂SO₄",\n  "dessous": "Δ"\n}\n```\n',
   },
   {
+    label: 'Diagramme de Bode',
+    snippet:
+      '\n```bode\n{\n  "legende": "Système du 2e ordre (K = 10, ω₀ = 10 rad/s, ξ = 0,3)",\n  "K": 10,\n  "alpha": 0,\n  "ordre2": [{ "wn": 10, "xi": 0.3 }],\n  "asymptotes": true,\n  "marges": true\n}\n```\n',
+  },
+  {
+    label: 'Schéma-bloc SI',
+    snippet:
+      '\n```bloc\n{\n  "legende": "Asservissement en boucle fermée",\n  "entree": "E(p)",\n  "erreur": "ε(p)",\n  "sortie": "S(p)",\n  "comparateur": "-",\n  "directe": [\n    { "nom": "Correcteur", "tf": "K" },\n    { "nom": "Système", "tf": "1/(1+τp)" }\n  ],\n  "retour": "unitaire"\n}\n```\n',
+  },
+  {
+    label: 'Liaisons SI',
+    snippet:
+      '\n```liaison\n{\n  "legende": "Liaisons usuelles normalisées",\n  "liaisons": [\n    { "type": "pivot", "axe": "x", "solide1": "1", "solide2": "2" },\n    { "type": "glissiere", "axe": "x", "solide1": "1", "solide2": "2" },\n    { "type": "rotule", "solide1": "1", "solide2": "2" }\n  ]\n}\n```\n',
+  },
+  {
     label: 'Chronogramme',
     snippet:
       '\n```chrono\n{\n  "legende": "Bascule D sur front montant",\n  "signal": [\n    { "name": "clk", "wave": "p......." },\n    { "name": "D", "wave": "0.1..0.1" },\n    { "name": "Q", "wave": "0..1..0." },\n    { "name": "Bus", "wave": "=..==..=", "data": ["A0", "B1", "C2", "D3"] }\n  ]\n}\n```\n',

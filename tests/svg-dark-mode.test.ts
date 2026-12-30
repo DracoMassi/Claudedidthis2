@@ -44,18 +44,36 @@ describe('svgDarkMode', () => {
     expect(dot.getAttribute('data-seq-fill')).toBe('ink');
 
     expect(tNoyau.getAttribute('data-seq-fill')).toBe('ink');
-    expect(tNoyau.getAttribute('data-seq-text-halo')).toBe('1');
+    expect(tNoyau.getAttribute('data-seq-text-halo')).toBeNull();
 
     expect(tAtome.getAttribute('data-seq-fill')).toBe('ink');
     expect(tAtome.getAttribute('fill')).toBe('#2c3e50');
-    expect(tAtome.getAttribute('data-seq-text-halo')).toBe('1');
+    expect(tAtome.getAttribute('data-seq-text-halo')).toBeNull();
 
     expect(tTaille.getAttribute('data-seq-fill')).toBe('ink');
     expect(tTaille.getAttribute('style')).toContain('#18181b');
 
     expect(tHalo.getAttribute('data-seq-fill')).toBe('muted');
-    expect(tHalo.getAttribute('data-seq-stroke')).toBe('paper');
+    expect(tHalo.getAttribute('stroke')).toBeNull();
+    expect(tHalo.getAttribute('data-seq-stroke')).toBeNull();
     expect(tHalo.getAttribute('data-seq-text-halo')).toBeNull();
+  });
+
+  it('retire les contours textuels et convertit le LaTeX brut en Unicode dans les labels SVG', () => {
+    const svg = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120">
+        <text x="20" y="30" fill="#ffffff" stroke="#000000" stroke-width="3" paint-order="stroke">δ+</text>
+        <text x="20" y="60">Ø \\simeq 200\\text{ nm} \\implies E_K(r) = -\\dfrac{k_K}{r^6}</text>
+        <text x="20" y="90">$E_K(r) = -\\dfrac{k_K}{r^6}$</text>
+      </svg>
+    `;
+    const fig = buildFigureEl(svg, 'Test nettoyage');
+    const [tCharge, tLine, tFormula] = [...fig.querySelectorAll('text')];
+    expect(tCharge.getAttribute('stroke')).toBeNull();
+    expect(tCharge.getAttribute('stroke-width')).toBeNull();
+    expect(tCharge.getAttribute('paint-order')).toBeNull();
+    expect(tLine.textContent).toBe('Ø ≈ 200 nm ⇒ Eₖ(r) = -kₖ/r⁶');
+    expect(tFormula.textContent).toBe('Eₖ(r) = -kₖ/r⁶');
   });
 
   it('préserve la teinte des couleurs chromatiques sombres et ignore seq-graph / seq-smiles / seq-chrono / clipPath', () => {

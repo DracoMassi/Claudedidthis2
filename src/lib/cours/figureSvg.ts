@@ -15,6 +15,14 @@ import {
   type ParsedFigureBlock,
 } from './figureBlocks';
 import { parseChronoBlock, chronoSpecToSvg } from './chronoSvg';
+import {
+  parseBodeBlock,
+  bodeSpecToSvg,
+  parseBlocBlock,
+  blocSpecToSvg,
+  parseLiaisonBlock,
+  liaisonSpecToSvg,
+} from './siSvg';
 import { parseSmilesBlock, smilesSpecToSvg } from './smilesSvg';
 import { annotateSvgDarkTone } from './svgDarkMode';
 
@@ -1092,6 +1100,33 @@ export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureR
     return null;
   }
 
+  if (lang === 'bode') {
+    const spec = parseBodeBlock(code);
+    if (spec) {
+      const svg = bodeSpecToSvg(spec);
+      if (svg) return buildFigureEl(svg, spec.legende ?? 'Diagramme de Bode');
+    }
+    return null;
+  }
+
+  if (lang === 'bloc' || lang === 'schema-bloc' || lang === 'asservissement') {
+    const spec = parseBlocBlock(code);
+    if (spec) {
+      const svg = blocSpecToSvg(spec);
+      if (svg) return buildFigureEl(svg, spec.legende ?? 'Schéma-bloc');
+    }
+    return null;
+  }
+
+  if (lang === 'liaison' || lang === 'liaisons' || lang === 'cinematique') {
+    const spec = parseLiaisonBlock(code);
+    if (spec) {
+      const svg = liaisonSpecToSvg(spec);
+      if (svg) return buildFigureEl(svg, spec.legende ?? 'Liaisons mécaniques');
+    }
+    return null;
+  }
+
   const isExplicitGraph = lang === 'graphe' || lang === 'graph';
   const isMaybeJson = lang === 'json' || lang === '';
   if (isExplicitGraph || isMaybeJson) {
@@ -1453,12 +1488,32 @@ export function buildFigureEl(
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Actions sur le schéma');
 
+    const makeBananaBtn = (onClick: () => void, disabled: boolean) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'md-figure-btn md-figure-banana-btn';
+      b.disabled = disabled;
+      b.title = 'Illustration Nano Banana (exceptionnel — image raster)';
+      b.setAttribute('aria-label', 'Générer une illustration avec Nano Banana');
+      b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 15.8c3.6 3.5 9.8 3.6 13.4-1.3 1.4-1.9 2.1-4.3 2.1-6.9 0-.7-.4-1.2-1-1.3-.5-.1-1 .2-1.2.7-.6 1.9-1.5 3.6-2.9 5-2.1 2-5.1 2.7-8.4 1.8-.6-.2-1.3-.1-1.8.3-.6.5-.7 1.2-.2 1.7Z" fill="#FACC15" stroke="#A16207" stroke-width="1.4" stroke-linejoin="round"/><path d="M18.9 5.9l.8-2.1" stroke="#713F12" stroke-width="1.6" stroke-linecap="round"/><path d="M4.6 14.3l-1.1.8" stroke="#713F12" stroke-width="1.5" stroke-linecap="round"/></svg>';
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick();
+      });
+      return b;
+    };
+
     if (isFallback) {
       bar.append(
         makeActionBtn(
           isBusy ? 'Génération…' : 'Générer le schéma',
           () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
           { primary: true, disabled: isBusy, title: 'Générer un schéma vectoriel SVG propre via Gemini' },
+        ),
+        makeBananaBtn(
+          () => ctx.onFigureAction?.({ kind: 'banana', caption: caption.trim(), desc, rawKind }),
+          isBusy,
         ),
         makeActionBtn(
           ctx.hasSource ? 'Découper l’original' : 'Importer mon schéma',
@@ -1478,6 +1533,10 @@ export function buildFigureEl(
           isBusy ? 'Régénération…' : 'Régénérer',
           () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
           { disabled: isBusy, title: 'Demander à Gemini une nouvelle version SVG de ce schéma' },
+        ),
+        makeBananaBtn(
+          () => ctx.onFigureAction?.({ kind: 'banana', caption: caption.trim(), desc, rawKind }),
+          isBusy,
         ),
       );
       fig.append(bar);
@@ -1587,12 +1646,25 @@ export function buildDualFigureEl(
 
     if (ctx?.onFigureAction) {
       const isBusy = ctx.generatingKey === `block:${blockIndex}`;
+      const bananaBtn = document.createElement('button');
+      bananaBtn.type = 'button';
+      bananaBtn.className = 'md-figure-btn md-figure-banana-btn';
+      bananaBtn.disabled = isBusy;
+      bananaBtn.title = 'Illustration Nano Banana (exceptionnel — image raster)';
+      bananaBtn.setAttribute('aria-label', 'Générer une illustration avec Nano Banana');
+      bananaBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 15.8c3.6 3.5 9.8 3.6 13.4-1.3 1.4-1.9 2.1-4.3 2.1-6.9 0-.7-.4-1.2-1-1.3-.5-.1-1 .2-1.2.7-.6 1.9-1.5 3.6-2.9 5-2.1 2-5.1 2.7-8.4 1.8-.6-.2-1.3-.1-1.8.3-.6.5-.7 1.2-.2 1.7Z" fill="#FACC15" stroke="#A16207" stroke-width="1.4" stroke-linejoin="round"/><path d="M18.9 5.9l.8-2.1" stroke="#713F12" stroke-width="1.6" stroke-linecap="round"/><path d="M4.6 14.3l-1.1.8" stroke="#713F12" stroke-width="1.5" stroke-linecap="round"/></svg>';
+      bananaBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        ctx?.onFigureAction?.({ kind: 'banana', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' });
+      });
       bar.append(
         makeActionBtn(
           isBusy ? 'Génération…' : cleanSvg ? 'Régénérer SVG' : 'Générer en SVG',
           () => ctx.onFigureAction?.({ kind: 'generate', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
           { primary: !cleanSvg, disabled: isBusy },
         ),
+        bananaBtn,
         makeActionBtn(
           safeOrig ? 'Recadrer' : ctx.hasSource ? 'Découper l’original' : 'Importer mon schéma',
           () => ctx.onFigureAction?.({ kind: 'crop', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),

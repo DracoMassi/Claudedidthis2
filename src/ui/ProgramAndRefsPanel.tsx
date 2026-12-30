@@ -247,11 +247,11 @@ export default function ProgramAndRefsPanel({
               onChange={(e) => ctrl.setUseProgram(e.target.checked)}
             />
             <span>
-              <b>Inclure le programme officiel {getProgrammeLabel(niveau)} (BO CPGE)</b>
+              <b>Inclure le programme officiel {getProgrammeLabel(niveau)}</b>
               <small className="muted" style={{ display: 'block' }}>
                 {ctrl.availableProgramEntries.length > 0
-                  ? `${ctrl.selectedProgramEntries.length} chapitre${ctrl.selectedProgramEntries.length > 1 ? 's' : ''} officiel${ctrl.selectedProgramEntries.length > 1 ? 's' : ''} injecté${ctrl.selectedProgramEntries.length > 1 ? 's' : ''} (exigibles + bornes hors-programme).`
-                  : 'Aucun module pré-encodé pour cette matière : importe ton programme officiel PDF ci-dessous.'}
+                  ? 'Aligne le contenu sur le programme officiel.'
+                  : 'Aucun programme pré-encodé : importe un PDF ci-dessous.'}
               </small>
             </span>
           </label>
@@ -259,7 +259,7 @@ export default function ProgramAndRefsPanel({
           {ctrl.useProgram && ctrl.availableProgramEntries.length > 0 && (
             <details className="adv" style={{ marginTop: 8, paddingTop: 8 }}>
               <summary>
-                Voir / ajuster les chapitres BO ciblés ({ctrl.selectedProgramEntries.map((e) => e.titre).join(' · ') || 'aucun'})
+                Ajuster la sélection du programme
               </summary>
               <div className="toolbar" style={{ marginTop: 8, marginBottom: 8 }}>
                 <button

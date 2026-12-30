@@ -27,8 +27,8 @@ import {
 import { enrichCoursWikipediaWithGemini, isWikipediaFriendlyMatiere } from '../lib/cours/wikipedia';
 import { saveCours } from '../lib/cours/save';
 import { ConflictError } from '../lib/errors';
-import { getProgrammeLabel, isProgramNiveau } from '../lib/generate/programmes';
 import { RequestBudget } from '../lib/gemini/budget';
+import { generateNanoBananaImage } from '../lib/gemini/client';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask } from '../lib/gemini/router';
 import { dismissJob } from '../lib/jobs/store';
@@ -57,6 +57,7 @@ import { messageFor } from './messages';
 import ModelSwitch from './ModelSwitch';
 import SlidingGroup from './SlidingGroup';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
+import ShareBundleModal from './ShareBundleModal';
 import { cancelAuto, resumeNow } from './runCours';
 import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
 import { useDriveAuth } from './useDriveAuth';
@@ -126,6 +127,7 @@ export default function Cours({
   const [appendBannerOpen, setAppendBannerOpen] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [pdfExportOpen, setPdfExportOpen] = useState(false);
+  const [shareImportOpen, setShareImportOpen] = useState(false);
   const [generatingFigureKey, setGeneratingFigureKey] = useState<string | null>(null);
   const [cropTarget, setCropTarget] = useState<{
     caption: string;
@@ -179,6 +181,9 @@ export default function Cours({
     onFiles,
     appendPagesToOpenCours,
     run,
+    enqueueAll,
+    dequeueRun,
+    queuedIds,
     rerunLot,
     useRssInCours,
     useManyRssInCours,
@@ -264,6 +269,36 @@ export default function Cours({
     setIllisibleCursor(0);
     setRightPane('rendu');
     setMobilePane('editer');
+  };
+
+  const validateQueuedCours = async (id: string, title: string) => {
+    if (!corpus || !db) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const q = queue();
+      const loadedMd = await q.markdown(id);
+      const loadedMeta = ((await db.get(`import-meta:${id}`)) as Meta | undefined) ?? meta;
+      const autoCleanedMd = deduplicateCoursMarkdown(
+        quickCleanCoursMarkdown(mergePdfScanPageBreaks(loadedMd), loadedMeta.chapitre || title || 'Cours'),
+      ).md;
+      await saveCours(corpus, { ...loadedMeta, statut: 'verifie' }, autoCleanedMd, { force: false });
+      saveLastClassification({ matiere: loadedMeta.matiere, niveau: loadedMeta.niveau });
+      dequeueRun(id);
+      await q.remove(id);
+      await refresh();
+      setMsg(`« ${loadedMeta.chapitre || title} » validé et ajouté à ta bibliothèque.`);
+    } catch (e) {
+      if (e instanceof ConflictError) {
+        await openReview(id);
+        setConflict('verifie');
+        setMsg('Ce cours existe déjà dans ta bibliothèque : confirme l’écrasement ou modifie le titre.');
+      } else {
+        setMsg(messageFor(e, { source: 'gemini', offline: !navigator.onLine }));
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const insertAtCursor = (snippet: string) => {
@@ -578,12 +613,63 @@ export default function Cours({
 
     const s = getSettings();
     if (!s.geminiKey) {
-      setMsg('Ajoute ta clé Gemini dans Réglages pour générer un schéma vectoriel.');
+      setMsg('Ajoute ta clé Gemini dans Réglages pour générer un schéma.');
       return;
     }
     const busyKey = action.rawKind === 'block' ? `block:${action.blockIndex}` : `${action.rawKind}:${action.desc}`;
     setGeneratingFigureKey(busyKey);
     setMsg('');
+
+    if (action.kind === 'banana') {
+      try {
+        setMsg('Nano Banana · Génération d’une illustration scientifique…');
+        const existingOriginalUrl =
+          action.rawKind === 'block' ? findFigureOriginalInMarkdown(view.md, action.blockIndex) : undefined;
+        const croppedBytes = parseDataUrlBytes(existingOriginalUrl);
+        const sourceImage = croppedBytes
+          ?? (lots.length > 0
+            ? await captureSourcePageForGemini(lots, inferFigurePage(rawMdForPagesRef.current || view.md, action.desc, page))
+            : undefined);
+        const prompt = [
+          'Crée une illustration pédagogique ultra-propre style manuel scientifique français sur fond blanc pur (#FFFFFF), nette, sans filigrane et sans texte en anglais.',
+          `Sujet : ${action.desc || action.caption || 'Schéma scientifique'}${view.meta.matiere ? ` (${view.meta.matiere})` : ''}.`,
+          action.caption && action.caption !== action.desc ? `Légende : ${action.caption}.` : '',
+          'Écris tous les éventuels libellés STRICTEMENT en français, bien espacés et lisibles.',
+        ].filter(Boolean).join('\n');
+        const img = await generateNanoBananaImage({
+          key: s.geminiKey,
+          prompt,
+          sourceImage,
+        });
+        setUndoMd(view.md);
+        let applied = false;
+        setView((prev) => {
+          if (!prev) return prev;
+          const next = updateFigureInMarkdown(
+            prev.md,
+            { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
+            (old) => ({
+              ...old,
+              active: 'original',
+              caption: old.caption || action.desc || action.caption,
+              original: img.dataUrl,
+            }),
+          );
+          applied = next.updated;
+          return next.updated ? { ...prev, md: next.md } : prev;
+        });
+        setMsg(
+          applied
+            ? 'Illustration Nano Banana ajoutée (tu peux basculer avec le SVG si besoin).'
+            : 'Illustration générée, mais impossible de la placer automatiquement dans le cours.',
+        );
+      } catch (e) {
+        setMsg(messageFor(e));
+      } finally {
+        setGeneratingFigureKey(null);
+      }
+      return;
+    }
     try {
       const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
       const r = resolveModelsForTask('layout', s);
@@ -622,7 +708,7 @@ export default function Cours({
         surroundingContext: extractFigureContext(view.md, action.desc),
         sourceImage,
         isCropped: Boolean(croppedBytes),
-        qaMode: 'auto',
+        qaMode: sourceImage ? 'always' : 'auto',
         onStatus: (m) => setMsg(m),
       });
       const svg = result.svg;
@@ -976,20 +1062,13 @@ export default function Cours({
 
           <details className="adv">
             <summary>
-              {isProgramNiveau(view.meta.niveau) ? `Programme officiel ${getProgrammeLabel(view.meta.niveau)}` : 'Programme officiel'} &amp; manuels de référence
-              {programCtrl.selectedProgramEntries.length > 0 || programCtrl.activeReferenceSelections.length > 0
-                ? ` (${programCtrl.selectedProgramEntries.length} BO · ${programCtrl.activeReferenceSelections.length} PDF)`
-                : ''}
+              Programme &amp; manuels de référence
             </summary>
             <div style={{ marginTop: 12 }}>
               <ProgramAndRefsPanel
                 ctrl={programCtrl}
                 niveau={view.meta.niveau}
-                compareLabel={
-                  isProgramNiveau(view.meta.niveau)
-                    ? `Croise le cours avec le BO ${getProgrammeLabel(view.meta.niveau)} et les manuels joints pour lever les [illisible], corriger les hypothèses et signaler le hors-programme.`
-                    : 'Croise le cours avec les manuels ou programmes joints pour lever les [illisible] et vérifier la précision des notions.'
-                }
+                compareLabel="Croise le cours avec tes manuels et le programme pour corriger les notations."
               />
             </div>
           </details>
@@ -1077,11 +1156,11 @@ export default function Cours({
                   },
                   {
                     id: 'schemas',
-                    title: 'Graphes & chimie',
-                    subtitle: 'Graphes, molécules, réactions',
+                    title: 'Graphes, chimie & SI',
+                    subtitle: 'Graphes, molécules, Bode, blocs, liaisons',
                     render: (close) => (
                       <>
-                        {MORE_INSERTS.filter((i) => ['Graphe', 'Graphe animé', 'Molécule', 'Réaction'].includes(i.label)).map((item) => (
+                        {MORE_INSERTS.filter((i) => ['Graphe', 'Graphe animé', 'Molécule', 'Réaction', 'Diagramme de Bode', 'Schéma-bloc SI', 'Liaisons SI'].includes(i.label)).map((item) => (
                           <button
                             key={item.label}
                             type="button"
@@ -1316,7 +1395,6 @@ export default function Cours({
           <div className="cours-chapter-field">
             <TextField
               label="Chapitre"
-              hint="Astuce : tape #cdp suivi d’un mot-clé pour chercher un document dans ton flux RSS."
               value={meta.chapitre}
               onChange={(e) => setMeta({ ...meta, chapitre: e.target.value })}
               onBlur={() => {
@@ -1432,20 +1510,13 @@ export default function Cours({
 
         <details className="adv">
           <summary>
-            {isProgramNiveau(meta.niveau) ? `Programme officiel ${getProgrammeLabel(meta.niveau)}` : 'Programme officiel'} &amp; manuels de référence (appui transcription)
-            {programCtrl.selectedProgramEntries.length > 0 || programCtrl.activeReferenceSelections.length > 0
-              ? ` · ${programCtrl.selectedProgramEntries.length} BO · ${programCtrl.activeReferenceSelections.length} PDF`
-              : ''}
+            Programme &amp; manuels de référence
           </summary>
           <div style={{ marginTop: 12 }}>
             <ProgramAndRefsPanel
               ctrl={programCtrl}
               niveau={meta.niveau}
-              compareLabel={
-                isProgramNiveau(meta.niveau)
-                  ? `Fournit le BO ${getProgrammeLabel(meta.niveau)} et tes manuels à Gemini pendant la transcription pour résoudre les symboles ambigus et réduire les [illisible].`
-                  : 'Fournit tes manuels et programmes à Gemini pendant la transcription pour clarifier les notions et réduire les [illisible].'
-              }
+              compareLabel="Appuie la transcription avec tes manuels et le programme."
             />
           </div>
         </details>
@@ -1454,7 +1525,30 @@ export default function Cours({
       {!msg && finished && (
         <Notice kind={finished.outcome === 'ok' ? 'ok' : 'error'} action={<button onClick={() => dismissJob(finished.kind)}>Fermer</button>}>{finished.message}</Notice>
       )}
-      <h2 className="h2">Imports en cours <small className="tabular">{rows.length > 0 ? `${rows.length}` : ''}</small></h2>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+        <h2 className="h2" style={{ margin: 0 }}>Imports en cours <small className="tabular">{rows.length > 0 ? `${rows.length}` : ''}</small></h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn ghost"
+            style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+            onClick={() => setShareImportOpen(true)}
+          >
+            Recevoir un partage
+          </button>
+          {rows.filter((r) => r.done < r.total).length >= 2 && (
+            <button
+              type="button"
+              className="btn ghost"
+              style={{ minHeight: 34, padding: '0 12px', fontSize: 13 }}
+              disabled={busy}
+              onClick={() => void enqueueAll(rows.filter((r) => r.done < r.total).map((r) => ({ id: r.id, title: r.meta?.chapitre ?? r.id })))}
+            >
+              Tout lancer
+            </button>
+          )}
+        </div>
+      </div>
       {rows.length === 0 && <Empty title="Aucun import">Dépose un PDF ou des photos ci-dessus : la progression de chaque lot s’affichera ici.</Empty>}
       {job && (job.state === 'running' || job.state === 'waiting') && (
         <div className="card"><LiveProgress job={job} onResume={resumeNow} onCancel={cancelAuto} /></div>
@@ -1464,12 +1558,19 @@ export default function Cours({
         const bad = r.lots.filter((l) => l.state === 'suspect' || l.state === 'failed').length;
         const ok = r.lots.filter((l) => l.state === 'ok').length;
         const stateOf = (l: LotInfo, i: number) => (runningId === r.id && i === r.done && l.state === 'pending' ? 'running' as const : l.state);
+        const queuePos = queuedIds.indexOf(r.id);
+        const isQueued = queuePos >= 0;
+        const isComplete = r.total > 0 && r.done >= r.total;
+        const isActiveRow = runningId === r.id;
         return (
           <li key={r.id} className="card cours-import-item" style={{ marginBottom: 0 }}>
             <div className="rowcard" style={{ padding: 0, background: 'transparent', border: 0 }}>
               <div className="what">
                 <b>{r.meta?.chapitre ?? r.id}</b>
-                <small>{r.meta?.source} · {r.done} sur {r.total} lots</small>
+                <small>
+                  {r.meta?.source} · {r.done} sur {r.total} lots
+                  {isQueued ? ` · En file #${queuePos + 1}` : ''}
+                </small>
                 {r.done < r.total && (
                   <small className="muted" style={{ display: 'block' }}>
                     {formatImportEstimate(
@@ -1482,10 +1583,42 @@ export default function Cours({
                   </small>
                 )}
               </div>
-              <div className="acts">
-                <button className="btn" disabled={busy || jobBusy || r.done >= r.total} onClick={() => void run(r.id, r.meta?.chapitre ?? r.id)}>{r.done === 0 ? 'Lancer' : 'Reprendre'}</button>
-                <button disabled={r.done === 0} onClick={() => void openReview(r.id)}>Relire</button>
-                <button onClick={async () => { await queue().remove(r.id); await refresh(); }}>Supprimer</button>
+              <div className="acts" style={{ flexWrap: 'wrap' }}>
+                {!isComplete && (
+                  isQueued ? (
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      disabled={busy}
+                      onClick={() => dequeueRun(r.id)}
+                      title="Retirer de la file d’attente"
+                    >
+                      En file #{queuePos + 1}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={jobBusy && !isActiveRow ? 'btn ghost' : 'btn'}
+                      disabled={busy || isActiveRow}
+                      onClick={() => void run(r.id, r.meta?.chapitre ?? r.id)}
+                    >
+                      {isActiveRow ? 'En cours…' : jobBusy ? 'Mettre en file' : r.done === 0 ? 'Lancer' : 'Reprendre'}
+                    </button>
+                  )
+                )}
+                {r.done > 0 && (
+                  <button
+                    type="button"
+                    className={isComplete ? 'btn' : 'btn ghost'}
+                    disabled={busy || isActiveRow || !corpus}
+                    onClick={() => void validateQueuedCours(r.id, r.meta?.chapitre ?? r.id)}
+                    title="Enregistrer directement ce cours comme validé dans ta bibliothèque"
+                  >
+                    Valider
+                  </button>
+                )}
+                <button type="button" disabled={r.done === 0} onClick={() => void openReview(r.id)}>Relire</button>
+                <button type="button" onClick={async () => { dequeueRun(r.id); await queue().remove(r.id); await refresh(); }}>Supprimer</button>
               </div>
             </div>
             <SegmentBar label={`${r.done} lots traités sur ${r.total}, ${bad} à contrôler`} segments={r.lots.map((l, i) => ({ state: stateOf(l, i), title: `Lot ${i + 1}` }))} />
@@ -1516,6 +1649,16 @@ export default function Cours({
       })}
       </ul>
       <AttemptLog refreshKey={`${msg}|${rows.length}|${job?.state}|${job?.step}`} />
+      <ShareBundleModal
+        open={shareImportOpen}
+        mode="import"
+        onClose={() => setShareImportOpen(false)}
+        corpus={corpus}
+        defaults={{ matiere: meta.matiere, niveau: meta.niveau }}
+        onImported={(res) => {
+          setMsg(`${res.cours + res.fiches} document${res.cours + res.fiches > 1 ? 's' : ''} importé${res.cours + res.fiches > 1 ? 's' : ''} dans ta bibliothèque.`);
+        }}
+      />
     </div>
   );
 }
