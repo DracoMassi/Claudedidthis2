@@ -357,7 +357,7 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     const waitSettled = async (pr: Promise<unknown>) => {
       let done = false;
       void pr.finally(() => { done = true; });
-      for (let i = 0; i < 10 && !done; i++) {
+      for (let i = 0; i < 60 && !done; i++) {
         await vi.advanceTimersByTimeAsync(500);
       }
       await pr;
@@ -372,7 +372,12 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     await waitSettled(q);
     up = true;
     resumeNow();
-    await vi.waitFor(() => expect(getJob('cours')?.state).toBe('done'));
+    // Pas de vi.waitFor sous fake timers : avancer explicitement l'horloge
+    // jusqu'à l'état done (IndexedDB reste en temps réel, d'où la boucle).
+    for (let i = 0; i < 60 && getJob('cours')?.state !== 'done'; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(getJob('cours')?.state).toBe('done');
     // Timeout explicite : enchaînement IndexedDB + fake timers + reprise auto,
     // le défaut Vitest (5 s) est dépassé sur les runners CI chargés.
   }, 15_000);
