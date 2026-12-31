@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ConflictError } from '../lib/errors';
 import { extractJson } from '../lib/gemini/json';
-import { buildPrompt } from '../lib/generate/context';
-import { loadSources } from '../lib/generate/sources';
-import { canValidate, parseChecklist } from '../lib/relire/checklist';
 import {
   BLOCK_CATALOG,
   appendPage,
@@ -16,10 +13,9 @@ import {
   type EditableBlockType,
 } from '../lib/relire/blockTemplates';
 import { formatProblemLabel, labelForBlockType, labelForField, parseFicheProblemPath } from '../lib/relire/labels';
-import { correctFiche, ficheSavePath, validerFiche } from '../lib/relire/valider';
+import { ficheSavePath, validerFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import { MAX_FICHE_TITRE_CHARS } from '../lib/render/titleFit';
-import schema from '../lib/schema/schema.json';
 import { lintLatex } from '../lib/schema/lint';
 import { validateFiche } from '../lib/schema/validate';
 import {
@@ -29,11 +25,10 @@ import {
   withCurrentOption,
 } from '../lib/classification';
 import type { Db, Draft } from '../lib/storage/db';
-import { getSettings } from '../lib/storage/settings';
-import type { Block, Brief, Fiche, Problem } from '../lib/types';
+import type { Block, Fiche, Problem } from '../lib/types';
 import AsyncButton from './AsyncButton';
 import { SelectField, TextArea, TextField } from './Field';
-import { makeGenerateDeps, renderOffscreen } from './geminiDeps';
+import { renderOffscreen } from './geminiDeps';
 import { useCorpus } from './hooks';
 import {
   BookOpenText,
@@ -223,14 +218,11 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
   const [fiche, setFiche] = useState<Fiche | null>(null);
   const [baseSha, setBaseSha] = useState<string | undefined>();
   const [activePath, setActivePath] = useState<string | null>(path);
-  const [items, setItems] = useState<string[]>(parseChecklist(''));
-  const [checked, setChecked] = useState<boolean[]>([]);
   const [checks, setChecks] = useState<Checks>({ schema: [], lint: [], katex: [], overflow: [] });
   const [raw, setRaw] = useState('');
   const [rawMsg, setRawMsg] = useState('');
   const [tab, setTab] = useState<'edit' | 'preview'>('edit');
   const [desktopLayout, setDesktopLayout] = useState<'split' | 'edit' | 'preview'>('split');
-  const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
@@ -242,12 +234,6 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
   const [saved, setSaved] = useState<'' | 'saving' | 'saved'>('');
   const lastSaved = useRef('');
   const lastValidatedPath = useRef<string | null>(null);
-
-  useEffect(() => { setChecked(items.map(() => false)); }, [items, draft?.id, path]);
-  useEffect(() => {
-    if (!corpus) return;
-    corpus.readFile('charte.md').then((r) => setItems(parseChecklist(r.content)), () => setItems(parseChecklist('')));
-  }, [corpus]);
 
   useEffect(() => {
     if (!draft && path && path === lastValidatedPath.current) {
@@ -328,7 +314,7 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
     setFiche((f) => (f ? { ...f, pages: fn(f.pages) } : f));
 
   const bloquants = checks.schema.length + checks.lint.length + checks.katex.length;
-  const peutValider = !!corpus && !!fiche && canValidate(checked) && bloquants === 0;
+  const peutValider = !!corpus && !!fiche && bloquants === 0;
 
   const valider = async (force = false): Promise<boolean> => {
     if (!corpus || !fiche) return false;
@@ -354,23 +340,6 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
       } else setMsg(messageFor(e, { source: 'gemini', offline: !navigator.onLine }));
       return false;
     } finally { setBusy(false); }
-  };
-
-  const corriger = async () => {
-    const s = getSettings();
-    if (!fiche || !corpus || !db || !instruction.trim()) return;
-    if (!s.geminiKey) { setMsg('Ajoute ta clé Gemini dans Réglages'); return; }
-    setBusy(true); setMsg('');
-    try {
-      const brief: Brief = fiche.meta.brief ?? { id: 'correction', matiere: fiche.meta.matiere, niveau: fiche.meta.niveau, chapitre: fiche.meta.chapitre, sujet: fiche.meta.titre };
-      const src = await loadSources(corpus, db, brief);
-      const prompt = buildPrompt({ charte: src.charte, schema: schema as object, examples: src.examples, sections: src.sections, brief });
-      const r = await correctFiche(fiche, instruction, prompt, makeGenerateDeps(s, prompt.system, () => undefined));
-      if (r.ok && r.fiche) {
-        setFiche({ ...r.fiche, meta: { ...r.fiche.meta, brief: fiche.meta.brief ?? r.fiche.meta.brief, statut: fiche.meta.statut } });
-        setMsg('Correction appliquée. Relis avant de valider');
-      } else setMsg(r.error ? messageFor(r.error) : `La correction n'a pas passé les contrôles : ${r.problems.map((p) => p.message).join(' ; ')}`);
-    } catch (e) { setMsg(messageFor(e)); } finally { setBusy(false); }
   };
 
   const appliquerRaw = (text: string) => {
@@ -449,10 +418,9 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
     );
   }
 
-  const nbCoches = checked.filter(Boolean).length;
   const chk = (label: string, n: number) => <StatusBadge state={n === 0 ? 'ok' : 'failed'}>{label}</StatusBadge>;
-  const reste = !peutValider && !busy
-    ? bloquants > 0 ? `${bloquants} contrôle${bloquants > 1 ? 's' : ''} à corriger avant de valider.` : `Coche la checklist (${nbCoches} sur ${items.length}) pour valider.`
+  const reste = !peutValider && !busy && bloquants > 0
+    ? `${bloquants} contrôle${bloquants > 1 ? 's' : ''} à corriger avant de valider.`
     : '';
 
   const jumpToTarget = (pageIndex?: number, blockIndex?: number) => {
@@ -703,34 +671,6 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
       </div>
 
       {msg && <Notice kind={msg.startsWith('Fiche validée') || msg.startsWith('Correction') ? 'ok' : 'error'}>{msg}</Notice>}
-
-      <div className="card review-checklist-card">
-        <div className="review-checklist-head">
-          <div>
-            <h2 className="h2" style={{ margin: '0 0 4px' }}>Avant de valider</h2>
-            <p className="progress-text review-progress-count">{nbCoches} sur {items.length} contrôle{items.length > 1 ? 's' : ''} fait{nbCoches > 1 ? 's' : ''}</p>
-          </div>
-          {nbCoches < items.length && (
-            <button
-              type="button"
-              className="btn ghost expert-mini-btn"
-              onClick={() => setChecked(items.map(() => true))}
-            >
-              Tout cocher après relecture
-            </button>
-          )}
-        </div>
-        <div className="checklist">
-          {items.map((it, i) => (
-            <label key={it}>
-              <input type="checkbox" checked={checked[i] ?? false} onChange={(e) => setChecked((c) => c.map((x, k) => (k === i ? e.target.checked : x)))} />
-              <span>{it}</span>
-            </label>
-          ))}
-        </div>
-        <TextArea label="Demander une correction à Gemini" hint="Par exemple : découpe la page 3 en deux." rows={2} value={instruction} onChange={(e) => setInstruction(e.target.value)} />
-        <button className="btn ghost" disabled={busy || !instruction.trim()} onClick={() => void corriger()}>Corriger avec Gemini</button>
-      </div>
 
       <div className="actionbar">
         <div className="grow">

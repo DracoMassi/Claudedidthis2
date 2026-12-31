@@ -2502,15 +2502,12 @@ button:hover > .menu-caret {
 }
 @media (max-width: 640px) {
   .app .segbar-control {
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     width: 100%;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
+    overflow-x: visible;
+    border-radius: 16px;
+    gap: 4px;
   }
-  .app .segbar-control::-webkit-scrollbar { display: none; }
   .app .segbar-btn,
   .app .segbar-more {
     flex: 0 0 auto;
@@ -3286,7 +3283,8 @@ button:hover > .menu-caret {
 }
 .app .kholle-mode-tabs {
   max-width: 100%;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
 }
 .app .kholle-meta-block {
   display: grid;
@@ -3736,7 +3734,8 @@ button:hover > .menu-caret {
 }
 .app .settings-subnav-tabs {
   max-width: 100%;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
 }
 .app .settings-group-wrap {
   display: grid;
@@ -3750,7 +3749,8 @@ button:hover > .menu-caret {
 }
 .app .settings-pdf-tabs {
   max-width: 100%;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
 }
 .app .settings-fold-summary {
   padding: 16px 20px;
@@ -4875,7 +4875,7 @@ button:hover > .menu-caret {
   z-index: 25;
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
   margin: 0 -22px 12px;
   padding: 10px 22px;
@@ -4883,11 +4883,6 @@ button:hover > .menu-caret {
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--ui-line);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.lib-sticky-acts::-webkit-scrollbar {
-  display: none;
 }
 .lib-sticky-acts > .btn,
 .lib-sticky-acts > .lib-actions-wrap > .btn {

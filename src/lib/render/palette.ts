@@ -20,7 +20,7 @@ export const PRESETS: { id: string; label: string; palette: FichePalette }[] = [
   {
     id: 'sequentia',
     label: 'Mathématiques (rouge)',
-    palette: { titre: '#AF233E', sousTitre: '#AF233E', logo: '#CB8593' },
+    palette: { titre: '#DD0033', sousTitre: '#DD0033', logo: '#CB8593' },
   },
   {
     id: 'physique',

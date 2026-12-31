@@ -30,7 +30,7 @@ body { margin: 0; font-family: var(--font-corps); color: var(--text); background
 .card { background: var(--card); border: 0.5px solid var(--card-border); border-radius: 10px; padding: 12px 14px; }
 
 /* Charte des fiches : alignée sur docs/moteur-fiches-guide-pixel.md (1640×2320 → 1240×1754, ×0,7561). */
-[data-fiche] { --f-rouge: #AF233E; --f-rouge-fonce: #AF233E; --f-rose: #CB8593; --f-fond: #FFFFFF; --f-texte: #000000; --f-quad-op: 0; font-family: var(--f-font-corps, var(--font-section)); color: var(--f-texte); }
+[data-fiche] { --f-rouge: #DD0033; --f-rouge-fonce: #DD0033; --f-rose: #CB8593; --f-fond: #FFFFFF; --f-texte: #000000; --f-quad-op: 0; font-family: var(--f-font-corps, var(--font-section)); color: var(--f-texte); }
 [data-fiche] .fiche-page {
   background-color: var(--f-fond);
   background-image:

@@ -43,8 +43,7 @@ largeur `W`, multiplier par `W/1640` (ex. 1080 → ×0,6585 ; 1240 → ×0,756).
   police **Andaluz**, base ≈ **y = 290**, hauteur de bande médiane 84 px
   (maths 99, physique 96, philo 66 en capitales sans descendantes).
 - Couleur par matière :
-  - **maths : aplat `#AF233E`** (décision de l'auteur ; un dégradé
-    `#D50131 → #84011F` existe sur 10/15 fiches anciennes, ne pas le reproduire)
+  - **maths : aplat `#DD0033`** (rouge officiel de l'application)
   - **physique : dégradé horizontal `#0E63CC` (gauche) → `#203B8F` (droite)**
   - **philo : dégradé vertical `#4F8E76` (haut) → `#62B093` (bas)**, titre en capitales
 
@@ -76,7 +75,7 @@ largeur `W`, multiplier par `W/1640` (ex. 1080 → ×0,6585 ; 1240 → ×0,756).
 ### Règles à ne jamais violer
 1. Zéro pied de page, zéro pagination.
 2. Logo image 272×78 à (46, 54), signature incluse, même couleur que le mot.
-3. Maths en aplat `#AF233E` (titre et sections).
+3. Maths en aplat `#DD0033` (rouge de l'application, titre et sections).
 4. Aucun encadré, aucune carte, aucun filet décoratif (seuls des filets fins structurels pour les tableaux, comparaisons ou légendes de grandeurs).
 5. Titre Andaluz centré, une ligne, base y≈290.
 6. Page dense : le contenu commence sous le titre et remplit jusqu'en bas,
@@ -119,7 +118,7 @@ et ses constantes par défaut ont été alignées sur les cotes mesurées :
 | Titre | 76 px | 101 px | bande 84–99 px |
 | Section | 54 px | 71 px | bande 64–80 px |
 | Corps | 30 px, poids 600, interligne 1,4 | 40 px | ≈40 px, trait 5–6 px (plus gras) |
-| Palette maths | titre `#DD0033`, sous `#B10029`, logo `#CB8593` | — | logo `#CB8593` ✓, titre/sections aplat `#AF233E` |
+| Palette maths | titre `#DD0033`, sous `#DD0033`, logo `#CB8593` | — | logo `#CB8593` ✓, titre/sections aplat `#DD0033` (rouge app) |
 | Palette physique | titre `#0A66C2`, sous `#084A8F`, logo `#7FA8D1` | — | logo `#1C5EC0`, dégradé `#0E63CC → #203B8F` |
 | Palette philo | titre `#1F8A4C`, sous `#16663A`, logo `#7DB896` | — | logo `#3C6C5A`/`#599F85`, dégradé vertical `#4F8E76 → #62B093` |
 | Dégradé | optionnel, presets 135° | — | physique horizontal, philo vertical, maths aucun (aplat) |

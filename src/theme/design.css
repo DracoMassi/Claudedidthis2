@@ -930,11 +930,10 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   .cours-live-pane { position: static; max-height: none; }
   .is-mobile-hidden { display: none !important; }
   .cours-insert-bar {
-    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-    -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
   }
-  .cours-insert-bar::-webkit-scrollbar { display: none; }
   .cours-insert-bar > button { flex: 0 0 auto; white-space: nowrap; }
 }
 
@@ -1017,26 +1016,21 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 
 .segmented {
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  overflow-x: visible;
 }
-.segmented::-webkit-scrollbar { display: none; }
 .segmented button { flex: 0 0 auto; white-space: nowrap; }
 
 @media (max-width: 640px) {
-  .segmented { flex-wrap: nowrap !important; }
-  .fit-toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    padding-bottom: 4px;
+  .segmented {
+    flex-wrap: wrap !important;
+    border-radius: 16px;
   }
-  .fit-toolbar::-webkit-scrollbar { display: none; }
+  .fit-toolbar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
+  }
   .fit-toolbar > * { flex: 0 0 auto; }
 }
 
@@ -4722,15 +4716,9 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
     display: none;
   }
   .lib-filters-row {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-  .lib-filters-row::-webkit-scrollbar {
-    display: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
   }
   .lib-filters-row > * {
     flex: 0 0 auto;
@@ -5208,27 +5196,14 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   }
   .reader-modal-tools,
   .cours-reader-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
     gap: 6px;
-    padding-bottom: 2px;
-  }
-  .reader-modal-tools::-webkit-scrollbar,
-  .cours-reader-bar::-webkit-scrollbar,
-  .ink-toolbar::-webkit-scrollbar,
-  .fc-deck-tabs::-webkit-scrollbar,
-  .fc-anki-actions::-webkit-scrollbar,
-  .app .kholle-tabs-row::-webkit-scrollbar {
-    display: none;
   }
   .reader-modal-tools .reader-zoom-group,
   .cours-reader-bar .reader-zoom-group {
     flex: 0 0 auto;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 4px;
   }
   .reader-modal-tools .btn,
@@ -5243,10 +5218,8 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
     padding: 12px 12px max(28px, calc(env(safe-area-inset-bottom, 0px) + 20px));
   }
   .ink-toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    flex-wrap: wrap;
+    overflow-x: visible;
     padding: 8px 10px;
     gap: 6px;
   }
@@ -5290,16 +5263,12 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
     justify-content: center;
   }
 
-  /* Flashcards : onglets & barres d'actions sur une ligne fluide, zones tactiles agrandies */
+  /* Flashcards : toutes les actions et onglets visibles sans scroll horizontal */
   .fc-deck-tabs,
   .fc-anki-actions {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    padding-bottom: 2px;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
   }
   .fc-deck-tabs > *,
   .fc-anki-actions > * {
@@ -5340,14 +5309,11 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
     padding: 12px 14px;
   }
 
-  /* Khôlles & TD : onglets fluides et barres empilées proprement */
+  /* Khôlles & TD : tous les onglets visibles sans scroll horizontal */
   .app .kholle-tabs-row {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    padding-bottom: 2px;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 6px;
   }
   .app .kholle-rss-toolbar {
     flex-direction: column;

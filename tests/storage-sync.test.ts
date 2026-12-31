@@ -368,7 +368,7 @@ describe('Mode local (CorpusStore) & Sauvegarde sans clés privées', () => {
     expect(Object.keys(storedCorpus)).toEqual(['corpus/json/maths/valide.json']);
     expect(getSettings().appLogo.mode).toBe('texte');
     expect(getSettings().appLogo.imageDataUrl).toBeUndefined();
-    expect(getSettings().ficheCouleurs.custom.titre).toBe('#AF233E');
+    expect(getSettings().ficheCouleurs.custom.titre).toBe('#DD0033');
   });
 });
 

@@ -119,15 +119,14 @@ describe('brouillons & Relire', () => {
     await act(async () => { bouton.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(JSON.stringify(onGenerateFrom.mock.calls[0][0])).toContain('Soit f continue sur [a, b].');
 
-    // Cocher la checklist sur ce brouillon puis basculer sur un autre brouillon doit réinitialiser les cases
-    const checks = [...host.querySelectorAll<HTMLInputElement>('.checklist input[type="checkbox"]')];
-    expect(checks.length).toBeGreaterThan(0);
-    await act(async () => { checks[0].click(); });
-    expect(host.querySelector<HTMLInputElement>('.checklist input[type="checkbox"]')!.checked).toBe(true);
+    // La carte « Avant de valider » (checklist + correction Gemini) a été retirée : validation directe disponible
+    expect(host.querySelector('.review-checklist-card')).toBeNull();
+    expect(host.textContent).not.toContain('Avant de valider');
     const ok2 = draftFromJson(JSON.stringify({ ...fiche, meta: { ...fiche.meta, titre: 'Autre fiche' } }), 2000);
     await db.putDraft(ok2);
     await act(async () => { root.render(<Review repo={null} db={db} draft={ok2} path={null} />); });
-    expect(host.querySelector<HTMLInputElement>('.checklist input[type="checkbox"]')!.checked).toBe(false);
+    const validerBtn = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Valider la fiche'));
+    expect(validerBtn?.disabled).toBe(false);
 
     // Suppression directe d'un brouillon depuis Relire avec confirmation intégrée
     const onDeleted = vi.fn();
