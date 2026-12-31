@@ -152,6 +152,12 @@
         },
         {
           "$ref": "#/$defs/b_algorithme"
+        },
+        {
+          "$ref": "#/$defs/b_comparaison"
+        },
+        {
+          "$ref": "#/$defs/b_tableau"
         }
       ]
     },
@@ -256,6 +262,30 @@
         },
         "legende": {
           "type": "string"
+        },
+        "grandeurs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": [
+              "symbole",
+              "nom"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "symbole": {
+                "$ref": "#/$defs/str"
+              },
+              "nom": {
+                "$ref": "#/$defs/str"
+              },
+              "unite": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },
@@ -641,6 +671,79 @@
           "$ref": "#/$defs/str"
         },
         "complexite": {
+          "type": "string"
+        }
+      }
+    },
+    "b_comparaison": {
+      "type": "object",
+      "required": [
+        "type",
+        "titre",
+        "colonnes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "comparaison"
+        },
+        "titre": {
+          "$ref": "#/$defs/str"
+        },
+        "colonnes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": [
+              "titre",
+              "points"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "titre": {
+                "$ref": "#/$defs/str"
+              },
+              "points": {
+                "$ref": "#/$defs/strs"
+              }
+            }
+          }
+        }
+      }
+    },
+    "b_tableau": {
+      "type": "object",
+      "required": [
+        "type",
+        "titre",
+        "entetes",
+        "lignes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "tableau"
+        },
+        "titre": {
+          "$ref": "#/$defs/str"
+        },
+        "entetes": {
+          "$ref": "#/$defs/strs"
+        },
+        "lignes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "legende": {
           "type": "string"
         }
       }

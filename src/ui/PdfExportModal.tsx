@@ -12,7 +12,7 @@ import { withOffscreenPages } from '../lib/export/offscreen';
 import { printPages } from '../lib/export/pdf';
 import { exportVerifiedPdf, type PdfReport } from '../lib/export/pdfBuild';
 import { FORMATS } from '../lib/render/formats';
-import { renderFiche } from '../lib/render/renderFiche';
+import { fitFicheTitles, renderFiche } from '../lib/render/renderFiche';
 import type { FicheStyle } from '../lib/render/style';
 import { slugify } from '../lib/slug';
 import {
@@ -150,6 +150,7 @@ export default function PdfExportModal({
         } else {
           container.replaceChildren();
           renderFiche(container, target.fiche, target.style);
+          fitFicheTitles(container);
           const pages = [...container.querySelectorAll<HTMLElement>('.fiche-page')];
           for (const p of pages) {
             if (ecoInk) p.dataset.ecoInk = '1';

@@ -63,7 +63,7 @@ describe('settings', () => {
     expect(s.maxPerDay).toBe(100);
     expect(s.lotPages).toBe(5);
     expect(s.theme).toBe('d');
-    expect(s.mode).toBe('auto');
+    expect(s.mode).toBe('sombre');
     expect(s.themeOverrides).toEqual({});
     expect(s.geminiKey).toBe('');
     expect(s.githubToken).toBe('');
@@ -368,7 +368,7 @@ describe('Mode local (CorpusStore) & Sauvegarde sans clés privées', () => {
     expect(Object.keys(storedCorpus)).toEqual(['corpus/json/maths/valide.json']);
     expect(getSettings().appLogo.mode).toBe('texte');
     expect(getSettings().appLogo.imageDataUrl).toBeUndefined();
-    expect(getSettings().ficheCouleurs.custom.titre).toBe('#DD0033');
+    expect(getSettings().ficheCouleurs.custom.titre).toBe('#AF233E');
   });
 });
 

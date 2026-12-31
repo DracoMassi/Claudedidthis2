@@ -1,4 +1,5 @@
 import type { Brief, Fiche, Statut } from '../types';
+import { MAX_FICHE_TITRE_CHARS } from '../render/titleFit';
 import { refsToPrompt, type RefSet } from './refs';
 import { splitSectionsWithIntro } from './sections';
 
@@ -176,6 +177,24 @@ export type PromptPartInfo = {
   coveredTopics?: string[];
 };
 
+function withTitleLimit(schema: object): object {
+  const s = schema as { properties?: { meta?: { properties?: { titre?: Record<string, unknown> } } } };
+  if (!s?.properties?.meta?.properties?.titre) return schema;
+  return {
+    ...s,
+    properties: {
+      ...s.properties,
+      meta: {
+        ...s.properties.meta,
+        properties: {
+          ...s.properties.meta.properties,
+          titre: { ...s.properties.meta.properties.titre, maxLength: MAX_FICHE_TITRE_CHARS },
+        },
+      },
+    },
+  };
+}
+
 export function buildPrompt(i: {
   charte: string;
   schema: object;
@@ -219,20 +238,29 @@ Tu réponds UNIQUEMENT par un objet JSON conforme au schéma ci-dessous. Aucun t
 RÈGLES
 - Identité éditoriale Séquentia : fiches de cours propres et directes façon manuel scientifique (définitions nettes, rappel des lois, formulaire avec grandeurs et unités SI, démonstrations pas-à-pas structurées, étapes à suivre / protocoles / méthodes, exemples d'application, schémas et graphes clairs).
 - Interdictions strictes : N'AJOUTE JAMAIS de bloc « piege » ni de bloc « qcm ». Ces deux types de blocs sont exclus des fiches Séquentia.
-- Rigueur : hypothèses explicites, unités SI précisées pour chaque grandeur physique, quantificateurs corrects, aucune affirmation non justifiée.
+- Rigueur et intégrité : hypothèses explicites, unités SI exactes et vérifiées (ex. champ électrique en $\\text{V}\\cdot\\text{m}^{-1}$, conductivité molaire en $\\text{S}\\cdot\\text{m}^2\\cdot\\text{mol}^{-1}$), signes et dérivées contrôlés, quantificateurs corrects, orthographe soignée (aucune coquille ni phrase dupliquée).
+- Archétypes de mise en page à privilégier selon le sujet :
+  • Formule avec légende latérale : sur un bloc "formule" physique/chimique ou formule paramétrée, renseigne "grandeurs": [{"symbole":"$U$","nom":"tension","unite":"V"}] pour afficher chaque variable et son unité SI à droite de l'équation.
+  • Comparaison / opposition (2 à 4 colonnes) : utilise "comparaison" dès que le cours oppose des cas ou doctrines (ex. Charge / Décharge, Conductimétrique / pH-métrique, Artiste / Artisan, Déontologique / Conséquentialiste / Minimale).
+  • Tableau structuré de référence : utilise "tableau" pour les primitives, valeurs remarquables trigonométriques, nomenclature, groupes caractéristiques, lois de probabilité ou bilans comparatifs.
+  • Démonstration justifiée : dans "demonstration", chaque étape comporte l'enchaînement mathématique/physique suivi de sa justification courte (« car… », « d'après… »).
+  • Formulaire pur : pour une fiche de révision dense d'équations, privilégie "formulaire" (libellé à gauche, équation à droite).
+  • Méthode pas à pas : dans "methode", numérote des étapes directement actionnables (ex. Initialisation / Hérédité / Conclusion, projection d'une force, protocole de titrage).
+  • Schémas récurrents : si un schéma vectoriel aide (repère de Frenet, plan incliné projeté, circuit RC, lunette afocale, pile/électrolyse, titrage tangentes/conductimétrie, cercle trigo, aire sous courbe, convexité), produis un tracé "graphe" ou "figure" géométrique sobre et lisible (zéro autocollant, zéro décoration inutile, zéro URL).
 - Ne contredis jamais les extraits de cours fournis (sauf erreur manifeste contredite par le manuel de référence et le programme officiel, auquel cas tu rectifies selon le BO) ; si une information manque, omets-la.
 - LaTeX entre $...$ ou $$...$$ dans les textes. Dans le JSON, échappe chaque backslash : "\\\\frac{a}{b}".
-- formule.latex : LaTeX BRUT, jamais de $ autour. N'ajoute PAS de champ "legende" sur les blocs "formule" (réserve "legende" uniquement aux blocs "graphe" et "figure").
+- formule.latex : LaTeX BRUT, jamais de $ autour. N'ajoute PAS de champ "legende" sur les blocs "formule" (utilise "grandeurs" pour les variables/unités et réserve "legende" aux blocs "graphe", "figure" et "tableau").
 - Utilise les macros de la charte (\\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card…). Pas de \\usepackage, pas de TikZ, pas de \\textbf dans les formules ; équations multilignes en aligned uniquement.
+- Titre principal (meta.titre) : concis et percutant, ${MAX_FICHE_TITRE_CHARS} caractères MAXIMUM (doit tenir sur UNE seule ligne centrée en grand format, sans sous-titre collé avec « : »).
 - schema_version = "1.1" (ou "1.2" si la fiche contient un bloc graphe) ; meta.statut = "a_verifier" ; meta.format = "${format}".
-- Blocs disponibles : "definition", "theoreme" (lois, principes, théorèmes), "demonstration", "methode" (étapes à suivre, protocole), "formule", "formulaire" (titre, lignes:[{label, latex}]), "proprietes", "exemple", "question_cours" (question, reponse), "contre_exemple" (propriete, exemple), "algorithme" (titre, code, complexite?), "graphe", "figure".${graphRules(i.brief.schemas)}${compareRules}
+- Blocs disponibles : "definition", "theoreme" (lois, principes, théorèmes), "demonstration", "methode" (étapes à suivre, protocole), "formule" (latex, grandeurs?:[{symbole, nom, unite?}]), "formulaire" (titre, lignes:[{label, latex}]), "comparaison" (titre, colonnes:[{titre, points}]), "tableau" (titre, entetes, lignes, legende?), "proprietes", "exemple", "question_cours" (question, reponse), "contre_exemple" (propriete, exemple), "algorithme" (titre, code, complexite?), "graphe", "figure".${graphRules(i.brief.schemas)}${compareRules}
 ${densityRule}${partRule}
 
 CHARTE ÉDITORIALE
 ${i.charte}
 
 SCHÉMA
-${JSON.stringify(i.schema)}
+${JSON.stringify(withTitleLimit(i.schema))}
 `;
   const ex = i.examples.length ? i.examples.map((f) => JSON.stringify(f)).join('\n---\n') : '(aucun exemple disponible)';
   const cs = i.sections.length ? i.sections.join('\n---\n') : '(aucun extrait de cours disponible)';

@@ -10,6 +10,7 @@ const validateAll = ajv.getSchema(ID) as ValidateFunction;
 const BLOCK_TYPES = [
   'definition', 'theoreme', 'demonstration', 'methode', 'formule', 'exemple',
   'proprietes', 'figure', 'graphe', 'question_cours', 'contre_exemple', 'formulaire', 'algorithme',
+  'comparaison', 'tableau',
 ];
 const blockValidators: Record<string, ValidateFunction> = {};
 for (const t of BLOCK_TYPES) blockValidators[t] = ajv.getSchema(`${ID}#/$defs/b_${t}`) as ValidateFunction;

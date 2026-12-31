@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { sanitizeSvg } from '../lib/render/sanitizeSvg';
 import { DEFAULT_APP_LOGO, getSettings, saveSettings, type AppLogoConfig, type UiDensity, type UiMeasure, type UiStyle } from '../lib/storage/settings';
-import { THEMES, contrastWarnings, effectiveTokens, resolveMode, type Mode, type ThemeId, type TokenName } from '../theme/themes';
+import { THEMES, contrastWarnings, effectiveTokens, type Mode, type ThemeId, type TokenName } from '../theme/themes';
 import { TextField } from './Field';
 import { Notice, Section } from './kit';
 import SlidingGroup from './SlidingGroup';
@@ -39,11 +39,6 @@ const UI_DENSITY_OPTIONS = [
 const UI_MEASURE_OPTIONS = [
   { value: 'full', label: 'Pleine largeur' },
   { value: 'prose', label: 'Centrée (68 ch)' },
-] as const;
-const MODE_OPTIONS = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'clair', label: 'Clair' },
-  { value: 'sombre', label: 'Sombre' },
 ] as const;
 const LOGO_MODE_OPTIONS = [
   { value: 'texte', label: 'Texte' },
@@ -93,9 +88,8 @@ async function fileToLogoDataUrl(file: File): Promise<string> {
 export default function ThemeSettings() {
   const [s, setS] = useState(getSettings());
   const [logoErr, setLogoErr] = useState('');
-  const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  const resolved = resolveMode(s.mode, prefersDark);
-  const sel = { theme: s.theme as ThemeId, mode: s.mode as Mode, overrides: s.themeOverrides };
+  const resolved = 'dark' as const;
+  const sel = { theme: s.theme as ThemeId, mode: 'sombre' as Mode, overrides: s.themeOverrides };
   const tokens = effectiveTokens(sel, resolved);
   const warnings = contrastWarnings(tokens);
 
@@ -108,7 +102,7 @@ export default function ThemeSettings() {
     update({ appLogo: { ...s.appLogo, ...patch } });
   };
   const setColor = (names: TokenName[], value: string) => {
-    const key = resolved === 'light' ? 'light' : 'dark';
+    const key = 'dark';
     const cur = { ...(s.themeOverrides[key] ?? {}) };
     for (const n of names) cur[n] = value;
     update({ themeOverrides: { ...s.themeOverrides, [key]: cur } });
@@ -154,22 +148,14 @@ export default function ThemeSettings() {
         <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Palette de l’application</h3>
         <div className="swatches" role="group" aria-label="Thème">
           {(Object.keys(THEMES) as ThemeId[]).map((id) => (
-            <button key={id} type="button" className="swatch" aria-pressed={s.theme === id} onClick={() => update({ theme: id })}>
-              <i style={{ backgroundColor: THEMES[id].light['--page-bg'], ...(THEMES[id].light['--grid-line'] !== 'transparent' ? { backgroundImage: `linear-gradient(to right, ${THEMES[id].light['--grid-line']} 1px, transparent 1px), linear-gradient(to bottom, ${THEMES[id].light['--grid-line']} 1px, transparent 1px)`, backgroundSize: '9px 9px' } : {}), ['--sw-accent' as string]: THEMES[id].light['--accent'] }} />
+            <button key={id} type="button" className="swatch" aria-pressed={s.theme === id} onClick={() => update({ theme: id, mode: 'sombre' })}>
+              <i style={{ backgroundColor: THEMES[id].dark['--page-bg'], ...(THEMES[id].dark['--grid-line'] !== 'transparent' ? { backgroundImage: `linear-gradient(to right, ${THEMES[id].dark['--grid-line']} 1px, transparent 1px), linear-gradient(to bottom, ${THEMES[id].dark['--grid-line']} 1px, transparent 1px)`, backgroundSize: '9px 9px' } : {}), ['--sw-accent' as string]: THEMES[id].dark['--accent'] }} />
               {THEMES[id].label}
             </button>
           ))}
         </div>
 
-        <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Mode</h3>
-        <SlidingGroup
-          ariaLabel="Mode"
-          value={s.mode}
-          options={MODE_OPTIONS}
-          onChange={(v) => update({ mode: v as Mode })}
-        />
-
-        <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Couleurs <span className="muted" style={{ fontWeight: 400 }}>({resolved === 'light' ? 'mode clair' : 'mode sombre'})</span></h3>
+        <h3 style={{ margin: '24px 0 8px', fontSize: 15 }}>Couleurs <span className="muted" style={{ fontWeight: 400 }}>(thème sombre obsidienne)</span></h3>
         <div className="colors">
           {COULEURS.map((c) => (
             <label key={c.label}>

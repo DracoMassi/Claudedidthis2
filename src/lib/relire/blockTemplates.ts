@@ -11,7 +11,9 @@ export type EditableBlockType =
   | 'question_cours'
   | 'contre_exemple'
   | 'formulaire'
-  | 'algorithme';
+  | 'algorithme'
+  | 'comparaison'
+  | 'tableau';
 
 export const BLOCK_CATALOG: { type: EditableBlockType; label: string }[] = [
   { type: 'definition', label: 'Définition' },
@@ -25,6 +27,8 @@ export const BLOCK_CATALOG: { type: EditableBlockType; label: string }[] = [
   { type: 'contre_exemple', label: 'Contre-exemple' },
   { type: 'formulaire', label: 'Formulaire' },
   { type: 'algorithme', label: 'Algorithme' },
+  { type: 'comparaison', label: 'Comparaison' },
+  { type: 'tableau', label: 'Tableau' },
 ];
 
 export function createBlockTemplate(type: EditableBlockType): Block {
@@ -76,6 +80,22 @@ export function createBlockTemplate(type: EditableBlockType): Block {
         titre: 'Algorithme classique',
         code: 'def algo(x):\n    return x',
         complexite: 'O(n)',
+      };
+    case 'comparaison':
+      return {
+        type: 'comparaison',
+        titre: 'Comparaison',
+        colonnes: [
+          { titre: 'Cas A', points: ['Point clé 1', 'Point clé 2'] },
+          { titre: 'Cas B', points: ['Point clé 1', 'Point clé 2'] },
+        ],
+      };
+    case 'tableau':
+      return {
+        type: 'tableau',
+        titre: 'Tableau de référence',
+        entetes: ['Grandeur / Notion', 'Expression / Propriété', 'Remarque'],
+        lignes: [['$x$', '$f(x)$', 'Condition / unité']],
       };
   }
 }

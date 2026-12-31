@@ -14,6 +14,7 @@ const TYPES: Record<string, string> = {
   definition: 'Définition', theoreme: 'Théorème', demonstration: 'Démonstration', methode: 'Méthode', formule: 'Formule',
   exemple: 'Exemple', proprietes: 'Propriétés', figure: 'Figure', graphe: 'Graphe',
   question_cours: 'Question de cours', contre_exemple: 'Contre-exemple', formulaire: 'Formulaire', algorithme: 'Algorithme',
+  comparaison: 'Comparaison', tableau: 'Tableau',
 };
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const clip = (t: string, n = 60) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };

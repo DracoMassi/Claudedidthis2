@@ -25,7 +25,6 @@ const GROUPS: ShortcutGroup[] = [
     title: 'Bibliothèque',
     items: [
       { keys: ['/'], label: 'Aller directement dans la barre de recherche' },
-      { keys: ['G'], label: 'Basculer entre la vue Mosaïque et Graphe' },
     ],
   },
   {

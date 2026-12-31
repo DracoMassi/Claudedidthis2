@@ -14,13 +14,13 @@ export type FicheTypoExtra = {
   sectionMajuscules: boolean;
 };
 
-export const DEFAULT_POLICES: FichePolices = { titre: 'Andaluz', section: 'Melbourne', corps: 'Inter' };
+export const DEFAULT_POLICES: FichePolices = { titre: 'Andaluz', section: 'Melbourne', corps: 'Melbourne' };
 export const DEFAULT_TAILLES: FicheTailles = { global: 100, titre: 100, section: 100, corps: 100 };
 export const DEFAULT_TYPO_EXTRA: FicheTypoExtra = {
   poidsTitre: 400,
   poidsSection: 700,
-  poidsCorps: 600,
-  interligne: 1.4,
+  poidsCorps: 400,
+  interligne: 1.37,
   espacementTitre: 0,
   espacementSection: 0,
   titreItalique: false,
@@ -34,7 +34,7 @@ export const TAILLE_PRESETS = [
 ] as const;
 
 /** Polices embarquées hors ligne dans l'application (toujours disponibles sans réseau). */
-export const POLICES_INTEGREES = ['IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono'];
+export const POLICES_INTEGREES = ['Andaluz', 'Melbourne', 'IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono'];
 
 /** Polices présentes sur les appareils Apple/Windows/Web, proposées en plus de celles du dépôt et des polices importées. */
 export const POLICES_SYSTEME = ['Georgia', 'Palatino', 'Helvetica Neue', 'Avenir Next', 'Times New Roman', 'Arial'];

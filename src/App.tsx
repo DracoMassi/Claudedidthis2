@@ -308,8 +308,8 @@ export default function App() {
   const hasCloudSync = Boolean(account.user?.emailVerified);
   const showOnboarding = !s.onboardingDismissed && (!hasGemini || (!hasCloudSync && localItemsCount === 0)) && entree !== 'Réglages';
   const backupAge = formatBackupAge(s.lastBackupAt);
-  const showBackupReminder = !hasCloudSync && !backupDismissed && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
-  const needsGeminiNotice = !hasGemini && (entree === 'Générer' || entree === 'Cours') && s.onboardingDismissed;
+  const showBackupReminder = !showOnboarding && !hasCloudSync && !backupDismissed && (localItemsCount >= 2 || nbDrafts >= 1) && backupAge.stale && entree !== 'Réglages';
+  const needsGeminiNotice = !showOnboarding && !hasGemini && (entree === 'Générer' || entree === 'Cours') && s.onboardingDismissed;
 
   const navRef = useRef<HTMLElement>(null);
   const tabRefs = useRef<Partial<Record<Entree, HTMLButtonElement | null>>>({});

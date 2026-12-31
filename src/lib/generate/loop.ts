@@ -1,5 +1,6 @@
 import { extractJson } from '../gemini/json';
 import type { GeminiFilePart, Msg } from '../gemini/client';
+import { MAX_FICHE_TITRE_CHARS } from '../render/titleFit';
 import type { Brief, Fiche, Problem } from '../types';
 
 export type OverflowDetail = { page: number; extraPx: number; blocks: number };
@@ -40,6 +41,14 @@ export async function generateFiche(
     if (problems.length === 0) problems.push(...deps.validate(data));
     if (problems.length === 0) {
       const f = data as Fiche;
+      const titreLen = (f.meta?.titre ?? '').trim().length;
+      if (titreLen > MAX_FICHE_TITRE_CHARS) {
+        problems.push({
+          code: 'schema',
+          path: '/meta/titre',
+          message: `titre trop long (${titreLen} caractères) : raccourcis-le à ${MAX_FICHE_TITRE_CHARS} caractères maximum pour qu’il tienne sur une seule ligne`,
+        });
+      }
       problems.push(...deps.lint(f));
       const r = deps.render(f);
       problems.push(...r.katexErrors.map((message): Problem => ({ code: 'katex', message })));

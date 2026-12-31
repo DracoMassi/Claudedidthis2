@@ -25,7 +25,6 @@ import { resolveModelsForTask, type GeminiTaskId } from '../lib/gemini/router';
 import { refFromFiche, type Ref } from '../lib/generate/refs';
 import { buildLibrarySearchIndex, searchLibraryIndex, type SnippetPart } from '../lib/library/fullTextSearch';
 import { itemDisplayTitle, loadIndex, setExemple, type LibraryItem } from '../lib/library/index';
-import { buildKnowledgeGraph } from '../lib/library/knowledgeGraph';
 import { reclassifyFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
 import { validateFiche } from '../lib/schema/validate';
@@ -81,7 +80,6 @@ import { StatusBadge } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useFicheStyle } from './useFicheStyle';
 import { deleteLibraryItemWithSidecar, filterAndSortLibraryItems, type LibrarySortBy } from './library/libraryUtils';
-import LibraryGraphView from './library/LibraryGraphView';
 import { useLibrarySelection } from './library/useLibrarySelection';
 
 const libraryMessage = (e: unknown): string => messageFor(e, { offline: typeof navigator !== 'undefined' && !navigator.onLine });
@@ -105,12 +103,12 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [corpusMap, setCorpusMap] = useState<CorpusMap>({});
   const [msg, setMsg] = useState('');
+  const [openFailedItem, setOpenFailedItem] = useState<LibraryItem | null>(null);
   const [driveOk, setDriveOk] = useState('');
   const [matiere, setMatiere] = useState('');
   const [kindFilter, setKindFilter] = useState<'' | 'fiche' | 'cours'>('');
   const [statutFilter, setStatutFilter] = useState<'' | Statut>('');
   const [sortBy, setSortBy] = useState<LibrarySortBy>('titre');
-  const [libView, setLibView] = useState<'grid' | 'graph'>('grid');
   const [text, setText] = useState('');
   const [sel, setSel] = useState<LibraryItem | null>(null);
   const [fiche, setFiche] = useState<Fiche | null>(null);
@@ -209,10 +207,6 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     return { shown: filtered, searchSnippets: res.snippets };
   }, [items, searchIndex, matiere, kindFilter, statutFilter, text, sortBy]);
   const matieres = useMemo(() => [...new Set(items.map((i) => i.matiere))], [items]);
-  const knowledgeGraph = useMemo(
-    () => (libView === 'graph' ? buildKnowledgeGraph(shown, corpusMap) : { nodes: [], edges: [], width: 960, height: 600 }),
-    [libView, shown, corpusMap],
-  );
   const hasFilters = !!(text.trim() || matiere || kindFilter || statutFilter);
 
   const coursToc = useMemo(() => (cours ? extractCoursToc(cours) : []), [cours]);
@@ -247,6 +241,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     setCoursReaderOpen(false);
     setConfirmDelete(false);
     setReclassOpen(false);
+    setOpenFailedItem(null);
     setListCollapsed(false);
   }, []);
 
@@ -300,14 +295,6 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         }
         return;
       }
-      if (e.key.toLowerCase() === 'g' && items.length > 0 && !sel) {
-        const searchInput = document.querySelector<HTMLInputElement>('[data-ui="lib-search"] input');
-        if (searchInput && searchInput.offsetParent !== null) {
-          e.preventDefault();
-          setLibView((v) => (v === 'graph' ? 'grid' : 'graph'));
-        }
-        return;
-      }
       if (e.key.toLowerCase() === 'm' && sel?.kind === 'cours' && cours) {
         e.preventDefault();
         if (coursMode !== 'rendu') setCoursMode('rendu');
@@ -327,7 +314,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [sel, selectMode, items.length, cours, coursMode, coursReaderOpen, pdfExportOpen, drivePending, confirmDelete, reclassOpen, closeSelection]);
+  }, [sel, selectMode, cours, coursMode, coursReaderOpen, pdfExportOpen, drivePending, confirmDelete, reclassOpen, closeSelection]);
 
   const open = async (item: LibraryItem) => {
     if (!corpus || !db) return;
@@ -345,6 +332,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
     setCoursWikiOverride(null);
     setReclassOpen(false);
     setMsg('');
+    setOpenFailedItem(null);
     setDriveOk('');
     setReport(null);
     setConfirmDelete(false);
@@ -367,7 +355,19 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         });
         return;
       }
-      const data = JSON.parse(content) as unknown;
+      if (/^\s*</.test(content)) {
+        setOpenFailedItem(item);
+        setMsg("Impossible de lire cette fiche pour l'instant (réponse invalide au lieu des données). Ta fiche n'est pas perdue.");
+        return;
+      }
+      let data: unknown;
+      try {
+        data = JSON.parse(content) as unknown;
+      } catch {
+        setOpenFailedItem(item);
+        setMsg("Impossible de lire cette fiche (fichier JSON incomplet ou illisible). Ta fiche n'est pas perdue.");
+        return;
+      }
       if (validateFiche(data).length) {
         setMsg('Cette fiche ne respecte plus le schéma. Ouvre-la dans Relire');
         return;
@@ -383,7 +383,8 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         format: f.meta.format ?? 'fiche',
       });
     } catch {
-      setMsg("Impossible d'ouvrir ce fichier. Réessayer");
+      setOpenFailedItem(item);
+      setMsg("Impossible d'ouvrir ce fichier pour l'instant. Tes données sont conservées.");
     }
   };
 
@@ -1018,20 +1019,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         {items.length > 0 && (
           <div className="lib-filters-row lib-filters-row-clean">
             <div className="lib-filters-left">
-              <SlidingGroup
-                ariaLabel="Mode d’affichage de la bibliothèque"
-                value={libView}
-                onChange={(val) => {
-                  const next = val as 'grid' | 'graph';
-                  setLibView(next);
-                  if (next === 'graph' && selectMode) exitSelectMode();
-                }}
-                options={[
-                  { value: 'grid', label: 'Mosaïque' },
-                  { value: 'graph', label: 'Graphe' },
-                ]}
-              />
-              {sel && libView === 'grid' && (
+              {sel && (
                 <button
                   type="button"
                   className={`btn ghost lib-pane-toggle${listCollapsed ? ' is-active' : ''}`}
@@ -1141,7 +1129,24 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         </div>
       )}
 
-      {msg && <Notice kind="error">{msg}</Notice>}
+      {msg && (
+        <Notice
+          kind="error"
+          action={
+            openFailedItem ? (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => void open(openFailedItem)}
+              >
+                Réessayer
+              </button>
+            ) : undefined
+          }
+        >
+          {msg}
+        </Notice>
+      )}
       {driveOk && <Notice kind="ok">{driveOk}</Notice>}
 
       <div className={sel ? `lib-workspace has-sel${listCollapsed ? ' is-list-collapsed' : ''}` : 'lib-workspace'}>
@@ -1184,12 +1189,6 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                 ? 'Valide une fiche ou enregistre un cours : il apparaîtra ici sur ton appareil.'
                 : 'Essaie un autre mot ou élargis les filtres.'}
             </Empty>
-          ) : libView === 'graph' ? (
-            <LibraryGraphView
-              graph={knowledgeGraph}
-              activePath={sel?.path ?? null}
-              onOpenItem={(item) => void open(item)}
-            />
           ) : (
             <ul
               key={`${matiere}|${kindFilter}|${statutFilter}|${sortBy}`}

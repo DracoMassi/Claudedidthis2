@@ -172,8 +172,8 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     click(radios()[1]);
     expect(radios()[1].getAttribute('aria-checked')).toBe('true');
     click(radios()[0]);
-    click(buttonByText('Océan'));
-    expect(getSettings().ficheCouleurs.preset).toBe('ocean');
+    click(buttonByText('Physique'));
+    expect(getSettings().ficheCouleurs.preset).toBe('physique');
     click(buttonByText('Personnalisé'));
     expect(host.querySelectorAll('input[type="color"]').length).toBeGreaterThanOrEqual(3);
     click(buttonByText('Revenir à la charte'));

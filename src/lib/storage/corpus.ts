@@ -28,15 +28,15 @@ export type CorpusRepoLike = {
 /** Charte intégrée par défaut : permet de générer et relire hors ligne. */
 export const DEFAULT_CHARTE_MD = `# Charte Séquentia
 
-- Fiches claires, rigoureuses et lisibles au format A4 (ou 4:5 pour un post).
+- Fiches claires, rigoureuses et lisibles au format A4 (ou 4:5 pour un post) : titre en Andaluz, sections en Melbourne gras, corps en Melbourne normal.
 - Chaque théorème précise ses hypothèses exactes avant la conclusion.
-- Formules en LaTeX standard ($...$ en ligne, $$...$$ en bloc) sans commande exotique.
-- Pas de texte superflu : définitions précises, lois, formules avec unités SI, démonstrations pas-à-pas et méthodes/protocoles actionnables (sans blocs Piège ni QCM).
+- Formules en LaTeX standard ($...$ en ligne, $$...$$ en bloc) sans commande exotique ; accompagne les formules physiques/paramétrées de leurs grandeurs et unités SI à droite.
+- Utilise les archétypes adaptés : comparaison en 2–3 colonnes pour les oppositions, tableau de référence pour les listes structurées (primitives, nomenclature, trigo, probabilités), démonstration justifiée pas à pas, méthode actionnable (sans blocs Piège ni QCM).
 
 ## Checklist de relecture
 
-- Hypothèses explicites et unités SI cohérentes sur chaque grandeur
-- Quantificateurs et notations cohérents sur toute la fiche
+- Hypothèses explicites, signes vérifiés et unités SI exactes sur chaque grandeur
+- Quantificateurs, orthographe et notations cohérents sur toute la fiche (aucun doublon)
 - Aucune formule coupée ni bloc qui déborde de la page
 `;
 

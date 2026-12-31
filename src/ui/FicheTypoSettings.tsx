@@ -153,21 +153,14 @@ export default function FicheTypoSettings() {
 
         <div className="expert-font-import">
           {missingList.length > 0 ? (
-            <Notice
-              kind="info"
-              action={
-                <button type="button" className="btn ghost" disabled={syncingDrive} onClick={() => void onSyncFromDrive()}>
-                  {syncingDrive ? 'Chargement…' : 'Charger depuis Drive'}
-                </button>
-              }
-            >
-              Polices non encore chargées sur cet appareil : <b>{missingList.join(', ')}</b>. Dépose les fichiers (<code>Andaluz-Regular.otf</code>, <code>melbourne.ttf</code>, <code>melbournebold.ttf</code>) dans <code>Séquentia/fonts</code> sur ton Drive ou importe-les ci-dessous : elles seront conservées hors ligne.
+            <Notice kind="info">
+              Polices personnalisées non encore chargées : <b>{missingList.join(', ')}</b>. Importe les fichiers ci-dessous pour les conserver hors ligne.
             </Notice>
           ) : (
             <div className="expert-chip-list" style={{ marginBottom: 8 }}>
-              <span className="chip" data-k="ok">Andaluz &amp; Melbourne actives</span>
+              <span className="chip" data-k="ok">Andaluz &amp; Melbourne embarquées hors ligne</span>
               <button type="button" className="btn ghost expert-mini-btn" disabled={syncingDrive} onClick={() => void onSyncFromDrive()}>
-                {syncingDrive ? 'Chargement…' : 'Actualiser depuis Drive'}
+                {syncingDrive ? 'Chargement…' : 'Importer depuis Drive'}
               </button>
             </div>
           )}

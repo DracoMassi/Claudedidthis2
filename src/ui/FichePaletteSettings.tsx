@@ -1,7 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import {
   DEFAULT_COULEURS,
-  GRADIENT_PRESETS,
   PRESETS,
   paletteVars,
   paletteWarnings,
@@ -21,7 +20,7 @@ const CHAMPS: { key: 'titre' | 'sousTitre' | 'logo'; label: string }[] = [
 const bande = (p: FichePalette) =>
   p.gradient
     ? `linear-gradient(${p.angle ?? 135}deg, ${p.titre} 0%, ${p.titreFin ?? p.sousTitre} 72%, ${p.logo} 100%)`
-    : `linear-gradient(90deg, ${p.titre} 0 34%, ${p.sousTitre} 34% 67%, ${p.logo} 67% 100%)`;
+    : `linear-gradient(90deg, ${p.titre} 0 58%, ${p.logo} 58% 100%)`;
 
 export default function FichePaletteSettings() {
   const [c, setC] = useState(() => getSettings().ficheCouleurs);
@@ -44,18 +43,9 @@ export default function FichePaletteSettings() {
 
   return (
     <div className="card">
-      <Section title="Couleurs des fiches" hint="Palettes unies, dégradés linéaires, couleur de fond et texte. S’appliquent à l’aperçu, à l’impression et aux exports PDF/PNG.">
+      <Section title="Couleurs des fiches" hint="Les trois chartes mesurées par matière (Mathématiques aplat rouge, Physique bleu horizontal, Philosophie vert vertical).">
         <div className="swatches" role="group" aria-label="Palette des fiches">
           {PRESETS.map((p) => (
-            <button key={p.id} className="swatch" aria-pressed={c.preset === p.id} onClick={() => update({ ...c, preset: p.id })}>
-              <i style={{ background: bande(p.palette) }} />{p.label}
-            </button>
-          ))}
-        </div>
-
-        <p className="muted" style={{ margin: '16px 0 8px', fontSize: 14, fontWeight: 600 }}>Dégradés</p>
-        <div className="swatches" role="group" aria-label="Dégradés des fiches">
-          {GRADIENT_PRESETS.map((p) => (
             <button key={p.id} className="swatch" aria-pressed={c.preset === p.id} onClick={() => update({ ...c, preset: p.id })}>
               <i style={{ background: bande(p.palette) }} />{p.label}
             </button>

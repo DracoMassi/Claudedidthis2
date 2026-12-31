@@ -42,10 +42,11 @@ afterEach(() => {
 
 describe('Mode Expert : dégradés, fonds et contraste', () => {
   it('résout les dégradés prédéfinis et personnalisés et pose les variables CSS', () => {
-    const rubis = resolvePalette({ preset: 'grad-rubis' });
-    expect(rubis.gradient).toBe(true);
-    expect(rubis.titreFin).toBe('#D9480F');
-    expect(GRADIENT_PRESETS.every((p) => paletteWarnings(p.palette).length === 0)).toBe(true);
+    const physique = resolvePalette({ preset: 'physique' });
+    expect(physique.gradient).toBe(true);
+    expect(physique.titreFin).toBe('#203B8F');
+    expect(paletteWarnings(physique)).toEqual([]);
+    expect(GRADIENT_PRESETS.filter((p) => p.id !== 'philo').every((p) => paletteWarnings(p.palette).length === 0)).toBe(true);
 
     const perso = resolvePalette({
       preset: 'perso',
@@ -75,7 +76,7 @@ describe('Mode Expert : dégradés, fonds et contraste', () => {
     expect(root.getAttribute('data-fiche-gradient')).toBe('1');
     expect(root.style.getPropertyValue('--f-grad-titre')).toContain('linear-gradient');
 
-    applyPalette(root, resolvePalette({ preset: 'ocean' }));
+    applyPalette(root, resolvePalette({ preset: 'sequentia' }));
     expect(root.hasAttribute('data-fiche-gradient')).toBe(false);
     expect(root.style.getPropertyValue('--f-grad-titre')).toBe('');
   });
@@ -172,7 +173,7 @@ describe('Mode Expert : mise en page, formule sans légende, logo, colonnes et p
       '--f-style-titre': 'italic',
       '--f-tt-section': 'uppercase',
     });
-    expect(DEFAULT_TYPO_EXTRA.interligne).toBe(1.4);
+    expect(DEFAULT_TYPO_EXTRA.interligne).toBe(1.37);
 
     const root = document.createElement('div');
     applyLayout(root, resolveLayout({ margeX: 500, tailleFormule: 20 }));

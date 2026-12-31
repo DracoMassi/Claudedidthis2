@@ -3,10 +3,13 @@ import { FORMATS } from './formats';
 import { applyLayout, resolveLayout } from './layout';
 import { renderRich } from './rich';
 import { sanitizeSvg } from './sanitizeSvg';
+import { SEQUENTIA_SIGNED_LOGO_SVG } from './sequentiaLogoSvg';
 import { graphToSvg, type Graphe } from '../graph/plot';
 import { DEFAULT_PALETTE, applyPalette, type FichePalette } from './palette';
 import { DEFAULT_STYLE, type FicheStyle } from './style';
 import { applyTypo, resolveTypoExtra } from './typo';
+import { estimateTitleFitScale, fitFicheTitles } from './titleFit';
+export { fitFicheTitles };
 
 const MATIERES: Record<string, string> = {
   maths: 'Mathématiques', physique: 'Physique', chimie: 'Chimie', si: "Sciences de l'ingénieur",
@@ -16,7 +19,7 @@ const NIVEAUX: Record<string, string> = {
   terminale: 'Terminale', mpsi: 'MPSI', pcsi: 'PCSI', ptsi: 'PTSI', mp: 'MP', psi: 'PSI', bcpst: 'BCPST', l1: 'L1', l2: 'L2', autre: 'Autre',
 };
 
-const FULL_WIDTH_BLOCKS = new Set(['theoreme', 'demonstration', 'methode', 'formule', 'formulaire', 'algorithme', 'graphe', 'figure']);
+const FULL_WIDTH_BLOCKS = new Set(['theoreme', 'demonstration', 'methode', 'formule', 'formulaire', 'algorithme', 'comparaison', 'tableau', 'graphe', 'figure']);
 
 const str = (b: Block, k: string): string => (typeof b[k] === 'string' ? (b[k] as string) : '');
 const arr = (b: Block, k: string): string[] => (Array.isArray(b[k]) ? (b[k] as string[]) : []);
@@ -50,7 +53,27 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
       case 'demonstration': return [el('h2', 'bloc-titre', str(b, 'titre')), list(arr(b, 'etapes'), 'ol')];
       case 'methode': return [el('h2', 'bloc-titre', str(b, 'titre')), list(arr(b, 'etapes'), 'ol')];
       case 'formule': {
-        const d = el('div', 'formule', `$$${str(b, 'latex')}$$`);
+        const d = el('div', 'formule');
+        const grandeurs = Array.isArray(b.grandeurs)
+          ? (b.grandeurs as { symbole?: string; nom?: string; unite?: string }[]).filter((g) => g?.symbole && g?.nom)
+          : [];
+        if (grandeurs.length > 0) {
+          d.classList.add('formule-avec-grandeurs');
+          d.append(el('div', 'formule-eq', `$$${str(b, 'latex')}$$`));
+          const ul = document.createElement('ul');
+          ul.className = 'formule-grandeurs';
+          grandeurs.forEach((g) => {
+            const li = document.createElement('li');
+            li.append(renderRich(`${g.symbole} : ${g.nom}`, errors));
+            if (g.unite && g.unite.trim()) {
+              li.append(' ', el('span', 'fg-unite', `(${g.unite.trim()})`));
+            }
+            ul.append(li);
+          });
+          d.append(ul);
+        } else {
+          d.append(renderRich(`$$${str(b, 'latex')}$$`, errors));
+        }
         if (!layout.masquerLegendeFormule && str(b, 'legende')) d.append(el('div', 'legende', str(b, 'legende')));
         return [d];
       }
@@ -110,6 +133,46 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
         if (str(b, 'complexite')) nodes.push(el('p', 'legende', `Complexité : ${str(b, 'complexite')}`));
         return nodes;
       }
+      case 'comparaison': {
+        const cols = Array.isArray(b.colonnes)
+          ? (b.colonnes as { titre?: string; points?: string[] }[]).filter((c) => c && typeof c.titre === 'string')
+          : [];
+        const grid = document.createElement('div');
+        grid.className = 'comparaison-grid';
+        grid.style.setProperty('--cmp-cols', String(Math.max(2, Math.min(4, cols.length || 2))));
+        cols.forEach((c) => {
+          const col = document.createElement('div');
+          col.className = 'comparaison-col';
+          col.append(el('h3', 'comparaison-col-titre', c.titre ?? ''));
+          const pts = Array.isArray(c.points) ? c.points.filter((p): p is string => typeof p === 'string') : [];
+          if (pts.length) col.append(list(pts, 'ul'));
+          grid.append(col);
+        });
+        return [el('h2', 'bloc-titre', str(b, 'titre')), grid];
+      }
+      case 'tableau': {
+        const entetes = arr(b, 'entetes');
+        const lignes = Array.isArray(b.lignes) ? (b.lignes as unknown[]).filter(Array.isArray) : [];
+        const table = document.createElement('table');
+        table.className = 'tableau-ref';
+        if (entetes.length) {
+          const thead = document.createElement('thead');
+          const tr = document.createElement('tr');
+          entetes.forEach((h) => tr.append(el('th', undefined, h)));
+          thead.append(tr);
+          table.append(thead);
+        }
+        const tbody = document.createElement('tbody');
+        lignes.forEach((row) => {
+          const tr = document.createElement('tr');
+          (row as unknown[]).forEach((cell) => tr.append(el('td', undefined, String(cell ?? ''))));
+          tbody.append(tr);
+        });
+        table.append(tbody);
+        const nodes: HTMLElement[] = [el('h2', 'bloc-titre', str(b, 'titre')), table];
+        if (str(b, 'legende')) nodes.push(el('div', 'legende', str(b, 'legende')));
+        return nodes;
+      }
       default: return [el('p', undefined, `[bloc « ${String(b.type)} » non pris en charge]`)];
     }
   };
@@ -130,25 +193,40 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
       img.alt = '';
       return img;
     }
+    if (layout.logoTexte.trim().toLowerCase() === 'sequentia') {
+      const wrap = el('span', 'fiche-logo fiche-logo-signed');
+      wrap.innerHTML = SEQUENTIA_SIGNED_LOGO_SVG;
+      return wrap;
+    }
     return el('span', 'fiche-logo', layout.logoTexte);
   };
 
   root.innerHTML = '';
   root.setAttribute('data-fiche', '');
+  root.setAttribute('data-matiere', fiche.meta.matiere);
   applyPalette(root, palette);
   applyTypo(root, st.polices, st.tailles, typoExtra);
   applyLayout(root, layout);
 
   const fmt = FORMATS[fiche.meta.format ?? 'fiche'];
   const n = fiche.pages.length;
+  const hasFooter = Boolean(layout.piedGauche.trim() || layout.afficherPagination);
   fiche.pages.forEach((p, i) => {
     const page = el('section', 'fiche-page');
     page.style.width = `${fmt.width}px`;
     page.style.height = `${fmt.height}px`;
     const head = el('header', 'fiche-entete');
     head.append(buildLogo());
-    head.append(el('span', 'fiche-matiere', `${MATIERES[fiche.meta.matiere] ?? fiche.meta.matiere} · ${NIVEAUX[fiche.meta.niveau] ?? fiche.meta.niveau}`));
-    page.append(head, el('h1', 'fiche-titre', fiche.meta.titre));
+    const matiereWrap = el('div', 'fiche-matiere');
+    matiereWrap.append(
+      el('span', 'fiche-matiere-nom', MATIERES[fiche.meta.matiere] ?? fiche.meta.matiere),
+      el('span', 'fiche-matiere-niveau', NIVEAUX[fiche.meta.niveau] ?? fiche.meta.niveau),
+    );
+    head.append(matiereWrap);
+    const titleEl = el('h1', 'fiche-titre', fiche.meta.titre);
+    const initialFit = estimateTitleFitScale(fiche.meta.titre, fiche.meta.matiere === 'philosophie');
+    titleEl.style.setProperty('--f-titre-fit', String(initialFit));
+    page.append(head, titleEl);
     if (p.titre_page) page.append(el('h3', 'fiche-sous-titre', p.titre_page));
     const corps = el('div', 'fiche-corps');
     p.blocks.forEach((b) => {
@@ -158,14 +236,17 @@ export function renderFiche(root: HTMLElement, fiche: Fiche, style: FichePalette
       corps.append(sec);
     });
     page.append(corps);
-    const foot = el('footer', 'fiche-pied');
-    foot.append(
-      el('span', undefined, layout.piedGauche),
-      el('span', undefined, layout.afficherPagination ? `${i + 1}/${n}` : ''),
-    );
-    page.append(foot);
+    if (hasFooter) {
+      const foot = el('footer', 'fiche-pied');
+      foot.append(
+        el('span', undefined, layout.piedGauche),
+        el('span', undefined, layout.afficherPagination ? `${i + 1}/${n}` : ''),
+      );
+      page.append(foot);
+    }
     root.append(page);
   });
+  fitFicheTitles(root);
   return { katexErrors: errors };
 }
 

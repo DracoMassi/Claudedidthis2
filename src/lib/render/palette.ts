@@ -17,50 +17,58 @@ export type FichePalette = {
 export type FicheCouleurs = { preset: string; custom: FichePalette };
 
 export const PRESETS: { id: string; label: string; palette: FichePalette }[] = [
-  { id: 'sequentia', label: 'Séquentia (rouge)', palette: { titre: '#DD0033', sousTitre: '#B10029', logo: '#CB8593' } },
-  { id: 'ocean', label: 'Océan', palette: { titre: '#0A66C2', sousTitre: '#084A8F', logo: '#7FA8D1' } },
-  { id: 'foret', label: 'Forêt', palette: { titre: '#1F8A4C', sousTitre: '#16663A', logo: '#7DB896' } },
-  { id: 'violet', label: 'Violet', palette: { titre: '#7B3FE4', sousTitre: '#5B2BB0', logo: '#A68BD6' } },
-  { id: 'orange', label: 'Orange', palette: { titre: '#D9480F', sousTitre: '#A63A0B', logo: '#E0A178' } },
-  { id: 'encre', label: 'Encre (noir et gris)', palette: { titre: '#1A1A1A', sousTitre: '#000000', logo: '#8A8A8A' } },
-];
-
-export const GRADIENT_PRESETS: { id: string; label: string; palette: FichePalette }[] = [
   {
-    id: 'grad-rubis',
-    label: 'Rubis → Corail',
-    palette: { titre: '#DD0033', titreFin: '#D9480F', sousTitre: '#9E0024', sousTitreFin: '#C2410C', logo: '#CB8593', gradient: true, angle: 135 },
+    id: 'sequentia',
+    label: 'Mathématiques (rouge)',
+    palette: { titre: '#AF233E', sousTitre: '#AF233E', logo: '#CB8593' },
   },
   {
-    id: 'grad-polaire',
-    label: 'Saphir → Cyan',
-    palette: { titre: '#0A66C2', titreFin: '#0E7490', sousTitre: '#084A8F', sousTitreFin: '#155E75', logo: '#7FA8D1', gradient: true, angle: 135 },
+    id: 'physique',
+    label: 'Physique (bleu)',
+    palette: {
+      titre: '#0E63CC',
+      titreFin: '#203B8F',
+      sousTitre: '#0E63CC',
+      sousTitreFin: '#203B8F',
+      logo: '#1C5EC0',
+      gradient: true,
+      angle: 90,
+    },
   },
   {
-    id: 'grad-emeraude',
-    label: 'Émeraude → Menthe',
-    palette: { titre: '#1F8A4C', titreFin: '#0F766E', sousTitre: '#16663A', sousTitreFin: '#115E59', logo: '#7DB896', gradient: true, angle: 135 },
-  },
-  {
-    id: 'grad-amethyste',
-    label: 'Améthyste → Magenta',
-    palette: { titre: '#6D28D9', titreFin: '#BE185D', sousTitre: '#4C1D95', sousTitreFin: '#9D174D', logo: '#A68BD6', gradient: true, angle: 135 },
-  },
-  {
-    id: 'grad-ambre',
-    label: 'Ambre → Carmin',
-    palette: { titre: '#B45309', titreFin: '#DC2626', sousTitre: '#92400E', sousTitreFin: '#991B1B', logo: '#D99B66', gradient: true, angle: 135 },
-  },
-  {
-    id: 'grad-ardoise',
-    label: 'Ardoise → Cobalt',
-    palette: { titre: '#1E293B', titreFin: '#1D4ED8', sousTitre: '#0F172A', sousTitreFin: '#1E40AF', logo: '#7B8CA3', gradient: true, angle: 135 },
+    id: 'philo',
+    label: 'Philosophie (vert)',
+    palette: {
+      titre: '#4F8E76',
+      titreFin: '#62B093',
+      sousTitre: '#4F8E76',
+      sousTitreFin: '#62B093',
+      logo: '#3C6C5A',
+      gradient: true,
+      angle: 180,
+    },
   },
 ];
 
-export const ALL_PALETTE_PRESETS = [...PRESETS, ...GRADIENT_PRESETS];
+export const GRADIENT_PRESETS: { id: string; label: string; palette: FichePalette }[] = PRESETS.filter((p) => p.palette.gradient);
+
+export const ALL_PALETTE_PRESETS = PRESETS;
 export const DEFAULT_PALETTE: FichePalette = PRESETS[0].palette;
 export const DEFAULT_COULEURS: FicheCouleurs = { preset: 'sequentia', custom: DEFAULT_PALETTE };
+
+const LEGACY_PRESET_MAP: Record<string, string> = {
+  ocean: 'physique',
+  'grad-polaire': 'physique',
+  foret: 'philo',
+  'grad-emeraude': 'philo',
+  violet: 'sequentia',
+  orange: 'sequentia',
+  encre: 'sequentia',
+  'grad-rubis': 'sequentia',
+  'grad-amethyste': 'sequentia',
+  'grad-ambre': 'sequentia',
+  'grad-ardoise': 'sequentia',
+};
 
 /** « #abc » ou « abcdef » deviennent « #AABBCC » ; null si ce n'est pas une couleur hexadécimale. */
 export function normalizeHex(v: unknown): string | null {
@@ -77,7 +85,8 @@ const clampAngle = (v: unknown): number => {
 
 /** Palette effective d'après le réglage ; toute valeur invalide retombe sur la charte Séquentia. */
 export function resolvePalette(c?: Partial<FicheCouleurs>): FichePalette {
-  const preset = ALL_PALETTE_PRESETS.find((p) => p.id === c?.preset);
+  const mappedId = c?.preset ? (LEGACY_PRESET_MAP[c.preset] ?? c.preset) : undefined;
+  const preset = ALL_PALETTE_PRESETS.find((p) => p.id === mappedId);
   if (preset) return preset.palette;
   if (c?.preset === 'perso') {
     const x = c.custom as Partial<FichePalette> | undefined;

@@ -24,7 +24,7 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'pwa-maskable-512x512.png', 'icon.svg'],
+      includeAssets: ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'pwa-maskable-512x512.png'],
       manifest: {
         id: base,
         name: 'Séquentia',
@@ -58,7 +58,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,mjs}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,ttf,otf,mjs}'],
         globIgnores: [
           '**/node_modules/**/*',
           'sw.js',

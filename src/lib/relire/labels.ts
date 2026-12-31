@@ -16,6 +16,7 @@ const BLOCK_TYPE_LABELS: Record<string, string> = {
   contre_exemple: 'Contre-exemple',
   formulaire: 'Formulaire',
   algorithme: 'Algorithme',
+  comparaison: 'Comparaison',
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -39,12 +40,16 @@ const FIELD_LABELS: Record<string, string> = {
   contenu: 'Contenu',
   legende: 'Légende',
   svg: 'Code SVG du schéma',
-  colonnes: 'Colonnes du tableau',
+  colonnes: 'Colonnes du tableau / comparaison',
+  entetes: 'En-têtes du tableau',
   lignes: 'Lignes du tableau / formulaire',
+  grandeurs: 'Grandeurs & unités SI',
+  symbole: 'Symbole',
+  unite: 'Unité SI',
   evenements: 'Événements',
   axes: 'Axes du graphe',
   courbes: 'Courbes / fonctions',
-  points: 'Points remarquables',
+  points: 'Points remarquables / liste',
 };
 
 export function labelForBlockType(type: string): string {

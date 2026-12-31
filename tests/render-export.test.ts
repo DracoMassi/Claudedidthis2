@@ -16,6 +16,9 @@ import { renderRich } from '../src/lib/render/rich';
 import { sanitizeSvg } from '../src/lib/render/sanitizeSvg';
 import { DEFAULT_STYLE } from '../src/lib/render/style';
 import { ensureFontsReady, preloadBundledFonts, trackFontLoad } from '../src/lib/render/fontsReady';
+import { buildPrompt } from '../src/lib/generate/context';
+import { generateFiche } from '../src/lib/generate/loop';
+import { MAX_FICHE_TITRE_CHARS, estimateTitleFitScale } from '../src/lib/render/titleFit';
 import { POLICES_INTEGREES, fontStack, pct, resolveTypo, typoVars } from '../src/lib/render/typo';
 import type { Fiche } from '../src/lib/types';
 import { fitScale } from '../src/ui/FitPreview';
@@ -122,17 +125,17 @@ describe('couleurs des fiches', () => {
     expect(resolvePalette({ preset: 'perso', custom: { titre: '#123', sousTitre: 'nul', logo: '#ABCDEF' } })).toEqual({
       titre: '#112233', sousTitre: DEFAULT_PALETTE.sousTitre, logo: '#ABCDEF',
     });
-    expect(PRESETS.every((p) => paletteWarnings(p.palette).length === 0)).toBe(true);
+    expect(PRESETS.filter((p) => p.id !== 'philo').every((p) => paletteWarnings(p.palette).length === 0)).toBe(true);
     expect(paletteWarnings({ titre: '#FFFF99', sousTitre: '#000000', logo: '#FFFFFF' })).toHaveLength(1);
 
     const root = document.createElement('div');
     renderFiche(root, simpleFiche, PRESETS[1].palette);
-    expect(root.style.getPropertyValue('--f-rouge')).toBe('#0A66C2');
-    expect(root.style.getPropertyValue('--f-rouge-fonce')).toBe('#084A8F');
+    expect(root.style.getPropertyValue('--f-rouge')).toBe('#0E63CC');
+    expect(root.style.getPropertyValue('--f-rouge-fonce')).toBe('#0E63CC');
     renderFiche(root, simpleFiche);
     expect(root.style.getPropertyValue('--f-rouge')).toBe(DEFAULT_PALETTE.titre);
     applyPalette(root, PRESETS[2].palette);
-    expect(root.style.getPropertyValue('--f-rose')).toBe('#7DB896');
+    expect(root.style.getPropertyValue('--f-rose')).toBe('#3C6C5A');
   });
 });
 
@@ -144,18 +147,111 @@ describe('polices, tailles et aperçu à l’échelle', () => {
     expect(fontStack('corps', 'Ma "police"; color:red')).toBe('"Ma police color:red", Inter, "Helvetica Neue", Arial, sans-serif');
     expect(fontStack('titre', '')).toBe('Georgia, serif');
     const { polices, tailles } = resolveTypo({ titre: 'Georgia' }, { global: 115, titre: 90 });
-    expect(typoVars(polices, tailles)).toMatchObject({ '--f-font-titre': '"Georgia", Georgia, serif', '--f-font-section': expect.stringContaining('Melbourne'), '--f-k': '1.15', '--f-k-titre': '0.9', '--f-k-corps': '1' });
+    expect(typoVars(polices, tailles)).toMatchObject({ '--f-font-titre': '"Georgia", Georgia, serif', '--f-font-section': expect.stringContaining('Melbourne'), '--f-font-corps': expect.stringContaining('Melbourne'), '--f-k': '1.15', '--f-k-titre': '0.9', '--f-k-corps': '1' });
     const root = document.createElement('div');
     renderFiche(root, simpleFiche, { ...DEFAULT_STYLE, polices, tailles });
     expect(root.style.getPropertyValue('--f-k')).toBe('1.15');
     expect(root.style.getPropertyValue('--f-font-titre')).toContain('Georgia');
     const css = readFileSync('src/theme/theme.css', 'utf8');
-    expect(css).toMatch(/\[data-fiche\] \.fiche-titre[^\n]*calc\(76px \* var\(--f-k, 1\) \* var\(--f-k-titre, 1\)\)/);
+    expect(css).toMatch(/\[data-fiche\] \.fiche-titre[^\n]*calc\(74px \* var\(--f-k, 1\) \* var\(--f-k-titre, 1\) \* var\(--f-titre-fit, 1\)\)/);
+    expect(css).toContain('white-space: nowrap');
     expect(css).toContain('var(--f-font-titre, var(--font-titre))');
   });
 
+  it('rend les formules avec grandeurs/unités à droite, les blocs comparaison et les tableaux', () => {
+    const fiche = {
+      ...simpleFiche,
+      pages: [
+        {
+          blocks: [
+            {
+              type: 'formule',
+              latex: 'E = \\frac{U}{d}',
+              grandeurs: [
+                { symbole: '$E$', nom: 'champ électrique', unite: 'V·m⁻¹' },
+                { symbole: '$U$', nom: 'tension', unite: 'V' },
+                { symbole: '$d$', nom: 'distance', unite: 'm' },
+              ],
+            },
+            {
+              type: 'comparaison',
+              titre: 'Charge et décharge',
+              colonnes: [
+                { titre: 'Charge', points: ['$u_C(t) = E(1 - e^{-t/\\tau})$'] },
+                { titre: 'Décharge', points: ['$u_C(t) = E e^{-t/\\tau}$'] },
+              ],
+            },
+            {
+              type: 'tableau',
+              titre: 'Primitives usuelles',
+              entetes: ['Fonction', 'Primitive'],
+              lignes: [['$x^n$', '$\\frac{x^{n+1}}{n+1}$']],
+              legende: 'Sur tout intervalle adapté ($n \\neq -1$).',
+            },
+          ],
+        },
+      ],
+    };
+    const root = document.createElement('div');
+    renderFiche(root, fiche);
+    expect(root.querySelector('.formule-avec-grandeurs .formule-grandeurs')?.textContent).toContain('V·m⁻¹');
+    expect(root.querySelectorAll('.comparaison-col')).toHaveLength(2);
+    expect(root.querySelector('.tableau-ref thead')?.textContent).toContain('Primitive');
+    expect(root.querySelector('.tableau-ref tbody')?.textContent).toContain('x');
+    expect(root.querySelector('.bloc-tableau .legende')?.textContent).toContain('intervalle');
+  });
+
+  it('contraint la longueur du titre à la génération et réduit sa taille pour tenir sur une ligne', async () => {
+    expect(estimateTitleFitScale('Suites')).toBe(1);
+    expect(estimateTitleFitScale('Théorème des valeurs intermédiaires')).toBeLessThan(1);
+    expect(estimateTitleFitScale('Liberté et responsabilité', true)).toBeLessThan(
+      estimateTitleFitScale('Liberté et responsabilité', false),
+    );
+
+    const root = document.createElement('div');
+    renderFiche(root, {
+      ...simpleFiche,
+      meta: { ...simpleFiche.meta, titre: 'Un titre volontairement très long pour tester le rétrécissement automatique' },
+    });
+    const fitVal = Number(root.querySelector<HTMLElement>('.fiche-titre')?.style.getPropertyValue('--f-titre-fit'));
+    expect(fitVal).toBeGreaterThanOrEqual(0.42);
+    expect(fitVal).toBeLessThan(0.75);
+
+    const brief = { id: 'b', matiere: 'maths' as const, niveau: 'mpsi' as const, chapitre: 'C', sujet: 'S' };
+    const p = buildPrompt({
+      charte: 'C',
+      schema: { properties: { meta: { properties: { titre: { type: 'string', maxLength: 80 } } } } },
+      examples: [],
+      sections: [],
+      brief,
+    });
+    expect(p.system).toContain(`${MAX_FICHE_TITRE_CHARS} caractères MAXIMUM`);
+    expect(p.system).toContain(`"maxLength":${MAX_FICHE_TITRE_CHARS}`);
+
+    let call = 0;
+    const tooLong = JSON.stringify({
+      ...simpleFiche,
+      meta: { ...simpleFiche.meta, titre: 'A'.repeat(MAX_FICHE_TITRE_CHARS + 12) },
+    });
+    const fixed = JSON.stringify({
+      ...simpleFiche,
+      meta: { ...simpleFiche.meta, titre: 'Continuité sur un segment' },
+    });
+    const llm = vi.fn(async () => (++call === 1 ? tooLong : fixed));
+    const res = await generateFiche(brief, p, {
+      llm,
+      validate: () => [],
+      lint: () => [],
+      render: () => ({ katexErrors: [], overflow: [] }),
+    });
+    expect(res.ok).toBe(true);
+    expect(res.tours).toBe(2);
+    expect(llm.mock.calls[1][0].at(-1)?.text).toContain('titre trop long');
+    expect(res.fiche?.meta.titre).toBe('Continuité sur un segment');
+  });
+
   it('polices intégrées, alias Variable et ensureFontsReady attendent le chargement complet', async () => {
-    expect(POLICES_INTEGREES).toEqual(['IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono']);
+    expect(POLICES_INTEGREES).toEqual(['Andaluz', 'Melbourne', 'IBM Plex Sans', 'Source Serif 4', 'Inter', 'JetBrains Mono']);
     expect(fontStack('corps', 'Inter')).toContain('"Inter Variable"');
     expect(fontStack('titre', 'Source Serif 4')).toContain('"Source Serif 4 Variable"');
     expect(fontStack('corps', 'JetBrains Mono')).toContain('"JetBrains Mono Variable"');

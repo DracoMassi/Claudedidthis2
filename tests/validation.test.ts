@@ -125,7 +125,7 @@ describe('graphes (le code dessine, Gemini décrit)', () => {
     const svg = graphToSvg(graphe, PRESETS[1].palette);
     expect(svg).toContain('role="img"');
     expect(svg).toContain('aria-label="Courbe de f(x) = x² − 1');
-    expect(svg).toContain('#0A66C2');
+    expect(svg).toContain('#0E63CC');
     expect(svg).not.toMatch(/<script|onload/i);
     expect(graphToSvg({ ...graphe, legende: '"><script>x</script>' })).not.toContain('<script');
     const root = document.createElement('div');

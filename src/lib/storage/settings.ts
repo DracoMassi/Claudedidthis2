@@ -130,7 +130,7 @@ const defaults = (): Settings => ({
   modelSecours: 'gemini-helium',
   modeleActif: 'principal',
   maxPerMinute: 5, maxPerDay: 100, lotPages: 5,
-  theme: 'd', mode: 'auto', themeOverrides: {},
+  theme: 'd', mode: 'sombre', themeOverrides: {},
   uiStyle: 'studio',
   uiBg: 'aurore',
   uiDensity: 'compact',

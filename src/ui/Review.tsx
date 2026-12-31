@@ -18,6 +18,7 @@ import {
 import { formatProblemLabel, labelForBlockType, labelForField, parseFicheProblemPath } from '../lib/relire/labels';
 import { correctFiche, ficheSavePath, validerFiche } from '../lib/relire/valider';
 import { renderFiche } from '../lib/render/renderFiche';
+import { MAX_FICHE_TITRE_CHARS } from '../lib/render/titleFit';
 import schema from '../lib/schema/schema.json';
 import { lintLatex } from '../lib/schema/lint';
 import { validateFiche } from '../lib/schema/validate';
@@ -79,6 +80,8 @@ const BLOCK_ICONS: Record<EditableBlockType, typeof BookOpenText> = {
   contre_exemple: Warning,
   formulaire: CheckCircle,
   algorithme: TerminalWindow,
+  comparaison: SquaresFour,
+  tableau: Stack,
 };
 
 function NotionBlockMenu({ onPick }: { onPick: (type: EditableBlockType) => void }) {
@@ -519,6 +522,11 @@ export default function Review({ db, draft, path, onGoto, onDraftChange, onPathC
               <TextField
                 label="Titre de la fiche"
                 maxLength={80}
+                hint={
+                  fiche.meta.titre.length > MAX_FICHE_TITRE_CHARS
+                    ? `${fiche.meta.titre.length}/${MAX_FICHE_TITRE_CHARS} car. — la taille sera réduite pour tenir sur une ligne`
+                    : `${fiche.meta.titre.length}/${MAX_FICHE_TITRE_CHARS} car. (une ligne)`
+                }
                 value={fiche.meta.titre}
                 onChange={(e) => updateMeta({ titre: e.target.value })}
                 onBlur={() => {

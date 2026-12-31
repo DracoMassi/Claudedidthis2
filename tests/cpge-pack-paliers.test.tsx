@@ -131,7 +131,8 @@ describe('Palier 2 : Chronogrammes SVG, raccourcis (?) & annotations Ink', () =>
     const dialog = document.body.querySelector('[role="dialog"][aria-label="Raccourcis clavier"]');
     expect(dialog).toBeTruthy();
     expect(dialog?.textContent).toContain('⌘ / Ctrl');
-    expect(dialog?.textContent).toContain('Mosaïque et Graphe');
+    expect(dialog?.textContent).toContain('Aller directement dans la barre de recherche');
+    expect(dialog?.textContent).not.toContain('Mosaïque et Graphe');
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
