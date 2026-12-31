@@ -5,7 +5,7 @@
 > échantillonnage couleur médian) sur les 73 fiches originales 2025-2026
 > (15 maths, 29 physique, 29 philo), normalisées sur une largeur de **1640 px**
 > (format dominant 1640×2320, ratio A4 à ~200 dpi ; exports ×0,5 à ×2 du même gabarit).
-> Décisions de l'auteur (31/12/2026) : maths en **aplat**, **zéro pied de page**,
+> Décisions de l'auteur (31/12/2026) : **Andaluz partout** (tout le texte, voir §1 Typographie), maths en **aplat**, **zéro pied de page**,
 > reproduction **au pixel exact** (proportions relatives), grille adaptable au 9:16
 > à proportions égales, une fiche entière par slide/page.
 
@@ -51,7 +51,7 @@ largeur `W`, multiplier par `W/1640` (ex. 1080 → ×0,6585 ; 1240 → ×0,756).
 ### Sections
 - 5–6 sections par fiche (maths/physique). Hauteur de bande des titres de section :
   **64 px et 79–80 px** (deux niveaux, ou avec/sans accents-descendantes),
-  alignement gauche x ≈ 59–70, police **Melbourne Bold**.
+  alignement gauche x ≈ 59–70, police **Andaluz** (règle ci-dessous).
 - Couleur des sections = couleur titre de la matière (même dégradé en physique ;
   aplat en maths). En philo, les titres de notion sont en **capitales noires** et la
   couleur verte porte les citations/explications.
@@ -61,9 +61,20 @@ largeur `W`, multiplier par `W/1640` (ex. 1080 → ×0,6585 ; 1240 → ×0,756).
   Seconde population 17–18 px (formules/annotations, maths).
 - Bande de ligne 39–40 px, écart entre lignes 12–19 px → **pas de ligne ≈ 51–59 px**
   (interligne ≈ 1,3–1,45).
-- Épaisseur de trait 5–6 px : **graisse forte** (gras/extra-gras), pas du 400–600 léger.
+- Andaluz n'a qu'une graisse : la hiérarchie se fait par **taille et couleur** uniquement.
 - Densité : 14–18 lignes de corps + 5–6 sections par page.
-- Formules en serif italique ; variables en italique.
+- Formules et variables en Andaluz, italique synthétique si besoin.
+
+### Typographie — règle « Andaluz partout » (décision de l'auteur, 31/12/2026)
+
+**Tout le texte des fiches est en Andaluz** : titre, sections, corps, formules,
+en-tête matière/niveau, annotations des schémas et graphes. Il n'y a plus de
+typographie par rôle (ni Melbourne pour les sections, ni Inter pour le corps) :
+cette répartition, héritée des fiches 2025 et du code actuel, est **remplacée**.
+Andaluz n'existe qu'en une graisse : hiérarchie par taille et couleur, aux cotes
+de la grille. Seule exception : les glyphes absents d'Andaluz (τ, Ω, µ, ≠, ≈, →,
+∞ , ℝ, ∀, ∈, ′) rendus en serif de repli discret (ex. Noto Serif via
+`unicode-range`), uniquement pour ces glyphes.
 
 ### Règles à ne jamais violer
 1. Zéro pied de page, zéro pagination.
@@ -71,6 +82,7 @@ largeur `W`, multiplier par `W/1640` (ex. 1080 → ×0,6585 ; 1240 → ×0,756).
 3. Maths en aplat `#AF233E` (titre et sections).
 4. Aucun encadré, aucune carte, aucun filet décoratif.
 5. Titre Andaluz centré, une ligne, base y≈290.
+8. **Andaluz partout** : aucun texte en Melbourne, Inter ou autre sans-serif.
 6. Page dense : le contenu commence sous le titre et remplit jusqu'en bas,
    jamais centré verticalement avec de grands vides.
 7. Couleurs uniquement celles mesurées ci-dessus ; aucun hexadécimal inventé.
@@ -97,8 +109,9 @@ légèrement réduit (~24 px) ou un découpage minimal.
 
 ## 3. Écarts connus du code actuel (`src/lib/render/`)
 
-Le code est calqué sur les fiches en principe (palettes par matière, Andaluz titre /
-Melbourne section / Inter corps, en-tête logo + matière, titre centré), mais ses
+Le code est calqué sur les fiches en principe (palettes par matière, en-tête logo +
+matière, titre centré), mais sa typographie par rôle (Andaluz titre / Melbourne
+section / Inter corps) est **à remplacer par Andaluz partout**, et ses
 constantes par défaut sont des approximations postérieures :
 
 | Paramètre | Code app (page 1240 px) | Code ramené à 1640 (×1,323) | Mesuré (1640) |
@@ -116,9 +129,9 @@ constantes par défaut sont des approximations postérieures :
 | Dégradé | optionnel, presets 135° | — | physique horizontal, philo vertical, maths aucun (aplat) |
 | Pied | « Séquentia » + pagination | — | **aucun pied** |
 
-Priorités de correction pour Gemini : (1) logo image signé aux cotes exactes,
-(2) suppression du pied, (3) hexadécimaux mesurés, (4) marges et axes,
-(5) matière en deux lignes, (6) graisse du corps.
+Priorités de correction pour Gemini : (1) **Andaluz partout**, (2) logo image signé
+aux cotes exactes, (3) suppression du pied, (4) hexadécimaux mesurés,
+(5) marges et axes, (6) matière en deux lignes.
 
 ## 4. Exceptions relevées dans le corpus (à ne pas reproduire)
 
