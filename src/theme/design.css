@@ -1425,9 +1425,62 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
   border-color: var(--accent, #DD0033);
   color: #ffffff;
 }
+.md-figure-btn.is-approved {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
 .md-figure-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+.md-figure-feedback-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hair);
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+}
+.md-figure-feedback-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.md-figure-feedback-chip {
+  appearance: none;
+  border: 1px solid var(--hair);
+  background: var(--surface, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.md-figure-feedback-chip.is-selected {
+  border-color: var(--accent, #DD0033);
+  background: color-mix(in srgb, var(--accent, #DD0033) 18%, transparent);
+  color: #f8fafc;
+}
+.md-figure-feedback-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--bg, #0b0b0c);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.md-figure-feedback-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 .md-figure.is-busy .md-figure-canvas {
   cursor: progress;
@@ -1863,6 +1916,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 }
 @media print {
   .md-figure-actions,
+  .md-figure-feedback-panel,
   .md-graph-anim-bar { display: none !important; }
 }
 .cours-pdf-flow {
@@ -1875,6 +1929,7 @@ legend { padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--muted);
 .cours-pdf-body .md-figure-canvas svg,
 .cours-pdf-body .md-figure-img { max-height: 240px; }
 .cours-pdf-body .md-figure-actions,
+.cours-pdf-body .md-figure-feedback-panel,
 .cours-pdf-body .md-graph-anim-bar { display: none !important; }
 .cours-pdf-body .page-marker { display: none !important; }
 .md-margin-note {

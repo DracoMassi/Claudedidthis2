@@ -121,6 +121,12 @@ export type Settings = {
   onboardingDismissed?: boolean;
   /** Filière / niveau choisi par l'utilisateur (ex. MPSI, PCSI, MP…). */
   filiere?: string;
+  /** URL optionnelle du relais Supabase Edge Function (vide = relais Séquentia par défaut). */
+  supabaseRelayUrl?: string;
+  /** Clé publique VAPID (non secrète) pour activer les notifications Web Push. */
+  vapidPublicKey?: string;
+  /** Envoyer les lots de cours via le relais d'arrière-plan Supabase (nécessite la connexion Google). */
+  backgroundRelayEnabled?: boolean;
 };
 
 const KEY = 'sequentia.settings';
@@ -157,6 +163,9 @@ const defaults = (): Settings => ({
   cahierPrepaRssUrl: '',
   onboardingDismissed: false,
   filiere: 'MPSI',
+  supabaseRelayUrl: '',
+  vapidPublicKey: '',
+  backgroundRelayEnabled: false,
 });
 
 function sanitizeNavOrder(raw: unknown): NavItemId[] {

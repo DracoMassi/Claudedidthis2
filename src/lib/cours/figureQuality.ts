@@ -4,6 +4,7 @@ import { robustPost, type RobustCfg } from '../gemini/robust';
 import { sanitizeSvg } from '../render/sanitizeSvg';
 import { extractCleanSvg } from './figureBlocks';
 import { MATH_SVG_STYLE_RULES } from './mathPdfKit';
+import { buildSvgLibraryPromptHint } from './svgLibrary';
 
 export type ScanCleanupMode = 'raw' | 'color' | 'mono';
 
@@ -25,6 +26,9 @@ export type SvgQaReport = {
   overflows: string[];
   overlaps: TextOverlap[];
   sparse: boolean;
+  rawLatex?: string[];
+  artifacts?: string[];
+  duplicateIds?: string[];
   canAutoExpand: boolean;
   suggestedViewBox: ViewBoxRect | null;
   issues: string[];
@@ -65,16 +69,17 @@ export const UNIVERSAL_SVG_DRAWING_GUIDE = [
   '- Réutilise `<defs>` dès que pertinent : `<marker>` pour des pointes de flèches nettes et alignées, `<pattern>` pour des hachures fines (bâti, coupe, mur, masse), `<radialGradient>` pour les volumes/sphères/atomes.',
   '- Hiérarchie des traits : contours principaux `2–2.5px` (`#1E293B`), axes/repères `1.2–1.5px`, arêtes cachées ou traits de construction en pointillés (`stroke-dasharray="5 4"`), cotes et lignes de rappel fines `0.9–1.2px`.',
   '- Annotations sans collision : place chaque `<text>` à au moins `12px` des traits et des autres labels ; utilise `text-anchor` cohérent (`start`, `middle`, `end`) et `dominant-baseline="middle"` ou `dy` propres ; INTERDIT de mettre `stroke` ou `paint-order` sur `<text>`/`<tspan>` (cela crée des contours noirs ou des pâtés en mode sombre).',
-  '- Typographie stricte & zéro LaTeX dans le SVG : utilise uniquement `font-family="IBM Plex Sans, Inter, system-ui, sans-serif"`, aucun `$...$`, aucun `\\simeq`, `\\implies`, `\\dfrac`, `\\text{}` (écris directement `≈`, `⇒`, `k/r⁶`, `δ⁺`, `δ⁻`, `200 nm`), et n’intègre JAMAIS de légende « Figure : ... » ni de grand titre centré (la légende est déjà gérée sous le schéma).',
-  '- Si le schéma contient des codes couleur signifiants (ex. solides cinématiques distincts en SI, atomes différents en cristallographie, rayons incidents/réfléchis, forces), conserve des teintes sobres et contrastées.',
-  '- Laisse une marge intérieure d’au moins `32px` sur les 4 bords du `viewBox` pour éviter tout texte ou flèche rogné.',
+  '- Typographie stricte & zéro LaTeX/emoji/entité HTML dans le SVG : utilise uniquement `font-family="IBM Plex Sans, Inter, system-ui, sans-serif"`, aucun `$...$`, aucun `\\simeq`, `\\implies`, `\\dfrac`, `\\mathrm`, `\\text{}`, aucune entité HTML nommée (`&sim;`, `&nbsp;`, `&lambda;` — écris directement `≈`, `∼`, `⇒`, `λ`, `θ`, `k/r⁶`, `δ⁺`, `δ⁻`, `Na⁺`, `Cl⁻`, `a/2`, `200 nm`), aucun emoji ou smiley (`☺`, `&#9786;`), et n’intègre JAMAIS de légende « Figure : ... » ni de grand titre centré (la légende est déjà gérée sous le schéma).',
+  '- Si le schéma contient des codes couleur signifiants (ex. solides cinématiques distincts en SI, espèces ioniques/atomiques distinctes en cristallographie, rayons incidents/réfléchis, forces), conserve des teintes sobres, cohérentes (1 espèce = 1 couleur constante et même rayon relatif) et contrastées.',
+  '- Laisse une marge intérieure d’au moins `36px` sur les 4 bords du `viewBox` ; si une légende ou annotation se trouve à droite du dessin, élargis le `viewBox` d’au moins `140px` supplémentaires pour éviter tout texte rogné.',
+  '- Identifiants `<defs>` propres : n’utilise que des `id` descriptifs et uniques, et supprime tout `<marker>`/`<gradient>` inutilisé.',
   MATH_SVG_STYLE_RULES,
 ].join('\n');
 
 const DISCIPLINE_HINT: Record<PipelineDiscipline, string> = {
   auto: '',
   si: 'Contexte SI / Mécanique : soigne les symboles normalisés de liaisons (pivot, glissière, rotule, encastrement, hélicoïdale, appui plan…), le repère orthonormé, les classes d’équivalence (couleurs distinctes sobres) et les hachures de bâti.',
-  physique: 'Contexte Physique : soigne les vecteurs/flèches de champ ou de force, les rayons optiques ou ondes avec sens de propagation, les angles cotés, la profondeur (pointillés d’arêtes cachées, dégradés de sphères en cristallographie) et les légendes.',
+  physique: 'Contexte Physique & Cristallographie : soigne les vecteurs/flèches de champ ou de force, les rayons optiques/ondes avec sens de propagation et les angles cotés. Pour tout cube ou maille 3D en perspective cavalière : applique STRICTEMENT un vecteur de profondeur constant `(dx, -dy)` aux 4 arêtes fuyantes (ex. avant `x₀..x₀+L, y₀..y₀+L`, arrière exactement décalé de `(+dx, -dy)` — ne mélange JAMAIS deux décalages différents) ; calcule les centres de faces comme la moyenne exacte des 4 sommets de la face et les milieux d’arêtes comme la moyenne exacte de leurs 2 sommets ; garde une couleur et un rayon constants par espèce chimique (ex. Cl⁻ vs Na⁺/Cs⁺) sans points parasites.',
   chimie: 'Contexte Chimie : soigne les liaisons simples/doubles/stéréochimiques (coins pleins/hachurés), les charges, les doublets, la verrerie ou les axes de diagrammes (E-pH, dosage, prédominance).',
   maths: 'Contexte Mathématiques : soigne les axes gradués, les points marqués, les courbes lisses (`<path>` échantillonné proprement), les notations en italique et les labels écartés des traits.',
 };
@@ -328,6 +333,73 @@ export function inspectSvgGeometry(svgMarkup: string): SvgQaReport {
     issues.push('Attribut viewBox manquant ou invalide.');
   }
 
+  const rawLatex: string[] = [];
+  const artifacts: string[] = [];
+  const duplicateIds: string[] = [];
+
+  // Contrôle statique des défauts fréquents sur le markup brut (fonctionne sous Node et navigateur)
+  const seenIds = new Set<string>();
+  const idRe = /\bid\s*=\s*["']([^"']+)["']/gi;
+  let idMatch: RegExpExecArray | null;
+  while ((idMatch = idRe.exec(svgMarkup)) !== null) {
+    const id = idMatch[1].trim();
+    if (!id) continue;
+    if (seenIds.has(id)) {
+      if (!duplicateIds.includes(id)) duplicateIds.push(id);
+    } else {
+      seenIds.add(id);
+    }
+  }
+  if (duplicateIds.length > 0) {
+    issues.push(`Identifiants SVG dupliqués : ${duplicateIds.slice(0, 4).join(', ')}.`);
+  }
+
+  const textTagRe = /<text\b([^>]*)>([\s\S]*?)<\/text>/gi;
+  let tMatch: RegExpExecArray | null;
+  while ((tMatch = textTagRe.exec(svgMarkup)) !== null) {
+    const attrs = tMatch[1];
+    const body = tMatch[2].replace(/<[^>]+>/g, '');
+    const decoded = body
+      .replace(/&#(\d+);/g, (_m, n: string) => String.fromCodePoint(Number(n)))
+      .replace(/&#x([0-9a-fA-F]+);/g, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)));
+    if (/\$[^$]{1,120}\$|\\(?:d?frac|mathrm|text|vec|sin|cos|tan|lambda|theta|alpha|beta|approx|simeq|implies)\b/.test(body)) {
+      rawLatex.push(body.replace(/\s+/g, ' ').trim().slice(0, 36));
+    }
+    if (/[\u2600-\u26FF\u2700-\u270F\u2720-\u27BF\u{1F300}-\u{1FAFF}]/u.test(decoded)) {
+      artifacts.push(decoded.replace(/\s+/g, ' ').trim().slice(0, 24));
+    }
+    // Estimation rapide de débordement aux bords du viewBox (utile en environnement Node sans getBBox)
+    if (vb && (typeof document === 'undefined' || typeof SVGElement === 'undefined')) {
+      const xM = attrs.match(/\bx\s*=\s*["'](-?[\d.]+)["']/i);
+      const fsM = attrs.match(/\bfont-size\s*=\s*["']([\d.]+)/i);
+      const anchorM = attrs.match(/\btext-anchor\s*=\s*["'](start|middle|end)["']/i);
+      if (xM) {
+        const x = Number(xM[1]);
+        const fs = fsM ? Number(fsM[1]) : 13;
+        const anchor = (anchorM?.[1] ?? 'start').toLowerCase();
+        const plain = decoded.replace(/&[a-zA-Z]+;/g, 'x').replace(/\s+/g, ' ').trim();
+        if (plain) {
+          const estW = plain.length * fs * 0.56;
+          const left = anchor === 'middle' ? x - estW / 2 : anchor === 'end' ? x - estW : x;
+          const right = left + estW;
+          if (left < vb.x - 1 || right > vb.x + vb.w + 2) {
+            const sides: string[] = [];
+            if (left < vb.x - 1) sides.push('gauche');
+            if (right > vb.x + vb.w + 2) sides.push('droite');
+            overflows.push(`« ${plain.slice(0, 28)} » risque de déborder (${sides.join(', ')})`);
+          }
+        }
+      }
+    }
+  }
+
+  if (rawLatex.length > 0) {
+    issues.push(`LaTeX brut dans <text> : ${rawLatex.slice(0, 3).map((s) => `« ${s} »`).join(', ')}.`);
+  }
+  if (artifacts.length > 0) {
+    issues.push(`Pictogramme / emoji parasite dans le schéma : ${artifacts.slice(0, 3).map((s) => `« ${s} »`).join(', ')}.`);
+  }
+
   const sparse = primitiveCount < 4;
   if (sparse) {
     issues.push(`Schéma très pauvre (${primitiveCount} primitive${primitiveCount > 1 ? 's' : ''}).`);
@@ -420,8 +492,8 @@ export function inspectSvgGeometry(svgMarkup: string): SvgQaReport {
         if (didOverflow) {
           const nextW = maxX - minX;
           const nextH = maxY - minY;
-          // Auto-élargissement seulement si le débordement reste raisonnable (< +45% dans chaque axe)
-          const reasonable = nextW <= vb.w * 1.45 && nextH <= vb.h * 1.45;
+          // Auto-élargissement si le débordement reste raisonnable (< +85% dans chaque axe)
+          const reasonable = nextW <= vb.w * 1.85 && nextH <= vb.h * 1.85;
           if (reasonable) {
             suggestedViewBox = { x: minX, y: minY, w: nextW, h: nextH };
             canAutoExpand = true;
@@ -447,6 +519,9 @@ export function inspectSvgGeometry(svgMarkup: string): SvgQaReport {
     overflows,
     overlaps,
     sparse,
+    rawLatex,
+    artifacts,
+    duplicateIds,
     canAutoExpand,
     suggestedViewBox,
     issues,
@@ -585,6 +660,13 @@ function buildGenerationPrompt(o: {
   if (o.surroundingContext?.trim()) {
     lines.push(`Extrait du cours autour du schéma :\n${o.surroundingContext.trim()}`);
   }
+  const libraryHint = buildSvgLibraryPromptHint({
+    description: o.description || o.caption,
+    discipline: o.discipline || o.matiere,
+  });
+  if (libraryHint) {
+    lines.push(libraryHint);
+  }
   lines.push(
     [
       UNIVERSAL_SVG_DRAWING_GUIDE,
@@ -603,15 +685,22 @@ function buildVisualQaPrompt(o: {
   discipline?: PipelineDiscipline;
 }): string {
   const discHint = o.discipline ? DISCIPLINE_HINT[o.discipline] : '';
+  const libraryHint = buildSvgLibraryPromptHint({
+    description: o.description,
+    discipline: o.discipline,
+    maxApproved: 1,
+    maxRejected: 4,
+  });
   return [
     'Tu es un directeur artistique et relecteur scientifique exigeant pour manuels de prépa.',
     'L’image jointe montre côte à côte : à gauche le croquis/ORIGINAL (souvent mal dessiné à la main), à droite le SVG RENDU actuel (ou uniquement le SVG RENDU s’il n’y a pas d’original).',
     o.description?.trim() ? `Sujet du schéma : ${o.description.trim()}` : '',
     discHint,
+    libraryHint,
     o.issues.length > 0
       ? `Défauts mesurés automatiquement côté navigateur :\n- ${o.issues.join('\n- ')}`
       : 'Aucun défaut géométrique automatique détecté : contrôle la clarté pédagogique et la qualité visuelle réelle.',
-    'Checklist binaire obligatoire (évalue chaque point par OUI ou NON) :\n1. Tous les libellés sont-ils STRICTEMENT en français et SANS LaTeX brut (`$`, `\\simeq`, `\\implies`, `\\dfrac`, `\\text{}`) ?\n2. Aucun texte ne touche ni ne traverse un trait, un cadre ou un autre label, et aucun `<text>` n’a de contour (`stroke` / `paint-order`) ?\n3. Le schéma reflète-t-il fidèlement le CONCEPT scientifique (polarités δ⁺/δ⁻ cohérentes, attractions entre charges opposées, sans recopier les maladresses du croquis) ?\n4. Les proportions, alignements, symétries et sens des flèches sont-ils propres ?\n5. Le `viewBox` est-il bien ajusté autour du dessin (pas de texte rogné à droite ni d’immense marge vide) ?',
+    'Checklist binaire obligatoire (évalue chaque point par OUI ou NON) :\n1. Tous les libellés sont-ils STRICTEMENT en français, SANS LaTeX brut (`$`, `\\simeq`, `\\implies`, `\\dfrac`, `\\mathrm`, `\\text{}`), SANS entité HTML nommée (`&sim;`, `&nbsp;`) et SANS emoji/smiley (`☺`) ?\n2. Aucun texte ne touche ni ne traverse un trait, un cadre ou un autre label, et aucun `<text>` n’a de contour (`stroke` / `paint-order`) ?\n3. Le schéma reflète-t-il fidèlement le CONCEPT scientifique (polarités δ⁺/δ⁻ cohérentes, positions exactes des atomes/sites interstitiels sur une maille 3D, 1 couleur constante par espèce, sans points parasites) ?\n4. Les proportions, alignements, perspective cavalière (vecteur `(dx, -dy)` identique sur les 4 arêtes fuyantes d’un cube) et sens des flèches sont-ils propres ?\n5. Le `viewBox` est-il bien ajusté autour du dessin avec une marge `≥ 36px` sur les 4 bords (pas de texte rogné à droite/gauche ni d’immense marge vide) ?',
     'Consigne stricte :',
     '- Si les 5 points sont **OUI** et qu’aucun défaut automatique n’est listé : réponds UNIQUEMENT par le mot `OK`.',
     '- Si **au moins un point est NON** : écris d’abord 1 à 3 lignes de diagnostic concret (traduction en français, espacement des labels, recadrage du viewBox ou géométrie), puis renvoie le bloc ```svg complet amélioré en préservant tous les `<defs>` et `id` existants (`marker`, `pattern`, `gradient`). Interdit : `&nbsp;`, `<script>`, `<style>`, `<foreignObject>`, `on*`, `url(...)` externes.',
@@ -624,7 +713,14 @@ function buildVisualQaPrompt(o: {
 
 function qaScore(r: SvgQaReport): number {
   if (!r.viewBox) return 1000;
-  return r.overlaps.length * 10 + r.overflows.length * 5 + (r.sparse ? 20 : 0);
+  return (
+    r.overlaps.length * 10 +
+    r.overflows.length * 5 +
+    (r.rawLatex?.length ?? 0) * 6 +
+    (r.artifacts?.length ?? 0) * 8 +
+    (r.duplicateIds?.length ?? 0) * 4 +
+    (r.sparse ? 20 : 0)
+  );
 }
 
 /**

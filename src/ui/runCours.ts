@@ -1,17 +1,102 @@
+import { toBase64 } from '../lib/bytes';
 import { computeLotCacheKey, getCachedLotMarkdown, setCachedLotMarkdown } from '../lib/cours/lotCache';
 import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { ImportQueue } from '../lib/cours/queue';
 import { auditAndRepairFinalCours, quickCleanCoursMarkdown } from '../lib/cours/repair';
-import { transcribeLot, transcribeRobust, transcriptionContextSignature, type TranscriptionContext } from '../lib/cours/transcribe';
+import { transcribeLot, transcribeRobust, transcriptionContextSignature, transcriptionPrompt, type TranscriptionContext } from '../lib/cours/transcribe';
 import { checkPageMarkers, findEmptyPages, verifyLot } from '../lib/cours/verify';
 import { NetworkError, RateLimitError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask } from '../lib/gemini/router';
 import { finishJob, getJob, isRunning, startJob, updateJob } from '../lib/jobs/store';
+import {
+  ackBackgroundJob,
+  enqueueBackgroundJob,
+  getBackgroundJobStatus,
+  getFirebaseIdToken,
+  getRelayConfig,
+  loadPushSubscription,
+} from '../lib/relay/supabaseRelay';
 import type { Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import { messageFor } from './messages';
+
+const MAX_RELAY_RAW_BYTES = 8.5 * 1024 * 1024; // ~11,3 Mo en base64 (< 12 Mo serveur)
+
+async function tryTranscribeViaRelay(params: {
+  lot: { index: number; fromPage: number; toPage: number; mime?: string; data: Uint8Array };
+  title: string;
+  model: string;
+  geminiKey: string;
+  context?: TranscriptionContext;
+  onMessage: (m: string) => void;
+}): Promise<string | null> {
+  const s = getSettings();
+  if (!s.backgroundRelayEnabled || !params.geminiKey.trim() || params.context?.referenceFiles?.length) {
+    return null;
+  }
+  if (params.lot.data.byteLength > MAX_RELAY_RAW_BYTES) return null;
+
+  let token: string;
+  try {
+    token = await getFirebaseIdToken();
+  } catch {
+    return null;
+  }
+
+  const relay = getRelayConfig({ url: s.supabaseRelayUrl, vapidPublicKey: s.vapidPublicKey });
+  const prompt = transcriptionPrompt(params.lot as Parameters<typeof transcriptionPrompt>[0], params.context);
+  if (prompt.length > 59_000) return null;
+
+  let jobId: string;
+  try {
+    const enq = await enqueueBackgroundJob(relay.url, token, {
+      title: params.title,
+      fromPage: params.lot.fromPage,
+      toPage: params.lot.toPage,
+      model: params.model,
+      prompt,
+      mimeType: params.lot.mime ?? 'application/pdf',
+      base64Data: toBase64(params.lot.data),
+      geminiApiKey: params.geminiKey.trim(),
+      pushSubscription: loadPushSubscription(),
+      appUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
+    });
+    jobId = enq.id;
+  } catch {
+    return null;
+  }
+
+  params.onMessage(`Lot ${params.lot.index + 1} confié au relais Supabase (tu peux verrouiller l’écran)…`);
+  const deadline = Date.now() + 155_000;
+  let refreshed = false;
+
+  while (Date.now() < deadline) {
+    await new Promise((r) => window.setTimeout(r, 3_000));
+    let job;
+    try {
+      job = await getBackgroundJobStatus(relay.url, token, jobId);
+    } catch {
+      if (!refreshed) {
+        refreshed = true;
+        try { token = await getFirebaseIdToken(true); continue; } catch { /* ignore */ }
+      }
+      continue;
+    }
+    if (!job) break;
+    if (job.status === 'done') {
+      void ackBackgroundJob(relay.url, token, jobId).catch(() => undefined);
+      if (job.result_md) return job.result_md;
+      throw new Error('Réponse vide retournée par le relais.');
+    }
+    if (job.status === 'error') {
+      void ackBackgroundJob(relay.url, token, jobId).catch(() => undefined);
+      throw new Error(job.error || 'Échec du lot côté relais Supabase.');
+    }
+  }
+  return null;
+}
 
 /** Reprises automatiques : au plus 3 d'affilée, puis on laisse la main. */
 const MAX_AUTO = 3;
@@ -19,8 +104,18 @@ let timer: number | undefined;
 let autoTries = 0;
 type QueuedCoursTask = { db: Db; id: string; title: string; context?: TranscriptionContext };
 let pending: QueuedCoursTask | null = null;
+let onlineListenerBound = false;
 const queuedRuns: QueuedCoursTask[] = [];
 const queueListeners = new Set<() => void>();
+
+function ensureOnlineResumeListener(): void {
+  if (onlineListenerBound || typeof window === 'undefined') return;
+  onlineListenerBound = true;
+  window.addEventListener('online', () => {
+    if (!pending || isRunning('cours')) return;
+    resumeNow();
+  });
+}
 
 function notifyQueue(): void {
   for (const cb of queueListeners) {
@@ -124,7 +219,20 @@ function buildQueue(
         reason: r.reason,
         onEvent: (e) => onMessage(`${r.taskLabel} · ${e.message}`),
       };
-      const md = await transcribeLot(lot, { llm: (l) => transcribeRobust({ cfg, lot: l, context }) });
+      const md = await transcribeLot(lot, {
+        llm: async (l) => {
+          const relayMd = await tryTranscribeViaRelay({
+            lot: l,
+            title: getJob('cours')?.title ?? 'Cours',
+            model: r.primary,
+            geminiKey: getSettings().geminiKey || s.geminiKey,
+            context,
+            onMessage,
+          });
+          if (relayMd !== null) return relayMd;
+          return transcribeRobust({ cfg, lot: l, context });
+        },
+      });
       if (hasValidPages(md, lot)) {
         await setCachedLotMarkdown(db, cacheKey, md);
       }
@@ -244,6 +352,7 @@ export async function startCoursRun(
   context?: TranscriptionContext,
 ): Promise<boolean> {
   if (isRunning('cours')) return false;
+  ensureOnlineResumeListener();
   window.clearTimeout(timer);
   pending = null;
   if (!auto) autoTries = 0;
@@ -275,6 +384,9 @@ export async function startCoursRun(
         }
         finishJob('cours', { state: 'done', outcome: 'ok', message: 'Transcription terminée (doublons et résidus nettoyés automatiquement).' });
       }
+    } else if (last instanceof NetworkError && navigator.onLine === false) {
+      pending = { db, id, title, context };
+      updateJob('cours', { state: 'waiting', message: 'Connexion perdue. En attente du réseau : reprendra automatiquement dès le retour de la 4G/Wi-Fi. La progression est gardée' });
     } else if ((last instanceof NetworkError || (last instanceof RateLimitError && last.retryAfterSec <= 120)) && autoTries < MAX_AUTO && navigator.onLine !== false) {
       autoTries += 1;
       const delay = last instanceof RateLimitError ? last.retryAfterSec + 1 : 30;

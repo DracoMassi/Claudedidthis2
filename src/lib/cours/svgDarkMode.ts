@@ -321,7 +321,8 @@ export function tightenSvgViewBox(svg: SVGSVGElement): void {
   const areaRatio = (nextW * nextH) / (vw * vh);
   const overflows = bb.x < vx || bb.y < vy || bb.x + bb.width > vx + vw || bb.y + bb.height > vy + vh;
   if (!overflows && areaRatio > 0.82) return;
-  if (areaRatio < 0.08 || nextW > vw * 1.5 || nextH > vh * 1.5) return;
+  const maxScale = overflows ? 1.85 : 1.5;
+  if (areaRatio < 0.08 || nextW > vw * maxScale || nextH > vh * maxScale) return;
 
   const f = (n: number) => Math.round(n * 10) / 10;
   svg.setAttribute('viewBox', `${f(nextX)} ${f(nextY)} ${f(nextW)} ${f(nextH)}`);

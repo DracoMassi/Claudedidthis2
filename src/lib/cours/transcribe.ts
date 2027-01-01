@@ -7,6 +7,7 @@ import { sha256Hex } from '../hash';
 import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
 import { INLINE_AI_DIRECTIVE_RULE } from './checks';
 import { SVG_SCHEMA_PROMPT_RULE } from './figureBlocks';
+import { buildSvgLibraryPromptHint } from './svgLibrary';
 import type { GlossaryEntry } from '../gemini/router';
 import type { Lot } from './chunk';
 
@@ -56,6 +57,14 @@ ${pageMappingRule}
 - ${SVG_SCHEMA_PROMPT_RULE}`,
   ];
 
+  const svgLibraryHint = buildSvgLibraryPromptHint({
+    discipline: ctx?.programme,
+    maxApproved: 1,
+    maxRejected: 4,
+  });
+  if (svgLibraryHint) {
+    parts.push(svgLibraryHint);
+  }
   if (glossaryBlock) {
     parts.push(glossaryBlock);
   }

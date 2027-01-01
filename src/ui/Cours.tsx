@@ -11,8 +11,9 @@ import type { Lot } from '../lib/cours/chunk';
 import { checkMarkdown } from '../lib/cours/checks';
 import { estimateCoursImport, formatImportEstimate } from '../lib/cours/estimate';
 import { extractFigureContext, findFigureOriginalInMarkdown, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
-import { parseDataUrlBytes, runUniversalFigurePipeline, type PipelineDiscipline } from '../lib/cours/figureQuality';
+import { inspectSvgGeometry, parseDataUrlBytes, runUniversalFigurePipeline, type PipelineDiscipline } from '../lib/cours/figureQuality';
 import { showFigureInlineError, syncFigureBusyState } from '../lib/cours/figureSvg';
+import { addSvgFeedback } from '../lib/cours/svgLibrary';
 import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { extractCoursTitle, extractCoursToc, mergePdfScanPageBreaks, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
 import type { LotInfo } from '../lib/cours/queue';
@@ -604,6 +605,16 @@ export default function Cours({
     if (!view) return;
 
     if (action.kind === 'switch') {
+      if (action.choice === 'original' && action.previousSvg) {
+        const qa = inspectSvgGeometry(action.previousSvg);
+        addSvgFeedback({
+          kind: 'rejected',
+          label: action.desc || action.caption,
+          discipline: view.meta.matiere,
+          reason: 'L’étudiant a préféré le schéma original',
+          issues: qa.issues,
+        });
+      }
       setView((prev) => {
         if (!prev) return prev;
         const next = updateFigureInMarkdown(
@@ -616,6 +627,28 @@ export default function Cours({
       return;
     }
 
+    if (action.kind === 'feedback') {
+      const qaIssues = action.verdict === 'rejected' && action.svg
+        ? inspectSvgGeometry(action.svg).issues
+        : undefined;
+      addSvgFeedback({
+        kind: action.verdict,
+        label: action.desc || action.caption,
+        discipline: view.meta.matiere,
+        reason: action.reason,
+        svg: action.verdict === 'approved' ? action.svg : undefined,
+        issues: qaIssues,
+      });
+      if (action.verdict === 'approved') {
+        setMsg('Schéma ajouté à ta bibliothèque d’exemples SVG.');
+        return;
+      }
+      if (!action.regenerate) {
+        setMsg('Refus enregistré : l’IA l’évitera aux prochaines générations.');
+        return;
+      }
+    }
+
     if (action.kind === 'crop') {
       setCropTarget({
         caption: action.caption,
@@ -625,6 +658,17 @@ export default function Cours({
         initialPage: inferFigurePage(rawMdForPagesRef.current || view.md, action.desc, page),
       });
       return;
+    }
+
+    if (action.kind === 'generate' && action.previousSvg) {
+      const qa = inspectSvgGeometry(action.previousSvg);
+      addSvgFeedback({
+        kind: 'rejected',
+        label: action.desc || action.caption,
+        discipline: view.meta.matiere,
+        reason: action.rejectionReason || 'Régénération demandée par l’étudiant',
+        issues: qa.issues,
+      });
     }
 
     // Verrou synchrone anti double-clic : empêche deux générations parallèles et un double appel quota

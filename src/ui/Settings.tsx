@@ -32,6 +32,15 @@ import {
 } from '../lib/storage/backup';
 import { openDb, type Db } from '../lib/storage/db';
 import { GEMINI_STUDIO_KEY_URL, getShareableAppUrl, shareAppWithFriend } from '../lib/storage/share';
+import {
+  getFirebaseIdToken,
+  getRelayConfig,
+  isPushSupported,
+  loadPushSubscription,
+  pingRelay,
+  savePushSubscription,
+  subscribeToWebPush,
+} from '../lib/relay/supabaseRelay';
 import { withTimeoutSignal } from '../lib/net';
 import { clearKeys, getSettings, saveSettings, type CoursPdfStyle, type Settings as S } from '../lib/storage/settings';
 async function testGemini(s: S): Promise<string> {
@@ -55,6 +64,13 @@ async function testGemini(s: S): Promise<string> {
 type PendingDriveConfirm = { kind: 'save_backup'; folderId: string; folderName: string; existingFileId?: string };
 
 type SettingsGroup = 'all' | 'compte' | 'modele' | 'apparence' | 'avance';
+type AppearanceSubTab = 'interface' | 'fiches' | 'pdf';
+
+const APPEARANCE_SUBTAB_OPTIONS = [
+  { value: 'interface', label: 'Interface' },
+  { value: 'fiches', label: 'Fiches' },
+  { value: 'pdf', label: 'PDF de cours' },
+] as const;
 
 const SETTINGS_GROUP_OPTIONS = [
   { value: 'all', label: 'Tout' },
@@ -75,11 +91,14 @@ const PDF_STYLE_OPTIONS = [
 
 export default function Settings({ db: propDb, account }: { db?: Db | null; account?: AccountState } = {}) {
   const [group, setGroup] = useState<SettingsGroup>('all');
+  const [appearanceTab, setAppearanceTab] = useState<AppearanceSubTab>('interface');
   const [s, setS] = useState<S>(getSettings());
   const [msg, setMsg] = useState('');
   const [backupMsg, setBackupMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [driveSyncMsg, setDriveSyncMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
   const [shareMsg, setShareMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [relayMsg, setRelayMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null);
+  const [pushReady, setPushReady] = useState<boolean>(() => Boolean(loadPushSubscription()));
   const [persist, setPersist] = useState<PersistStatus>('unsupported');
   const [driveBusy, setDriveBusy] = useState(false);
   const [pendingDriveConfirm, setPendingDriveConfirm] = useState<PendingDriveConfirm | null>(null);
@@ -335,6 +354,86 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
           </div>
           {msg && <Notice kind={ok ? 'ok' : msg === 'Clés effacées' ? 'info' : 'error'}>{msg}</Notice>}
         </Section>
+
+        <Section
+          title="Arrière-plan & notifications (Supabase)"
+          hint="Continue la transcription de tes lots de cours même écran verrouillé ou appli fermée. Utilise ta connexion Google et ta clé Gemini (jamais stockée sur le serveur)."
+        >
+          <label className="toolbar" style={{ gap: 10, marginBottom: 10, cursor: 'pointer', alignItems: 'center' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(s.backgroundRelayEnabled)}
+              onChange={(e) => set('backgroundRelayEnabled', e.target.checked)}
+            />
+            <span>Envoyer les lots de cours en arrière-plan via Supabase</span>
+          </label>
+          <div className="toolbar" style={{ marginTop: 6, marginBottom: 0 }}>
+            <AsyncButton
+              className="btn ghost"
+              successLabel="Relais connecté"
+              run={async () => {
+                setRelayMsg(null);
+                try {
+                  const cfg = getRelayConfig({ url: s.supabaseRelayUrl, vapidPublicKey: s.vapidPublicKey });
+                  const token = await getFirebaseIdToken();
+                  const res = await pingRelay(cfg.url, token);
+                  const authLabel = res.authMode === 'firebase' ? 'Firebase OK' : 'Jeton OK';
+                  const pushLabel = res.configured.push ? 'Web Push configuré' : 'Web Push non configuré';
+                  setRelayMsg({
+                    kind: res.ok ? 'ok' : 'error',
+                    text: `Relais connecté · ${authLabel} · ${pushLabel}.`,
+                  });
+                  return Boolean(res.ok);
+                } catch (e) {
+                  setRelayMsg({
+                    kind: 'error',
+                    text: (e as Error).message || 'Impossible de joindre le relais Supabase.',
+                  });
+                  return false;
+                }
+              }}
+            >
+              Tester le relais
+            </AsyncButton>
+            {isPushSupported() && (
+              <AsyncButton
+                className="btn ghost"
+                successLabel="Activées"
+                run={async () => {
+                  setRelayMsg(null);
+                  const cfg = getRelayConfig({ url: s.supabaseRelayUrl, vapidPublicKey: s.vapidPublicKey });
+                  if (!cfg.vapidPublicKey) {
+                    setRelayMsg({
+                      kind: 'info',
+                      text: 'Clé publique Web Push absente de cette version (variable VITE_VAPID_PUBLIC_KEY).',
+                    });
+                    return false;
+                  }
+                  const sub = await subscribeToWebPush(cfg.vapidPublicKey);
+                  if (!sub) {
+                    setRelayMsg({
+                      kind: 'error',
+                      text: 'Notifications refusées ou indisponibles sur cet appareil (sur iOS, installe d’abord Séquentia sur l’écran d’accueil).',
+                    });
+                    return false;
+                  }
+                  savePushSubscription(sub);
+                  setPushReady(true);
+                  setRelayMsg({ kind: 'ok', text: 'Notifications Web Push activées sur cet appareil.' });
+                  return true;
+                }}
+              >
+                {pushReady ? 'Réactiver les notifications' : 'Activer les notifications'}
+              </AsyncButton>
+            )}
+          </div>
+          {!account?.user && (
+            <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>
+              Connecte-toi avec Google ci-dessus pour utiliser le relais (aucun mot de passe supplémentaire requis).
+            </div>
+          )}
+          {relayMsg && <Notice kind={relayMsg.kind}>{relayMsg.text}</Notice>}
+        </Section>
       </div>
 
       <div className="card settings-card" hidden={!showGroup('modele')}>
@@ -389,31 +488,48 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
       </div>
 
       <div className="settings-group-wrap" hidden={!showGroup('apparence')}>
-        <div className="card settings-card">
-          <Section
-            title="Mise en page des PDF de cours"
-            hint="Choisis la famille typographique appliquée lors de l’export PDF et de l’impression des cours."
-          >
-            <SlidingGroup
-              ariaLabel="Style typographique des PDF de cours"
-              value={s.coursPdfStyle ?? 'auto'}
-              options={PDF_STYLE_OPTIONS}
-              onChange={(v) => set('coursPdfStyle', v as CoursPdfStyle)}
-              className="settings-pdf-tabs"
-            />
-            <div style={{ marginTop: 12 }}>
-              <AnnotationPdfBar defaultOpen />
-            </div>
-          </Section>
-        </div>
         <details className="settings-fold" open={group === 'apparence'}>
-          <summary className="card settings-fold-summary">Thème de l’interface, couleurs &amp; typographie des fiches (Studio Expert)</summary>
+          <summary className="card settings-fold-summary">Apparence : interface, fiches &amp; PDF de cours</summary>
           <div className="settings-fold-body">
-            <LayoutSettings />
-            <ThemeSettings />
-            <FichePaletteSettings />
-            <FicheTypoSettings />
-            <FicheExpertSettings />
+            <SlidingGroup
+              ariaLabel="Sous-onglets d’apparence"
+              value={appearanceTab}
+              options={APPEARANCE_SUBTAB_OPTIONS}
+              onChange={(v) => setAppearanceTab(v as AppearanceSubTab)}
+              className="settings-subnav-tabs"
+            />
+            {appearanceTab === 'interface' && (
+              <>
+                <LayoutSettings />
+                <ThemeSettings />
+              </>
+            )}
+            {appearanceTab === 'fiches' && (
+              <>
+                <FichePaletteSettings />
+                <FicheTypoSettings />
+                <FicheExpertSettings />
+              </>
+            )}
+            {appearanceTab === 'pdf' && (
+              <div className="card settings-card">
+                <Section
+                  title="Mise en page des PDF de cours"
+                  hint="Choisis la famille typographique appliquée lors de l’export PDF et de l’impression des cours."
+                >
+                  <SlidingGroup
+                    ariaLabel="Style typographique des PDF de cours"
+                    value={s.coursPdfStyle ?? 'auto'}
+                    options={PDF_STYLE_OPTIONS}
+                    onChange={(v) => set('coursPdfStyle', v as CoursPdfStyle)}
+                    className="settings-pdf-tabs"
+                  />
+                  <div style={{ marginTop: 12 }}>
+                    <AnnotationPdfBar defaultOpen />
+                  </div>
+                </Section>
+              </div>
+            )}
           </div>
         </details>
       </div>

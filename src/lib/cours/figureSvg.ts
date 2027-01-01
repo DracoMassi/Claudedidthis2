@@ -1534,6 +1534,129 @@ export function showFigureInlineError(container: HTMLElement | null, busyKey: st
   });
 }
 
+const REJECTION_REASON_CHIPS = [
+  'Perspective / géométrie',
+  'Texte coupé / chevauché',
+  'Couleurs incohérentes',
+  'Scientifiquement faux',
+  'LaTeX / artefact',
+];
+
+function appendFeedbackControls(
+  fig: HTMLElement,
+  bar: HTMLElement,
+  opts: {
+    svg: string;
+    caption: string;
+    desc: string;
+    rawKind: 'placeholder' | 'block' | 'svg';
+    blockIndex?: number;
+    disabled: boolean;
+    onFigureAction: (a: FigureActionPayload) => void;
+  },
+): void {
+  const approveBtn = makeActionBtn(
+    'Garder',
+    () => {
+      approveBtn.classList.add('is-approved');
+      approveBtn.textContent = 'Validé ✓';
+      fig.querySelector('.md-figure-feedback-panel')?.remove();
+      opts.onFigureAction({
+        kind: 'feedback',
+        verdict: 'approved',
+        svg: opts.svg,
+        caption: opts.caption,
+        desc: opts.desc,
+        blockIndex: opts.blockIndex,
+        rawKind: opts.rawKind,
+      });
+    },
+    { disabled: opts.disabled, title: 'Enregistrer ce schéma comme bon exemple dans ta bibliothèque IA' },
+  );
+  approveBtn.classList.add('md-figure-approve-btn');
+
+  const rejectBtn = makeActionBtn(
+    'Refuser',
+    () => {
+      const existing = fig.querySelector('.md-figure-feedback-panel');
+      if (existing) {
+        existing.remove();
+        rejectBtn.classList.remove('is-active');
+        return;
+      }
+      rejectBtn.classList.add('is-active');
+      const panel = document.createElement('div');
+      panel.className = 'md-figure-feedback-panel';
+      panel.setAttribute('role', 'region');
+      panel.setAttribute('aria-label', 'Motif du refus');
+
+      const chipsRow = document.createElement('div');
+      chipsRow.className = 'md-figure-feedback-chips';
+      const selected = new Set<string>();
+      for (const reason of REJECTION_REASON_CHIPS) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'md-figure-feedback-chip';
+        chip.textContent = reason;
+        chip.setAttribute('aria-pressed', 'false');
+        chip.addEventListener('click', () => {
+          const on = !selected.has(reason);
+          if (on) selected.add(reason);
+          else selected.delete(reason);
+          chip.classList.toggle('is-selected', on);
+          chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        chipsRow.append(chip);
+      }
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'md-figure-feedback-input';
+      input.placeholder = 'Précision facultative (ex. atomes Cl⁻ mal placés)…';
+      input.maxLength = 140;
+
+      const sendFeedback = (regenerate: boolean) => {
+        const parts = [...selected];
+        const free = input.value.trim();
+        if (free) parts.push(free);
+        const reason = parts.join(' · ') || 'Refusé par l’étudiant';
+        panel.remove();
+        rejectBtn.classList.remove('is-active');
+        approveBtn.classList.remove('is-approved');
+        approveBtn.textContent = 'Garder';
+        opts.onFigureAction({
+          kind: 'feedback',
+          verdict: 'rejected',
+          reason,
+          svg: opts.svg,
+          regenerate,
+          caption: opts.caption,
+          desc: opts.desc,
+          blockIndex: opts.blockIndex,
+          rawKind: opts.rawKind,
+        });
+      };
+
+      const footer = document.createElement('div');
+      footer.className = 'md-figure-feedback-footer';
+      const onlyBtn = makeActionBtn('Enregistrer le refus', () => sendFeedback(false));
+      const regenBtn = makeActionBtn('Refuser et régénérer', () => sendFeedback(true), { primary: true });
+      const cancelBtn = makeActionBtn('Annuler', () => {
+        panel.remove();
+        rejectBtn.classList.remove('is-active');
+      });
+      footer.append(cancelBtn, onlyBtn, regenBtn);
+
+      panel.append(chipsRow, input, footer);
+      fig.append(panel);
+    },
+    { disabled: opts.disabled, title: 'Expliquer ce qui ne va pas pour que l’IA apprenne à l’éviter' },
+  );
+  rejectBtn.classList.add('md-figure-reject-btn');
+
+  bar.append(approveBtn, rejectBtn);
+}
+
 export function buildFigureEl(
   svgMarkup: string,
   caption: string,
@@ -1592,7 +1715,7 @@ export function buildFigureEl(
     } else if (rawKind === 'svg') {
       const regenBtn = makeActionBtn(
         'Régénérer',
-        () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
+        () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind, previousSvg: clean }),
         { disabled: isBusy, title: 'Demander à Gemini une nouvelle version SVG de ce schéma' },
       );
       regenBtn.dataset.figureRegen = '1';
@@ -1606,6 +1729,14 @@ export function buildFigureEl(
         ),
         regenBtn,
       );
+      appendFeedbackControls(fig, bar, {
+        svg: clean,
+        caption: caption.trim(),
+        desc,
+        rawKind,
+        disabled: isBusy,
+        onFigureAction: ctx.onFigureAction,
+      });
       fig.append(bar);
     }
 
@@ -1688,6 +1819,7 @@ export function buildDualFigureEl(
             caption: block.caption,
             desc: fallbackDesc,
             blockIndex,
+            previousSvg: cleanSvg || undefined,
           });
         },
         { pressed: block.active === 'original', title: 'Afficher ton schéma original découpé' },
@@ -1719,7 +1851,14 @@ export function buildDualFigureEl(
       const idleLabel = cleanSvg ? 'Régénérer SVG' : 'Générer en SVG';
       const regenBtn = makeActionBtn(
         idleLabel,
-        () => ctx.onFigureAction?.({ kind: 'generate', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
+        () => ctx.onFigureAction?.({
+          kind: 'generate',
+          caption: block.caption,
+          desc: fallbackDesc,
+          blockIndex,
+          rawKind: 'block',
+          previousSvg: cleanSvg || undefined,
+        }),
         { primary: !cleanSvg, disabled: isBusy },
       );
       regenBtn.dataset.figureRegen = '1';
@@ -1734,6 +1873,17 @@ export function buildDualFigureEl(
           { disabled: isBusy },
         ),
       );
+      if (cleanSvg) {
+        appendFeedbackControls(fig, bar, {
+          svg: cleanSvg,
+          caption: block.caption,
+          desc: fallbackDesc,
+          rawKind: 'block',
+          blockIndex,
+          disabled: isBusy,
+          onFigureAction: ctx.onFigureAction,
+        });
+      }
       fig.append(bar);
       if (isBusy) setFigureBusyDom(fig, true);
     } else {

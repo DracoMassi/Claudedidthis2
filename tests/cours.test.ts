@@ -918,7 +918,7 @@ describe('saveCours, cours JSON & loadSources', () => {
       '[Schéma généalogique]',
     ].join('\n');
 
-    expect(extractCoursTitle(splitScan, 'virginia-woolf')).toBe('A Room of One’s Own');
+    expect(extractCoursTitle(splitScan, 'virginia-woolf')).toBe('A Room of One’s Own — Virginia Woolf');
 
     const merged = mergePdfScanPageBreaks(splitScan);
     expect(merged).not.toContain('<!-- page');
@@ -1595,7 +1595,9 @@ describe('Pipeline schémas universel (nettoyage polycopié & QA géométrique)'
     expect(svg?.querySelector('style')).toBeNull();
     expect(svg?.querySelector('rect')?.getAttribute('fill')).toBe('#E0F2FE');
     expect(svg?.querySelector('rect')?.getAttribute('stroke')).toBe('#0284C7');
-    expect(svg?.querySelector('line')?.getAttribute('marker-end')).toBe('url(#arrow0)');
+    const markerId = svg?.querySelector('marker')?.getAttribute('id');
+    expect(markerId).toMatch(/^seq-[a-z0-9]+-arrow0$/);
+    expect(svg?.querySelector('line')?.getAttribute('marker-end')).toBe(`url(#${markerId})`);
     expect(svg?.querySelector('text')?.textContent).toBe('S₁');
     expect(root.textContent).not.toContain('<svg');
     expect(root.textContent).not.toContain('<table>');

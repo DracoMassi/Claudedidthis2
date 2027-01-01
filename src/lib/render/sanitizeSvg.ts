@@ -191,9 +191,9 @@ function convertLatexFragmentToUnicode(raw: string): string {
   }
   out = out
     .replace(/_\{([0-9+\-ijnkxyKDL]+)\}/g, (_m, g: string) => [...g].map((c) => SUB_MAP[c] ?? c).join(''))
-    .replace(/_([0-9ijnkxyK])/g, (_m, c: string) => SUB_MAP[c] ?? c)
+    .replace(/_([0-9ijnkxyK+\-])/g, (_m, c: string) => SUB_MAP[c] ?? c)
     .replace(/\^\{([0-9+\-n]+)\}/g, (_m, g: string) => [...g].map((c) => SUP_MAP[c] ?? c).join(''))
-    .replace(/\^([0-9n])/g, (_m, c: string) => SUP_MAP[c] ?? c)
+    .replace(/\^([0-9n+\-])/g, (_m, c: string) => SUP_MAP[c] ?? c)
     .replace(/\s{2,}/g, ' ')
     .trim();
   return out;
@@ -236,7 +236,160 @@ function stripSvgTextStrokes(root: Element): void {
   }
 }
 
-/** Répare les erreurs XML fréquentes dans les SVG générés par IA (xmlns manquant, `&` nu, `<` nu dans `<text>`). */
+const HTML_ENTITY_TO_UNICODE: Record<string, string> = {
+  nbsp: ' ',
+  sim: '∼',
+  approx: '≈',
+  asymp: '≈',
+  equiv: '≡',
+  ne: '≠',
+  le: '≤',
+  ge: '≥',
+  plusmn: '±',
+  times: '×',
+  divide: '÷',
+  minus: '−',
+  middot: '·',
+  deg: '°',
+  infin: '∞',
+  part: '∂',
+  nabla: '∇',
+  prop: '∝',
+  perp: '⊥',
+  radic: '√',
+  sum: '∑',
+  prod: '∏',
+  int: '∫',
+  larr: '←',
+  rarr: '→',
+  uarr: '↑',
+  darr: '↓',
+  harr: '↔',
+  lArr: '⇐',
+  rArr: '⇒',
+  hArr: '⇔',
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  epsilon: 'ε',
+  zeta: 'ζ',
+  eta: 'η',
+  theta: 'θ',
+  kappa: 'κ',
+  lambda: 'λ',
+  mu: 'μ',
+  nu: 'ν',
+  xi: 'ξ',
+  pi: 'π',
+  rho: 'ρ',
+  sigma: 'σ',
+  tau: 'τ',
+  phi: 'φ',
+  psi: 'ψ',
+  omega: 'ω',
+  Gamma: 'Γ',
+  Delta: 'Δ',
+  Theta: 'Θ',
+  Lambda: 'Λ',
+  Sigma: 'Σ',
+  Phi: 'Φ',
+  Psi: 'Ψ',
+  Omega: 'Ω',
+  eacute: 'é',
+  egrave: 'è',
+  ecirc: 'ê',
+  euml: 'ë',
+  agrave: 'à',
+  acirc: 'â',
+  ccedil: 'ç',
+  ocirc: 'ô',
+  icirc: 'î',
+  iuml: 'ï',
+  ucirc: 'û',
+  ugrave: 'ù',
+  Eacute: 'É',
+  Egrave: 'È',
+  Agrave: 'À',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  hellip: '…',
+  ndash: '–',
+  mdash: '—',
+  laquo: '«',
+  raquo: '»',
+};
+
+function shortHash(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36).slice(0, 7);
+}
+
+/**
+ * Préfixe de façon déterministe tous les attributs `id` et références `url(#...)` / `href="#..."`
+ * d'un SVG pour éviter les collisions entre plusieurs schémas affichés dans la même page HTML
+ * (ex. plusieurs `<marker id="arrow">` où la première pointe rouge écrase les suivantes).
+ * Idempotent : un `id` déjà préfixé `seq-` n'est pas re-préfixé.
+ */
+function namespaceSvgIds(root: Element, seed: string): void {
+  const withIds = [...root.querySelectorAll('[id]')];
+  if (!withIds.length) return;
+  const prefix = `seq-${shortHash(seed)}-`;
+  const idMap = new Map<string, string>();
+  const used = new Set<string>();
+
+  for (const el of withIds) {
+    const oldId = (el.getAttribute('id') ?? '').trim();
+    if (!oldId || oldId.startsWith('seq-')) continue;
+    let nextId = idMap.get(oldId);
+    if (!nextId) {
+      nextId = `${prefix}${oldId}`;
+      idMap.set(oldId, nextId);
+      used.add(nextId);
+      el.setAttribute('id', nextId);
+    } else {
+      // Doublon d'id dans le même SVG : suffixe pour conserver un DOM valide
+      let n = 2;
+      while (used.has(`${nextId}-${n}`)) n++;
+      const dedupId = `${nextId}-${n}`;
+      used.add(dedupId);
+      el.setAttribute('id', dedupId);
+    }
+  }
+
+  if (!idMap.size) return;
+
+  const rewriteUrlRefs = (value: string): string =>
+    value.replace(/url\(\s*(['"]?)#([a-zA-Z_][\w:.-]*)\1\s*\)/g, (full, q: string, id: string) => {
+      const mapped = idMap.get(id);
+      return mapped ? `url(${q}#${mapped}${q})` : full;
+    });
+
+  const walkRefs = (el: Element) => {
+    for (const a of [...el.attributes]) {
+      const n = a.name.toLowerCase().trim();
+      if (n === 'id') continue;
+      const val = a.value;
+      if (val.includes('url(')) {
+        const next = rewriteUrlRefs(val);
+        if (next !== val) el.setAttribute(a.name, next);
+      } else if ((n === 'href' || n.endsWith(':href')) && val.trim().startsWith('#')) {
+        const mapped = idMap.get(val.trim().slice(1));
+        if (mapped) el.setAttribute(a.name, `#${mapped}`);
+      }
+    }
+    for (const child of el.children) walkRefs(child);
+  };
+  walkRefs(root);
+}
+
+/** Répare les erreurs XML fréquentes dans les SVG générés par IA (xmlns manquant, entités HTML, `&` nu, `<` nu dans `<text>`). */
 function repairSvgMarkup(raw: string): string {
   let s = raw.trim();
   if (!s) return s;
@@ -244,6 +397,8 @@ function repairSvgMarkup(raw: string): string {
   s = s.replace(/<svg\b([^>]*)>/i, (full, attrs: string) =>
     /\bxmlns\s*=/i.test(attrs) ? full : `<svg xmlns="http://www.w3.org/2000/svg"${attrs}>`,
   );
+  // Décode les entités HTML nommées fréquentes (&sim;, &nbsp;, &lambda;, &eacute;...) invalides en XML strict
+  s = s.replace(/&([A-Za-z]+);/g, (full, name: string) => HTML_ENTITY_TO_UNICODE[name] ?? full);
   // Échappe les esperluettes nues qui ne font pas partie d'une entité XML valide
   s = s.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
   // Échappe les `<` mathématiques (ex. `a < b` ou `a<b`) à l'intérieur des balises <text>/<tspan>
@@ -296,6 +451,7 @@ export function sanitizeSvg(svg: string): string {
       }
     };
     walk(root);
+    namespaceSvgIds(root, repaired);
     return new XMLSerializer().serializeToString(root);
   } catch {
     return '';

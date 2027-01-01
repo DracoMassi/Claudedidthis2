@@ -84,14 +84,8 @@ export function mergePdfScanPageBreaks(md: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
-/** Extrait le titre naturel d'un cours (# H1 puis frontmatter chapitre) pour l'en-tête PDF. */
+/** Extrait le titre naturel d'un cours (frontmatter chapitre en priorité, puis # H1, puis fallback). */
 export function extractCoursTitle(md: string, fallback?: string): string {
-  const body = sansFrontMatter(md);
-  const h1 = body.match(/^#\s+(.+)$/m);
-  if (h1?.[1]) {
-    const clean = h1[1].replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`]/g, '').trim();
-    if (clean) return clean;
-  }
   const fm = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (fm?.[1]) {
     const ch = fm[1].match(/^chapitre\s*:\s*(.+)$/m);
@@ -99,6 +93,12 @@ export function extractCoursTitle(md: string, fallback?: string): string {
       const val = ch[1].trim().replace(/^["']|["']$/g, '').trim();
       if (val) return val;
     }
+  }
+  const body = sansFrontMatter(md);
+  const h1 = body.match(/^#\s+(.+)$/m);
+  if (h1?.[1]) {
+    const clean = h1[1].replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`]/g, '').trim();
+    if (clean) return clean;
   }
   return fallback?.trim() || 'Cours Séquentia';
 }

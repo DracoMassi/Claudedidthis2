@@ -27,6 +27,8 @@ import { getSettings } from './lib/storage/settings';
 import { openDb } from './lib/storage/db';
 import { initFontLoader } from './lib/storage/fontSync';
 import { preloadBundledFonts } from './lib/render/fontsReady';
+import { isRunning, subscribeJobs } from './lib/jobs/store';
+import { attachJobWakeLock } from './lib/wakeLock';
 import { applyTheme } from './theme/themes';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
@@ -84,3 +86,6 @@ mq.addEventListener('change', appliquer);
 window.addEventListener('sequentia-settings-changed', appliquer);
 
 initFontLoader(openDb());
+if (typeof window !== 'undefined') {
+  attachJobWakeLock(subscribeJobs, () => isRunning('cours') || isRunning('generate') || isRunning('remote'));
+}
