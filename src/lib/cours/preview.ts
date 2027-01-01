@@ -2,7 +2,7 @@ import { renderRich } from '../render/rich';
 import { getCodeLanguageLabel, highlightCodeInto } from './codeHighlight';
 import { parseFigureBlock, type FigureActionPayload } from './figureBlocks';
 import { buildDualFigureEl, buildFigureEl, descriptionToFigureSvg, renderCodeFigure, type FigureRenderContext } from './figureSvg';
-import { unwrapMarkdownFence } from './checks';
+import { COLON_BLOCK_CLOSE_RE, FIGURE_BLOCK_OPEN_RE, SPOILER_BLOCK_OPEN_RE, looksLikeCoursMarkdown, unwrapMarkdownFence } from './checks';
 import { isWikipediaFriendlyMatiere, splitTextWithWikipediaLinks } from './wikipedia';
 
 const sansFrontMatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
@@ -361,12 +361,12 @@ export function extractCoursToc(md: string): CoursTocEntry[] {
   let inFigure = false;
   for (const line of lines) {
     const t = line.trim();
-    if (!inCode && /^:::figure\s*$/i.test(t)) {
+    if (!inCode && FIGURE_BLOCK_OPEN_RE.test(t)) {
       inFigure = true;
       continue;
     }
     if (inFigure) {
-      if (t === ':::') inFigure = false;
+      if (COLON_BLOCK_CLOSE_RE.test(t)) inFigure = false;
       continue;
     }
     if (t.startsWith('```')) {
@@ -714,14 +714,14 @@ export function renderMarkdownPreview(
     const line = lines[idx];
     const trimmed = line.trim();
 
-    // Bloc explicite :::spoiler Titre ... ::: ou :::masque Titre ... :::
-    const spoilerStart = trimmed.match(/^:::(?:spoiler|masque|demo|corrige)\s*(.*)$/i);
+    // Bloc explicite :::spoiler Titre ... ::: ou :::masque Titre ... ::: (3-4 deux-points tolérés)
+    const spoilerStart = trimmed.match(SPOILER_BLOCK_OPEN_RE);
     if (spoilerStart) {
       flushAll();
-      const label = spoilerStart[1].trim() || 'Démonstration / Corrigé';
+      const label = spoilerStart[2].trim() || 'Démonstration / Corrigé';
       const innerLines: string[] = [];
       idx++;
-      while (idx < lines.length && lines[idx].trim() !== ':::') {
+      while (idx < lines.length && !COLON_BLOCK_CLOSE_RE.test(lines[idx].trim())) {
         innerLines.push(lines[idx]);
         idx++;
       }
@@ -738,23 +738,33 @@ export function renderMarkdownPreview(
     }
 
     // Bloc figure double choix (schéma original découpé ↔ SVG généré) :::figure ... :::
-    if (/^:::figure\s*$/i.test(trimmed)) {
+    // Tolérant : ::::figure, ::: figure, légende sur la même ligne.
+    const figureStart = trimmed.match(FIGURE_BLOCK_OPEN_RE);
+    if (figureStart) {
       flushAll();
       const innerLines: string[] = [];
       idx++;
-      while (idx < lines.length && lines[idx].trim() !== ':::') {
+      while (idx < lines.length && !COLON_BLOCK_CLOSE_RE.test(lines[idx].trim())) {
         innerLines.push(lines[idx]);
         idx++;
       }
       const parsed = parseFigureBlock(innerLines);
+      if (!parsed.caption && figureStart[1].trim()) parsed.caption = figureStart[1].trim();
       appendFigureDedup(buildDualFigureEl(parsed, figureBlockIdx++, figCtx));
+      continue;
+    }
+
+    // ::: orphelin ou conteneur inconnu (:::note…) : ligne ignorée, le contenu se rend normalement.
+    if (COLON_BLOCK_CLOSE_RE.test(trimmed) || /^:{3,4}\s*[A-Za-zÀ-ÿ]/.test(trimmed)) {
+      flushAll();
       continue;
     }
 
     // Bloc de code ``` (graphe, circuit, schema, svg ou code brut)
     if (trimmed.startsWith('```')) {
       flushAll();
-      const info = trimmed.slice(3).trim();
+      const ticks = trimmed.match(/^`+/)?.[0].length ?? 3;
+      const info = trimmed.slice(ticks).trim();
       const inlineMatch = info.match(/^([a-zA-Zéèêà_-]+)?([\s\S]*)$/);
       const lang = (inlineMatch?.[1] ?? '').trim();
       let rest = (inlineMatch?.[2] ?? '').trim();
@@ -764,13 +774,29 @@ export function renderMarkdownPreview(
       } else {
         const codeLines: string[] = rest ? [rest] : [];
         idx++;
-        while (idx < lines.length && !lines[idx].trim().startsWith('```')) {
+        while (idx < lines.length) {
+          const t = lines[idx].trim();
+          // Fermeture : fence nue d'au moins autant de backticks que l'ouverture.
+          if (/^`{3,}\s*$/.test(t) && t.length >= ticks) break;
           codeLines.push(lines[idx]);
           idx++;
         }
         rawCode = codeLines.join('\n');
       }
       const fig = renderCodeFigure(lang, rawCode, figCtx);
+      // Filet : un bloc sans langage de programmation dont le contenu ressemble à un cours
+      // (formules + listes/titres/:::) se rend comme Markdown, jamais en <pre> brut.
+      const PROGRAMMING_LANGS = new Set([
+        'python', 'py', 'javascript', 'js', 'typescript', 'ts', 'tsx', 'jsx', 'java', 'c', 'cpp', 'csharp', 'cs',
+        'sql', 'bash', 'sh', 'shell', 'zsh', 'html', 'css', 'json', 'xml', 'yaml', 'yml', 'toml', 'rust', 'go',
+        'php', 'ruby', 'r', 'matlab', 'octave', 'scilab', 'ocaml', 'haskell', 'lua', 'perl', 'swift', 'kotlin',
+      ]);
+      if (!fig && !PROGRAMMING_LANGS.has(lang.toLowerCase()) && looksLikeCoursMarkdown(rawCode)) {
+        const insertAt = Math.min(idx + 1, lines.length);
+        lines.splice(insertAt, 0, ...rawCode.split('\n'));
+        idx = insertAt - 1;
+        continue;
+      }
       if (fig) {
         appendFigureDedup(fig);
       } else {

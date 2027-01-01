@@ -4,7 +4,7 @@ import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import { getProgrammeLabel, isProgramNiveau } from '../generate/programmes';
 import type { Problem } from '../types';
-import { INLINE_AI_DIRECTIVE_RULE, MARKDOWN_FORMAT_RULE, checkMarkdown, detectInlineAiDirectives, unwrapMarkdownFence } from './checks';
+import { INLINE_AI_DIRECTIVE_RULE, MARKDOWN_FORMAT_RULE, checkMarkdown, cleanColonContainers, detectInlineAiDirectives, unwrapMarkdownFence } from './checks';
 import type { Lot } from './chunk';
 import {
   applyFrenchMathTypography,
@@ -29,8 +29,9 @@ const NOISE_LINE_RE = /^(?:#{1,4}\s*)?\[?\s*de\s+\d+\s+[àa]\s+\d+\s*\]?\s*$/i;
 
 /** Nettoie les résidus mécaniques fréquents (lignes « de N à M », `\text{...}` hors maths, titre `#` manquant). */
 export function quickCleanCoursMarkdown(md: string, fallbackTitle?: string): string {
-  // Répare les cours déjà stockés enveloppés dans une fence ```markdown (rendus en texte brut).
-  const lines = unwrapMarkdownFence(md).split('\n');
+  // Répare les cours déjà stockés : fence englobante (même nue non refermée), conteneurs
+  // ::: inconnus déballés, ::: orphelins retirés, :::figure mal formés normalisés.
+  const lines = cleanColonContainers(unwrapMarkdownFence(md)).split('\n');
   const cleanedLines: string[] = [];
   let inCode = false;
 

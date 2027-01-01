@@ -7,6 +7,13 @@ import { detectDuplicateSections } from './mathPdfKit';
 
 export type CoursMeta = { matiere: string; niveau: string; chapitre: string; source: string; statut: Statut };
 
+/** Ouverture tolérante d'un bloc figure : `:::figure`, `::::figure`, `::: figure Légende`, `:::figure : Légende`. Le groupe 1 est la légende éventuelle sur la même ligne. */
+export const FIGURE_BLOCK_OPEN_RE = /^:{3,4}\s*figure\b[ \t]*[:\-–—]?[ \t]*(.*)$/i;
+/** Ouverture tolérante d'un bloc masquable : `:::spoiler Titre`, `::::masque`, `::: corrige`. Groupe 1 = type, groupe 2 = titre. */
+export const SPOILER_BLOCK_OPEN_RE = /^:{3,4}\s*(spoiler|masque|demo|corrige)\b[ \t]*[:\-–—]?[ \t]*(.*)$/i;
+/** Fermeture d'un bloc `:::` (3 ou 4 deux-points, seule sur la ligne). */
+export const COLON_BLOCK_CLOSE_RE = /^:{3,4}\s*$/;
+
 function isEscaped(s: string, idx: number): boolean {
   let bs = 0;
   for (let k = idx - 1; k >= 0 && s[k] === '\\'; k--) bs++;
@@ -20,13 +27,13 @@ function stripMarkdownCode(md: string): string {
   let inFigure = false;
   for (const line of lines) {
     const trimmed = line.trim();
-    if (!inFence && /^:::figure\s*$/i.test(trimmed)) {
+    if (!inFence && FIGURE_BLOCK_OPEN_RE.test(trimmed)) {
       inFigure = true;
       out.push('');
       continue;
     }
     if (inFigure) {
-      if (trimmed === ':::') inFigure = false;
+      if (COLON_BLOCK_CLOSE_RE.test(trimmed)) inFigure = false;
       out.push('');
       continue;
     }
@@ -89,18 +96,24 @@ function extractMathSegments(s: string): { segments: { expr: string; display: bo
  * Une fence englobante fait rendre tout le cours en bloc de code brut : elle est interdite.
  */
 export const MARKDOWN_FORMAT_RULE =
-  'FORMAT DE SORTIE STRICT : réponds par le Markdown BRUT du cours, sans aucune balise de code englobante (jamais de ```markdown, ```md ni ``` autour du cours ; les ``` sont réservés aux blocs svg/circuit/graphe/chimie/chrono et au vrai code). Aucun préambule ni commentaire (« Voici… »). La première ligne est le marqueur <!-- page N --> ou le titre #. Formules : $…$ en ligne, $$…$$ en bloc sur leurs propres lignes avec une ligne vide avant/après ; jamais \\(…\\) ni \\[…\\] ; environnements autorisés : aligned, cases, pmatrix/bmatrix, array ; \\text{…} et \\mathrm{…} uniquement dans les $…$ ; espèces chimiques en \\ce{…} ou $\\text{Cl}^-$ ; titres # à #### en début de ligne, sans indentation ; un calcul multi-étapes = un bloc aligned, une égalité par ligne (\\\\).';
+  'FORMAT DE SORTIE STRICT : réponds par le Markdown BRUT du cours, sans aucune balise de code englobante (jamais de ```markdown, ```md ni ``` autour du cours ; les ``` sont réservés aux blocs svg/circuit/graphe/chimie/chrono et au vrai code). Aucun préambule ni commentaire (« Voici… »). La première ligne est le marqueur <!-- page N --> ou le titre #. Formules : $…$ en ligne, $$…$$ en bloc sur leurs propres lignes avec une ligne vide avant/après ; jamais \\(…\\) ni \\[…\\] ; environnements autorisés : aligned, cases, pmatrix/bmatrix, array ; \\text{…} et \\mathrm{…} uniquement dans les $…$ ; espèces chimiques en \\ce{…} ou $\\text{Cl}^-$ ; titres # à #### en début de ligne, sans indentation ; un calcul multi-étapes = un bloc aligned, une égalité par ligne (\\\\). Conteneurs ::: : réservés aux blocs :::figure, :::spoiler et :::masque, toujours fermés par une ligne ::: seule ; jamais de ::: seul, jamais d’autre conteneur (:::note, :::info…) ; la légende d’un schéma [Figure : …] doit être reprise telle quelle, mot pour mot, quand tu la réécris.';
 
-const UNWRAP_FENCE_LANGS = new Set(['', 'markdown', 'md', 'latex', 'tex', 'text']);
-const FENCE_LINE_RE = /^\s*```\s*([A-Za-z][A-Za-z0-9_-]*)?\s*$/;
+const UNWRAP_FENCE_LANGS = new Set(['', 'markdown', 'md', 'mdx', 'mkd', 'mdown', 'latex', 'tex', 'text']);
+const FENCE_LINE_RE = /^\s*(`{3,})\s*([A-Za-z][A-Za-z0-9_-]*)?\s*$/;
 
-function fenceContentLooksLikeCours(content: string): boolean {
+/** Vrai si un contenu ressemble à un cours Markdown (titre, marqueur de page, formules, liste + formules, conteneur :::). */
+export function looksLikeCoursMarkdown(content: string): boolean {
+  const hasFormula = /\$\$[\s\S]+?\$\$/.test(content) || /\$[^$\n]+\$/.test(content);
   return (
     /^\s*#{1,4}\s+\S/m.test(content) ||
     /<!--\s*page\s+\d+\s*-->/i.test(content) ||
-    /\$\$[\s\S]+?\$\$/.test(content) ||
-    /\$[^$\n]+\$/.test(content)
+    hasFormula ||
+    (/^\s*:{3,4}\s*\S/m.test(content) && /^\s*[-*]\s+\S/m.test(content))
   );
+}
+
+function fenceContentLooksLikeCours(content: string): boolean {
+  return looksLikeCoursMarkdown(content);
 }
 
 type WrappedFence = { start: number; end: number; content: string };
@@ -115,29 +128,51 @@ function findWrappedMarkdownFence(lines: string[]): WrappedFence | null {
   for (let start = 0; start < lines.length; start++) {
     const open = lines[start].match(FENCE_LINE_RE);
     if (!open) continue;
-    const lang = (open[1] ?? '').toLowerCase();
-    if (!UNWRAP_FENCE_LANGS.has(lang)) continue;
+    const openTicks = open[1].length;
+    const lang = (open[2] ?? '').toLowerCase();
+    if (!UNWRAP_FENCE_LANGS.has(lang)) {
+      // Fence typée (svg, python…) : sauter tout le bloc, sa fermeture ``` nue
+      // ne doit pas être prise pour l'ouverture d'une fence englobante.
+      let j = start + 1;
+      while (j < lines.length) {
+        const m = lines[j].match(FENCE_LINE_RE);
+        if (m && !(m[2] ?? '') && m[1].length >= openTicks) break;
+        j++;
+      }
+      start = j;
+      continue;
+    }
 
     let innerLang: string | null = null;
+    let innerTicks = 0;
     let end = -1;
     for (let i = start + 1; i < lines.length; i++) {
       const m = lines[i].match(FENCE_LINE_RE);
       if (!m) continue;
-      const inner = (m[1] ?? '').toLowerCase();
+      const ticks = m[1].length;
+      const inner = (m[2] ?? '').toLowerCase();
       if (innerLang !== null) {
-        if (inner === '') innerLang = null;
+        if (inner === '' && ticks >= innerTicks) innerLang = null;
         continue;
       }
       if (inner === '') {
-        end = i;
-        break;
+        // Fermeture de l'englobante : au moins autant de backticks que l'ouverture.
+        // Une fence nue plus courte est du contenu (fermeture d'une fence interne d'un wrapper ````).
+        if (ticks >= openTicks) {
+          end = i;
+          break;
+        }
+        continue;
       }
       // Fence interne typée (svg, circuit, python…) : elle se refermera sur un ``` nu.
+      // Plus courte que l'englobante (````markdown … ```svg … ````) : simple contenu.
+      if (ticks < openTicks) continue;
       innerLang = inner;
+      innerTicks = ticks;
     }
     if (end === -1) {
-      // Fence explicite jamais refermée (réponse tronquée) : on déballe jusqu'à la fin.
-      if (lang === '') continue;
+      // Fence jamais refermée (réponse tronquée, fermeture consommée par une fence interne),
+      // y compris fence nue sans langage : on déballe jusqu'à la fin si le contenu est un cours.
       end = lines.length;
     }
     const content = lines.slice(start + 1, end).join('\n');
@@ -154,9 +189,63 @@ export function hasWrappedMarkdownFence(md: string): boolean {
 }
 
 /**
- * Déballe les fences englobantes markdown/md/latex/tex/text/sans langage contenant un cours,
- * où qu'elles soient (préambule « Voici… » en tête retiré si le cours commence par un titre
- * ou un marqueur de page). Ne touche jamais aux blocs svg/circuit/graphe/chimie/chrono/code.
+ * Nettoie les conteneurs `:::` : les blocs connus (figure/spoiler/masque/demo/corrige) sont
+ * normalisés (`::::figure Légende` → `:::figure` + ligne `caption:`), les conteneurs inconnus
+ * (`:::note`…) sont déballés (contenu conservé), les `:::` orphelins sont retirés.
+ * Le contenu des fences de code (```svg, ```python…) n'est jamais touché.
+ */
+export function cleanColonContainers(md: string): string {
+  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  const out: string[] = [];
+  const stack: ('known' | 'unknown')[] = [];
+  let inCode = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```')) {
+      inCode = !inCode;
+      out.push(line);
+      continue;
+    }
+    if (inCode) {
+      out.push(line);
+      continue;
+    }
+    const fig = trimmed.match(FIGURE_BLOCK_OPEN_RE);
+    if (fig) {
+      stack.push('known');
+      out.push(':::figure');
+      const caption = fig[1].trim();
+      if (caption) out.push(`caption: ${caption}`);
+      continue;
+    }
+    const spoiler = trimmed.match(SPOILER_BLOCK_OPEN_RE);
+    if (spoiler) {
+      stack.push('known');
+      const title = spoiler[2].trim();
+      out.push(`:::${spoiler[1].toLowerCase()}${title ? ` ${title}` : ''}`);
+      continue;
+    }
+    if (COLON_BLOCK_CLOSE_RE.test(trimmed)) {
+      const top = stack.pop();
+      if (top === 'known') out.push(':::');
+      // Orphelin ou fermeture d'un conteneur inconnu déballé : la ligne disparaît.
+      continue;
+    }
+    if (/^:{3,4}\s*[A-Za-zÀ-ÿ]/.test(trimmed)) {
+      // Conteneur inconnu (:::note, :::info…) : on déballe, le contenu se rend normalement.
+      stack.push('unknown');
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+
+/**
+ * Déballe les fences englobantes markdown/md/mdx/latex/tex/text/sans langage (3 backticks ou plus,
+ * refermées ou non) contenant un cours, où qu'elles soient (préambule « Voici… » en tête retiré
+ * si le cours commence par un titre ou un marqueur de page), puis nettoie les conteneurs `:::`.
+ * Ne touche jamais aux blocs svg/circuit/graphe/chimie/chrono/code.
  */
 export function unwrapMarkdownFence(md: string): string {
   let lines = md.replace(/\r\n/g, '\n').split('\n');
@@ -175,7 +264,7 @@ export function unwrapMarkdownFence(md: string): string {
       /^\s*(?:#{1,4}\s|<!--\s*page\s+\d+\s*-->)/m.test(found.content.trimStart());
     lines = [...(dropPreamble ? [] : before), ...found.content.split('\n'), ...after];
   }
-  return lines.join('\n');
+  return cleanColonContainers(lines.join('\n'));
 }
 
 /** Consigne partagée par l'import (transcribe.ts) et la réparation (repair.ts) pour exécuter et retirer les ordres écrits pour l'IA. */

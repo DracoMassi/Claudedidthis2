@@ -1,4 +1,5 @@
 import { sanitizeSvg } from '../render/sanitizeSvg';
+import { COLON_BLOCK_CLOSE_RE, FIGURE_BLOCK_OPEN_RE, unwrapMarkdownFence } from './checks';
 import { MATH_SVG_STYLE_RULES } from './mathPdfKit';
 
 export type FigureChoice = 'svg' | 'original';
@@ -144,14 +145,59 @@ export function extractSvgLabel(svgMarkup: string): string {
   return '';
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Normalisation pour comparer légendes/descriptions : accents, ponctuation, casse, préfixe « Figure : ». */
+function normFigureLabel(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/^\s*(?:figure|schema|graphe|courbe|diagramme|circuit)\s*:\s*/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+/** Score de correspondance entre deux légendes : 1 = identiques, inclusion ou recouvrement de mots. */
+function figureLabelScore(a: string, b: string): number {
+  const na = normFigureLabel(a);
+  const nb = normFigureLabel(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.includes(nb) || nb.includes(na)) return 0.9;
+  const ta = new Set(na.split(' ').filter((w) => w.length > 2));
+  const tb = new Set(nb.split(' ').filter((w) => w.length > 2));
+  if (!ta.size || !tb.size) return 0;
+  let common = 0;
+  for (const w of ta) if (tb.has(w)) common++;
+  return common / Math.min(ta.size, tb.size);
+}
+
+type FigureBlockSpan = { start: number; end: number; parsed: ParsedFigureBlock };
+
+function collectFigureBlocks(lines: string[]): FigureBlockSpan[] {
+  const blocks: FigureBlockSpan[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = lines[i].trim().match(FIGURE_BLOCK_OPEN_RE);
+    if (!open) continue;
+    let j = i + 1;
+    while (j < lines.length && !COLON_BLOCK_CLOSE_RE.test(lines[j].trim())) j++;
+    const parsed = parseFigureBlock(lines.slice(i + 1, j));
+    if (!parsed.caption && open[1].trim()) parsed.caption = open[1].trim();
+    blocks.push({ start: i, end: j, parsed });
+    i = j;
+  }
+  return blocks;
+}
 
 /**
  * Remplace un bloc `:::figure` existant (par index d'apparition), ou une ligne `[Figure : ...]` /
  * bloc ` ```svg ` correspondant dans le Markdown d'un cours.
+ * Robuste : le cours est d'abord déballé (fence englobante, conteneurs :::), la correspondance
+ * de légende est normalisée (accents/ponctuation, inclusion partielle, recouvrement de mots),
+ * avec repli sur l'unique bloc `:::figure` ou l'unique placeholder présent.
  */
 export function updateFigureInMarkdown(
-  md: string,
+  rawMd: string,
   target: {
     rawKind: 'placeholder' | 'block' | 'svg';
     caption?: string;
@@ -160,51 +206,49 @@ export function updateFigureInMarkdown(
   },
   updater: (prev: ParsedFigureBlock) => ParsedFigureBlock,
 ): { md: string; updated: boolean } {
+  // Recherche aussi dans les sections fencées / conteneurs :::, avec déballage au passage.
+  const md = unwrapMarkdownFence(rawMd);
   const lines = md.split(/\r?\n/);
+  const wantedLabels = [target.caption, target.desc].filter((s): s is string => Boolean(s && s.trim()));
+  const bestScore = (label: string) =>
+    wantedLabels.length ? Math.max(...wantedLabels.map((w) => figureLabelScore(w, label))) : 0;
 
-  // 1. Bloc `:::figure` existant
-  if (target.rawKind === 'block' && typeof target.blockIndex === 'number') {
-    let seenBlock = 0;
-    for (let i = 0; i < lines.length; i++) {
-      if (/^:::figure\s*$/i.test(lines[i].trim())) {
-        let j = i + 1;
-        while (j < lines.length && lines[j].trim() !== ':::') j++;
-        if (seenBlock === target.blockIndex) {
-          const parsed = parseFigureBlock(lines.slice(i + 1, j));
-          const next = serializeFigureBlock(updater(parsed));
-          const out = [...lines.slice(0, i), next, ...lines.slice(Math.min(j + 1, lines.length))];
-          return { md: out.join('\n'), updated: true };
-        }
-        seenBlock++;
-        i = j;
-      }
+  const replaceBlock = (block: FigureBlockSpan) => {
+    const next = serializeFigureBlock(updater(block.parsed));
+    const out = [...lines.slice(0, block.start), next, ...lines.slice(Math.min(block.end + 1, lines.length))];
+    return { md: out.join('\n'), updated: true };
+  };
+
+  const blocks = collectFigureBlocks(lines);
+
+  // 1. Bloc `:::figure` existant : index, sinon légende approchante, sinon bloc unique.
+  if (target.rawKind === 'block') {
+    if (typeof target.blockIndex === 'number' && blocks[target.blockIndex]) {
+      return replaceBlock(blocks[target.blockIndex]);
     }
-    return { md, updated: false };
+    const scored = blocks
+      .map((b) => ({ b, score: bestScore(b.parsed.caption) }))
+      .sort((x, y) => y.score - x.score);
+    if (scored[0] && scored[0].score >= 0.5) return replaceBlock(scored[0].b);
+    if (blocks.length === 1) return replaceBlock(blocks[0]);
+    return { md: rawMd, updated: false };
   }
 
   // 2. Bloc ` ```svg `, `<svg>...</svg>` nu ou fragment SVG orphelin (hors `:::figure` et hors code non-SVG)
   if (target.rawKind === 'svg') {
-    const norm = (s: string) =>
-      s
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/gi, ' ')
-        .trim()
-        .toLowerCase();
-    const wanted = norm(target.caption || target.desc || '');
-    const candidates: Array<{ start: number; end: number; rawSvg: string; labelNorm: string }> = [];
+    const candidates: Array<{ start: number; end: number; rawSvg: string; label: string }> = [];
     for (let i = 0; i < lines.length; i++) {
       const trimmed = lines[i].trim();
-      if (/^:::figure\s*$/i.test(trimmed)) {
+      if (FIGURE_BLOCK_OPEN_RE.test(trimmed)) {
         i++;
-        while (i < lines.length && lines[i].trim() !== ':::') i++;
+        while (i < lines.length && !COLON_BLOCK_CLOSE_RE.test(lines[i].trim())) i++;
         continue;
       }
       if (/^```\s*svg\b/i.test(trimmed)) {
         let j = i + 1;
         while (j < lines.length && !lines[j].trim().startsWith('```')) j++;
         const rawSvg = lines.slice(i + 1, j).join('\n').trim();
-        candidates.push({ start: i, end: j, rawSvg, labelNorm: norm(extractSvgLabel(rawSvg)) });
+        candidates.push({ start: i, end: j, rawSvg, label: extractSvgLabel(rawSvg) });
         i = j;
         continue;
       }
@@ -227,13 +271,15 @@ export function updateFigureInMarkdown(
         const normalizedSvg = /^<svg\b/i.test(rawChunk)
           ? rawChunk
           : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260">${rawChunk.replace(/<\/svg>\s*$/i, '')}</svg>`;
-        candidates.push({ start: i, end: j, rawSvg: normalizedSvg, labelNorm: norm(extractSvgLabel(normalizedSvg)) });
+        candidates.push({ start: i, end: j, rawSvg: normalizedSvg, label: extractSvgLabel(normalizedSvg) });
         i = j;
       }
     }
+    const scored = candidates
+      .map((c) => ({ c, score: bestScore(c.label) }))
+      .sort((x, y) => y.score - x.score);
     const picked =
-      candidates.find((c) => !wanted || c.labelNorm === wanted || wanted === 'illustration vectorielle') ??
-      candidates.find((c) => wanted && c.labelNorm && (c.labelNorm.includes(wanted) || wanted.includes(c.labelNorm))) ??
+      (scored[0] && (scored[0].score >= 0.5 || !wantedLabels.length) ? scored[0].c : undefined) ??
       (candidates.length === 1 ? candidates[0] : undefined);
     if (picked) {
       const prev: ParsedFigureBlock = {
@@ -247,44 +293,46 @@ export function updateFigureInMarkdown(
     }
   }
 
-  // 3. Ligne `[Figure : ...]` ou `[Schéma ...]` (autonome ou dans un paragraphe)
-  const candidates = [target.caption, target.desc].filter((s): s is string => Boolean(s && s.trim()));
-  for (const cand of candidates) {
+  // 3. Placeholder `[Figure : ...]` / `[Schéma ...]` : correspondance normalisée, sinon placeholder unique.
+  const placeholderRe = /\[(?:(?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)\s*:\s*)([^\]]+)\]/gi;
+  const placeholders = [...md.matchAll(placeholderRe)].map((m) => ({
+    index: m.index ?? 0,
+    length: m[0].length,
+    desc: m[1].trim(),
+    score: bestScore(m[1]),
+  }));
+  // Ancienne forme exacte `[légende complète]` sans préfixe Figure :
+  for (const cand of wantedLabels) {
     const needle = `[${cand.trim()}]`;
-    const exactIdx = md.indexOf(needle);
-    if (exactIdx !== -1) {
-      const prev: ParsedFigureBlock = {
-        active: 'svg',
-        caption: (target.desc || target.caption || '').trim(),
-      };
-      const block = serializeFigureBlock(updater(prev));
-      const before = md.slice(0, exactIdx).replace(/[ \t]+$/, '');
-      const after = md.slice(exactIdx + needle.length).replace(/^[ \t]+/, '');
-      const sepBefore = before.endsWith('\n') || !before ? '' : '\n\n';
-      const sepAfter = after.startsWith('\n') || !after ? '' : '\n\n';
-      return { md: `${before}${sepBefore}${block}${sepAfter}${after}`, updated: true };
+    const idx = md.indexOf(needle);
+    if (idx !== -1 && !placeholders.some((p) => p.index === idx)) {
+      placeholders.push({ index: idx, length: needle.length, desc: cand.trim(), score: 1 });
     }
   }
-
-  // Recherche souple par expression régulière sur la description
-  if (target.desc.trim()) {
-    const re = new RegExp(
-      `\\[(?:(?:Figure|Sch[eé]ma|Graphe|Courbe|Diagramme|Circuit)\\s*:\\s*)?${escapeRe(target.desc.trim())}\\]`,
-      'i',
-    );
-    const m = md.match(re);
-    if (m && typeof m.index === 'number') {
-      const prev: ParsedFigureBlock = { active: 'svg', caption: target.desc.trim() };
-      const block = serializeFigureBlock(updater(prev));
-      const before = md.slice(0, m.index).replace(/[ \t]+$/, '');
-      const after = md.slice(m.index + m[0].length).replace(/^[ \t]+/, '');
-      const sepBefore = before.endsWith('\n') || !before ? '' : '\n\n';
-      const sepAfter = after.startsWith('\n') || !after ? '' : '\n\n';
-      return { md: `${before}${sepBefore}${block}${sepAfter}${after}`, updated: true };
-    }
+  placeholders.sort((a, b) => b.score - a.score);
+  const pickedPlaceholder =
+    placeholders[0] && placeholders[0].score >= 0.5
+      ? placeholders[0]
+      : placeholders.length === 1
+        ? placeholders[0]
+        : undefined;
+  if (pickedPlaceholder) {
+    const prev: ParsedFigureBlock = {
+      active: 'svg',
+      caption: (target.desc || target.caption || pickedPlaceholder.desc).trim(),
+    };
+    const block = serializeFigureBlock(updater(prev));
+    const before = md.slice(0, pickedPlaceholder.index).replace(/[ \t]+$/, '');
+    const after = md.slice(pickedPlaceholder.index + pickedPlaceholder.length).replace(/^[ \t]+/, '');
+    const sepBefore = before.endsWith('\n') || !before ? '' : '\n\n';
+    const sepAfter = after.startsWith('\n') || !after ? '' : '\n\n';
+    return { md: `${before}${sepBefore}${block}${sepAfter}${after}`, updated: true };
   }
 
-  return { md, updated: false };
+  // 4. Repli : l'unique bloc `:::figure` présent, même si la cible était un placeholder/svg.
+  if (blocks.length === 1) return replaceBlock(blocks[0]);
+
+  return { md: rawMd, updated: false };
 }
 
 /** Retourne la data URL raster (`original`) déjà attachée à un bloc `:::figure`, si elle existe. */
@@ -293,9 +341,9 @@ export function findFigureOriginalInMarkdown(md: string, blockIndex?: number): s
   const lines = md.split(/\r?\n/);
   let seenBlock = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (/^:::figure\s*$/i.test(lines[i].trim())) {
+    if (FIGURE_BLOCK_OPEN_RE.test(lines[i].trim())) {
       let j = i + 1;
-      while (j < lines.length && lines[j].trim() !== ':::') j++;
+      while (j < lines.length && !COLON_BLOCK_CLOSE_RE.test(lines[j].trim())) j++;
       if (seenBlock === blockIndex) {
         return parseFigureBlock(lines.slice(i + 1, j)).original;
       }
