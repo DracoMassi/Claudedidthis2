@@ -993,6 +993,11 @@ describe('Éditeur Split-Screen Cours & modification depuis Bibliothèque', () =
       root.render(<Settings db={db} />);
     });
     expect(host.textContent).toContain('Partager l’application à un ami');
+    // La typo PDF vit dans le sous-onglet Apparence > PDF de cours
+    const pdfTab = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'PDF de cours')!;
+    await act(async () => {
+      pdfTab.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     expect(host.textContent).toContain('Mise en page des PDF de cours');
     const serifRadio = [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
       b.textContent?.trim() === 'Serif',

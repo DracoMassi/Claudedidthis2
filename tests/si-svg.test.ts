@@ -91,7 +91,8 @@ describe('SI SVG engines (Bode, Bloc, Liaisons)', () => {
       expect(svg).toContain('Correcteur');
       expect(svg).toContain('1+τp');
       expect(svg).toContain('sbk-frac');
-      expect(svg).toContain('marker-end="url(#sbk-arr-');
+      // Les ids de marqueurs sont préfixés (unicité quand plusieurs SVG coexistent dans la page)
+      expect(svg).toMatch(/marker-end="url\(#[^"]*sbk-arr-/);
     });
 
     it('supporte un retour non unitaire et une perturbation', () => {
