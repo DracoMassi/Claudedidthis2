@@ -379,10 +379,11 @@ describe('runners UI (startCoursRun & runGenerate)', () => {
     }
     expect(getJob('cours')?.state).toBe('done');
     // Timeout explicite : enchaînement IndexedDB + fake timers + reprise auto.
-    // ~0,25 s en local, mais les 15 s précédentes ont été dépassées sur les
-    // runners GitHub (31 fichiers de test en parallèle, CPU partagé) :
-    // marge large pour ce test d'intégration, pas un contournement de bug.
-  }, 60_000);
+    // ~0,25 s en local, mais 15 s puis 60 s ont été dépassées sur les runners
+    // GitHub (fichiers de test en parallèle, CPU partagé ; le même commit passe
+    // dans le workflow deploy) : marge très large pour ce test d'intégration,
+    // pas un contournement de bug.
+  }, 180_000);
 
   it('runGenerate : 4 tours avec références, erreur dépôt sans appel Gemini, et blocage si tâche en cours', async () => {
     const repo = { listTree: vi.fn(async () => []), readFile: vi.fn(async () => { throw new NotFoundError(); }) } as never;
