@@ -42,6 +42,10 @@ export type EnqueueRelayJobInput = {
 export const DEFAULT_SUPABASE_RELAY_URL =
   'https://fynsxtjntmmzfcropmmw.supabase.co/functions/v1/background-cours';
 
+/** Clé publique VAPID (P-256 non secrète) utilisée côté navigateur pour PushManager.subscribe. */
+export const DEFAULT_VAPID_PUBLIC_KEY =
+  'BLHSIUDLgij9JhVxgq92vNQuIpjvvuDijBhZQMVTeZCB0qQArJHCOowR_I0NV32_mCJUTut9OXpB-b6yXhIz-jk';
+
 const PUSH_SUB_KEY = 'sequentia.pushSubscription';
 
 export function getRelayConfig(overrides?: { url?: string; vapidPublicKey?: string }): RelayConfig {
@@ -51,7 +55,7 @@ export function getRelayConfig(overrides?: { url?: string; vapidPublicKey?: stri
     .trim()
     .replace(/\/+$/, '');
   const vapidPublicKey = String(
-    overrides?.vapidPublicKey || import.meta.env?.VITE_VAPID_PUBLIC_KEY || '',
+    overrides?.vapidPublicKey || import.meta.env?.VITE_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY,
   ).trim();
   return { url, vapidPublicKey };
 }

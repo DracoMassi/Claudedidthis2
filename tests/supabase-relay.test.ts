@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ackBackgroundJob,
   DEFAULT_SUPABASE_RELAY_URL,
+  DEFAULT_VAPID_PUBLIC_KEY,
   enqueueBackgroundJob,
   getBackgroundJobStatus,
   getRelayConfig,
@@ -77,8 +78,11 @@ describe('supabaseRelay', () => {
     expect(await ackBackgroundJob('https://demo.supabase.co/functions/v1/background-cours', 'secret-tok', enq.id, fAck, 'user-ami')).toBe(true);
   });
 
-  it('retourne l’URL Supabase par défaut et respecte les surcharges de réglages', () => {
-    expect(getRelayConfig().url).toBe(DEFAULT_SUPABASE_RELAY_URL);
+  it('retourne l’URL Supabase et la clé publique VAPID par défaut et respecte les surcharges de réglages', () => {
+    const def = getRelayConfig();
+    expect(def.url).toBe(DEFAULT_SUPABASE_RELAY_URL);
+    expect(def.vapidPublicKey).toBe(DEFAULT_VAPID_PUBLIC_KEY);
+    expect(urlBase64ToUint8Array(def.vapidPublicKey).byteLength).toBe(65);
     expect(getRelayConfig({ url: 'https://custom.supabase.co/functions/v1/bg/', vapidPublicKey: '  pub123  ' })).toEqual({
       url: 'https://custom.supabase.co/functions/v1/bg',
       vapidPublicKey: 'pub123',
