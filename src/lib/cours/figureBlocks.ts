@@ -28,7 +28,7 @@ export const SVG_SCHEMA_PROMPT_RULE = [
   '2b) Molécule ou réaction de chimie organique → bloc ```chimie (notation SMILES en JSON strict ou texte brut ; optionnellement `dessus` / `dessous` pour les conditions au-dessus/en dessous de la flèche de réaction).\n```chimie\n{ "legende": "Estérification", "smiles": "CC(=O)O.CCO>>CC(=O)OCC.O", "dessus": "H₂SO₄", "dessous": "Δ" }\n```',
   '2c) Chronogramme logique (SI, électronique numérique) → bloc ```chrono (JSON WaveDrom simplifié : `p`/`n` horloge, `0`/`1`/`.` niveaux, `=` bus avec `data`).\n```chrono\n{ "legende": "Bascule D", "signal": [{ "name": "clk", "wave": "p....." }, { "name": "Q", "wave": "0.1..0" }] }\n```',
   '2d) Schémas de Sciences Industrielles (SI) déterministes → utilise systématiquement :\n- Diagramme de Bode → bloc ```bode (JSON strict : `K`, `alpha`, `ordre1: [{ "tau": 0.1, "num": false }]`, `ordre2: [{ "wn": 10, "xi": 0.4 }]`, `retard`, `asymptotes`, `marges`).\n- Schéma-bloc d’asservissement → bloc ```bloc (JSON strict : `entree`, `sortie`, `erreur`, `comparateur: "-"|"+"`, `directe: [{ "nom": "...", "tf": "K/(1+τp)" }]`, `retour: "unitaire"` ou tableau, `perturbation`).\n- Liaisons mécaniques normalisées CPGE/NF → bloc ```liaison (JSON strict : `liaisons: [{ "type": "pivot"|"glissiere"|"pivot_glissant"|"helicoidale"|"rotule"|"appui_plan"|"lineaire_annulaire"|"lineaire_rectiligne"|"ponctuelle"|"encastrement", "axe": "x", "solide1": "1", "solide2": "2" }]`).\n```bloc\n{ "legende": "Asservissement simple", "entree": "E(p)", "sortie": "S(p)", "comparateur": "-", "directe": [{ "nom": "Correcteur", "tf": "K" }, { "nom": "Système", "tf": "1/(1+τp)" }], "retour": "unitaire" }\n```',
-  `3) TOUT schéma dessiné ou structuré — même un croquis manuscrit imparfait — (crible, Venn, arbre, frise, géométrie, optique, bilan de forces, maille cristalline, diagramme, atome, montage) → DOIT impérativement être reconstruit en un bloc \`\`\`svg autonome et propre dès la transcription (ne laisse JAMAIS un schéma dessiné vide en attente d’arbitrage). Comprends le concept scientifique et redessine-le proprement (cercles vrais, axes droits, symétries, labels espacés) au lieu de recopier les maladresses du trait. (TOUJOURS entouré de \`\`\`svg ... \`\`\`, jamais nu ; aucun LaTeX \`$...$\` dans \`<text>\`, utilise des indices Unicode comme S₁ ou x₀ ; aucune balise \`<style>\`, mets \`fill\`/\`stroke\`/\`font-size\` en attributs inline ; \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="Légende courte">...</svg>\`, avec \`W\` entre 420 et 680 et \`H\` entre 240 et 560 selon le ratio idéal). ${MATH_SVG_STYLE_RULES}`,
+  `3) TOUT schéma dessiné ou structuré — même un croquis manuscrit imparfait — (crible, Venn, arbre, frise, géométrie, optique, bilan de forces, maille cristalline, diagramme, atome, montage) → DOIT impérativement être reconstruit dès la première passe en un bloc \`\`\`svg autonome qualité manuel scientifique (style TikZ/LaTeX). Comprends le concept scientifique et redessine tout en géométrie canonique parfaite (cercles vrais, axes droits, parallélisme, orthogonalité, symétries). Structure en calques propres : \`<defs>\` (\`<marker>\` pointes de flèches, \`<pattern>\` hachures, \`<radialGradient>\` volumes) → \`<g id="fond">\` → \`<g id="geometrie">\` → \`<g id="annotations">\`. Hiérarchie de traits : contours \`2–2.5px\` (\`#1E293B\`), axes \`1.2–1.5px\`, arêtes cachées \`stroke-dasharray="5 4"\`, cotes \`0.9–1.2px\`. Marges intérieures \`≥ 32px\` sur les 4 bords du \`viewBox\`, labels espacés \`≥ 12px\` de tout trait/autre texte, \`font-family="IBM Plex Sans, Inter, system-ui, sans-serif"\`, AUCUN \`stroke\`/\`paint-order\` sur \`<text>\`, AUCUN LaTeX \`$...$\` (indices Unicode S₁, x₀, δ⁺, ≈, ⇒), AUCUNE balise \`<style>\`, pas de grand titre ni « Figure : ... » dans le SVG. (TOUJOURS entouré de \`\`\`svg ... \`\`\`, \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 W H" width="100%" role="img" aria-label="Légende courte">...</svg>\`, \`W\` 420–680, \`H\` 240–560). ${MATH_SVG_STYLE_RULES}`,
   '4) UNIQUEMENT pour une vraie photographie, carte géographique détaillée ou planche anatomique impossible à schématiser → écris une légende entre crochets `[Figure : description précise]`.',
 ].join('\n');
 
@@ -182,31 +182,42 @@ export function updateFigureInMarkdown(
     return { md, updated: false };
   }
 
-  // 2. Bloc ` ```svg ` existant (matching par caption/aria-label ou premier SVG non encapsulé)
+  // 2. Bloc ` ```svg ` existant (matching normalisé par caption/aria-label, puis repli premier SVG nu si unique)
   if (target.rawKind === 'svg') {
-    const wanted = (target.caption || target.desc || '').trim().toLowerCase();
+    const norm = (s: string) =>
+      s
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/gi, ' ')
+        .trim()
+        .toLowerCase();
+    const wanted = norm(target.caption || target.desc || '');
+    const candidates: Array<{ start: number; end: number; rawSvg: string; labelNorm: string }> = [];
     for (let i = 0; i < lines.length; i++) {
       if (/^```\s*svg\b/i.test(lines[i].trim())) {
-        // Ignorer si déjà à l'intérieur d'un :::figure
         if (i > 0 && lines[i - 1].trim() !== '' && /^original:|^caption:|^active:|^:::figure/i.test(lines[i - 1].trim())) {
           continue;
         }
         let j = i + 1;
         while (j < lines.length && !lines[j].trim().startsWith('```')) j++;
         const rawSvg = lines.slice(i + 1, j).join('\n').trim();
-        const label = extractSvgLabel(rawSvg).trim().toLowerCase();
-        if (!wanted || label === wanted || wanted === 'illustration vectorielle') {
-          const prev: ParsedFigureBlock = {
-            active: 'svg',
-            caption: target.caption || extractSvgLabel(rawSvg) || 'Illustration vectorielle',
-            svg: sanitizeSvg(rawSvg) || undefined,
-          };
-          const next = serializeFigureBlock(updater(prev));
-          const out = [...lines.slice(0, i), next, ...lines.slice(Math.min(j + 1, lines.length))];
-          return { md: out.join('\n'), updated: true };
-        }
+        candidates.push({ start: i, end: j, rawSvg, labelNorm: norm(extractSvgLabel(rawSvg)) });
         i = j;
       }
+    }
+    const picked =
+      candidates.find((c) => !wanted || c.labelNorm === wanted || wanted === 'illustration vectorielle') ??
+      candidates.find((c) => wanted && c.labelNorm && (c.labelNorm.includes(wanted) || wanted.includes(c.labelNorm))) ??
+      (candidates.length === 1 ? candidates[0] : undefined);
+    if (picked) {
+      const prev: ParsedFigureBlock = {
+        active: 'svg',
+        caption: target.caption || extractSvgLabel(picked.rawSvg) || 'Illustration vectorielle',
+        svg: sanitizeSvg(picked.rawSvg) || undefined,
+      };
+      const next = serializeFigureBlock(updater(prev));
+      const out = [...lines.slice(0, picked.start), next, ...lines.slice(Math.min(picked.end + 1, lines.length))];
+      return { md: out.join('\n'), updated: true };
     }
   }
 

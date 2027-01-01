@@ -232,9 +232,20 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'targetKind', 'targetKey', 'clientDeletedAt', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['ownerId', 'targetKind', 'targetKey', 'clientDeletedAt', 'createdAt', 'updatedAt']) &&
         data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
-        data.targetKind is string && data.targetKind in ['item', 'draft'] &&
+        data.targetKind is string && data.targetKind in ['item', 'draft', 'deck'] &&
         data.targetKey is string && data.targetKey.size() >= 1 && data.targetKey.size() <= 240 &&
         data.clientDeletedAt is number && data.clientDeletedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFlashcardDeck(data, userId) {
+      return data.keys().hasAll(['ownerId', 'deckId', 'content', 'clientUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'deckId', 'content', 'clientUpdatedAt', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId) &&
+        data.deckId is string && data.deckId.size() >= 1 && data.deckId.size() <= 128 &&
+        data.content is string && data.content.size() <= 850000 &&
+        data.clientUpdatedAt is number && data.clientUpdatedAt >= 0 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -283,6 +294,29 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['clientDeletedAt', 'updatedAt']);
       allow delete: if isValidId(userId) && isValidId(tombId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Paquets de flashcards synchronisés (/users/{userId}/decks/{deckId})
+    match /users/{userId}/decks/{deckId} {
+      allow get: if isValidId(userId) && isValidId(deckId) && isOwner(userId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(deckId) &&
+        isValidFlashcardDeck(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(deckId) &&
+        isValidFlashcardDeck(incoming(), userId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().deckId == existing().deckId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['content', 'clientUpdatedAt', 'updatedAt']);
+      allow delete: if isValidId(userId) && isValidId(deckId) && isOwner(userId) && existing().ownerId == request.auth.uid;
     }
 
     function isValidSharedBundle(data) {

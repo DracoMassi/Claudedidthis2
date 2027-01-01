@@ -12,10 +12,12 @@ import { syncNiveauFromFiliere } from '../lib/classification';
 import AbbreviationBanner from './AbbreviationBanner';
 import AnnotationPdfBar from './AnnotationPdfBar';
 import CacheDiagnosticPanel from './CacheDiagnosticPanel';
+import { RequestBudget } from '../lib/gemini/budget';
 import { AVAILABLE_GEMINI_MODELS, GEMINI_TASK_LIST } from '../lib/gemini/router';
-import { Notice, Section } from './kit';
+import { Notice, Quota, Section } from './kit';
 import ModelSwitch from './ModelSwitch';
 import SlidingGroup from './SlidingGroup';
+import { AttemptLog } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import type { AccountState } from './useAccount';
 import { inspectDriveBackup, restoreBackupFromDrive, syncBackupToDrive } from '../lib/drive/sync';
@@ -345,6 +347,15 @@ export default function Settings({ db: propDb, account }: { db?: Db | null; acco
             {text('modelSecours', 'Modèle de secours (optionnel)')}
           </div>
           <ModelSwitch />
+          <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            <Quota used={(() => {
+              const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
+              return `${u.day}/${u.limit}`;
+            })()} />
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <AttemptLog refreshKey={`${s.model}|${s.modelSecours}|${s.geminiRoutingMode}`} />
+          </div>
           <details className="settings-fold-inner" style={{ marginTop: 12 }} open={group === 'modele'}>
             <summary className="settings-fold-title">Personnaliser le modèle par tâche</summary>
             <div className="settings-router-list" style={{ marginTop: 10 }}>

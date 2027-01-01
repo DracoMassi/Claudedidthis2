@@ -4,6 +4,24 @@
  */
 export const MAX_FICHE_TITRE_CHARS = 38;
 
+const TITLE_FORMULA_PATTERNS: [RegExp, string][] = [
+  [/\$/, 'délimiteur $'],
+  [/\\\(|\\\)|\\\[|\\\]/, 'délimiteur mathématique'],
+  [/\\[a-zA-Z]{2,}/, 'commande LaTeX'],
+  [/\^\{?[\w+\-]+\}?/, 'exposant (^)'],
+  [/_\{?[\w+\-]+\}?/, 'indice (_)'],
+];
+
+/** Détecte si un titre principal contient une formule mathématique ou du LaTeX brut. */
+export function titleHasFormula(titre: string): string | null {
+  const clean = titre.trim();
+  if (!clean) return null;
+  for (const [re, label] of TITLE_FORMULA_PATTERNS) {
+    if (re.test(clean)) return label;
+  }
+  return null;
+}
+
 const MIN_TITLE_SCALE = 0.42;
 const SAFETY_RATIO = 0.985;
 

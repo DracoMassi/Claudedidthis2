@@ -168,7 +168,12 @@ export async function captureSourcePageForGemini(
     const doc = await loadingTask.promise;
     try {
       const pdfPage = await doc.getPage(pageNumber - lot.fromPage + 1);
-      const viewport = pdfPage.getViewport({ scale: 1.4 });
+      const isMobile = typeof window !== 'undefined' && window.innerWidth <= 640;
+      const baseVp = pdfPage.getViewport({ scale: 1 });
+      const targetScale = isMobile ? 1.0 : 1.35;
+      const maxDim = isMobile ? 1080 : 1440;
+      const capScale = Math.min(targetScale, maxDim / Math.max(1, baseVp.width, baseVp.height));
+      const viewport = pdfPage.getViewport({ scale: Math.max(0.5, capScale) });
       const c = document.createElement('canvas');
       c.width = Math.round(viewport.width);
       c.height = Math.round(viewport.height);
@@ -177,7 +182,7 @@ export async function captureSourcePageForGemini(
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, c.width, c.height);
       await pdfPage.render({ canvas: c, canvasContext: ctx, viewport }).promise;
-      const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', 0.84));
+      const blob = await new Promise<Blob | null>((resolve) => c.toBlob(resolve, 'image/jpeg', isMobile ? 0.78 : 0.84));
       if (!blob) return undefined;
       return { mime: 'image/jpeg', data: new Uint8Array(await blob.arrayBuffer()) };
     } finally {

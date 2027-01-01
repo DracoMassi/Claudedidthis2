@@ -4839,9 +4839,42 @@ button:hover > .menu-caret {
 
 /* ───────── Espacements affinés & barre sticky Mode lecture / Modifier ───────── */
 .lib-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   gap: 10px;
-  margin-bottom: 16px;
-  padding-bottom: 14px;
+  margin: 0 -8px 16px;
+  padding: 10px 8px 12px;
+  background: var(--ui-glass-strong);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--ui-line-subtle);
+}
+
+@media (max-width: 640px) {
+  .lib-bar {
+    top: env(safe-area-inset-top, 0px);
+    margin: 0 -12px 12px;
+    padding: 8px 12px 10px;
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+  }
+  .lib-sticky-acts {
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+  }
+  .app .card,
+  .app .libcard {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .libgrid > li {
+    content-visibility: auto;
+    contain-intrinsic-size: 0 112px;
+    animation: none !important;
+  }
 }
 
 .lib-workspace.has-sel .lib-reader-pane {
@@ -4901,13 +4934,18 @@ button:hover > .menu-caret {
 
 /* Quand le lecteur est sur une page qui défile (tablette portrait / mobile) */
 @media (max-width: 959px) {
+  .lib-bar.has-sel {
+    position: static;
+  }
   .lib-workspace.has-sel .lib-reader-pane {
     padding: 14px 16px 48px;
   }
   .lib-sticky-acts {
     top: env(safe-area-inset-top, 0px);
     margin: 0 -16px 10px;
-    padding: 9px 16px;
+    padding: 8px 12px;
+    flex-wrap: nowrap;
+    gap: 6px;
   }
 }
 
@@ -5129,4 +5167,19 @@ button:hover > .menu-caret {
 
 .md-figure-btn.md-figure-banana-btn svg {
   display: block;
+}
+
+@media (max-width: 640px) {
+  .md-figure-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    touch-action: manipulation;
+  }
+  .md-figure-btn.md-figure-banana-btn {
+    width: 38px;
+    min-width: 38px;
+    height: 36px;
+    min-height: 36px;
+    touch-action: manipulation;
+  }
 }

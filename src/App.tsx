@@ -31,7 +31,6 @@ import { useCorpus, useDb } from './ui/hooks';
 import {
   BookOpenText,
   Books,
-  CaretRight,
   GearSix,
   MagnifyingGlass,
   PenNib,
@@ -39,20 +38,10 @@ import {
   Stack,
 } from './ui/icons';
 import { Notice, PageHead } from './ui/kit';
-import { useSlidingIndicator } from './ui/useSlidingIndicator';
 import { getSettings } from './lib/storage/settings';
 
 export const ENTREES = ['Générer', 'Flashcards', 'Bibliothèque', 'Khôlles & TD', 'Cours', 'Réglages'] as const;
 export type Entree = (typeof ENTREES)[number];
-
-const LEAD: Record<Entree, string> = {
-  Générer: 'Crée et vérifie une fiche à partir de ton sujet.',
-  Flashcards: 'Révise tes cartes Recto / Verso et exporte vers Anki.',
-  Bibliothèque: 'Tes fiches et cours, prêts à lire ou exporter.',
-  'Khôlles & TD': 'Programmes de khôlle, TD et fusions de cours.',
-  Cours: 'Transforme un PDF ou des photos en cours structuré.',
-  Réglages: 'Compte Google, clé Gemini et préférences.',
-};
 
 const MOBILE_TABS: { id: Entree; label: string; Icon: typeof PenNib }[] = [
   { id: 'Générer', label: 'Générer', Icon: PenNib },
@@ -73,9 +62,6 @@ export default function App() {
   const [hoveredEntree, setHoveredEntree] = useState<Entree | null>(null);
   const [navScrolled, setNavScrolled] = useState(false);
   const [navExpanded, setNavExpanded] = useState(false);
-  const [dockExpanded, setDockExpanded] = useState(false);
-  const [dockHovered, setDockHovered] = useState<Entree | null>(null);
-  const dockCollapseTimerRef = useRef<number | null>(null);
   const [tabDir, setTabDir] = useState<'next' | 'prev' | 'none'>('none');
   const [visited, setVisited] = useState<Entree[]>(['Générer']);
   const [visitSeq, setVisitSeq] = useState<Record<Entree, number>>({
@@ -233,14 +219,6 @@ export default function App() {
     const syncThreshold = () => {
       const crossed = (window.scrollY || 0) > 56;
       setNavScrolled((prev) => (prev === crossed ? prev : crossed));
-      if (!crossed) {
-        if (dockCollapseTimerRef.current !== null) {
-          window.clearTimeout(dockCollapseTimerRef.current);
-          dockCollapseTimerRef.current = null;
-        }
-        setDockExpanded(false);
-        setDockHovered(null);
-      }
     };
     const onScroll = () => {
       syncThreshold();
@@ -255,7 +233,6 @@ export default function App() {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
       if (rafId !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
-      if (dockCollapseTimerRef.current !== null) window.clearTimeout(dockCollapseTimerRef.current);
     };
   }, []);
 
@@ -318,13 +295,7 @@ export default function App() {
   });
 
   const navCompact = navScrolled && !navExpanded;
-  const dockTrackRef = useRef<HTMLDivElement>(null);
-  const dockBtnRefs = useRef<Partial<Record<Entree, HTMLButtonElement | null>>>({});
   const activeInNav = navEntrees.includes(entree);
-  const dockTarget = dockExpanded
-    ? (dockHovered && navEntrees.includes(dockHovered) ? dockHovered : (activeInNav ? entree : null))
-    : (activeInNav ? entree : null);
-  const { pill: dockPill } = useSlidingIndicator(dockTrackRef, dockBtnRefs, dockTarget, [entree, navScrolled, nbDrafts, nbImports, liveTabs.size, navOrderKey, layout.dockSide]);
 
   const pillTarget: Entree | null = navCompact
     ? (activeInNav ? entree : null)
@@ -536,115 +507,9 @@ export default function App() {
           {primaryNav}
         </div>
       )}
-      <nav
-        data-ui="nav-dock"
-        className="nav-dock nav-island"
-        data-active={navScrolled ? '1' : '0'}
-        data-expanded={dockExpanded ? '1' : '0'}
-        data-measured={dockPill.ready ? '1' : '0'}
-        aria-label="Navigation rapide"
-        aria-hidden={!navScrolled}
-        onMouseEnter={() => {
-          if (dockCollapseTimerRef.current !== null) {
-            window.clearTimeout(dockCollapseTimerRef.current);
-            dockCollapseTimerRef.current = null;
-          }
-          setDockExpanded(true);
-        }}
-        onMouseLeave={() => {
-          setDockHovered(null);
-          if (dockCollapseTimerRef.current !== null) window.clearTimeout(dockCollapseTimerRef.current);
-          dockCollapseTimerRef.current = window.setTimeout(() => {
-            dockCollapseTimerRef.current = null;
-            setDockExpanded(false);
-          }, 90);
-        }}
-        onPointerLeave={() => {
-          setDockHovered(null);
-          if (dockCollapseTimerRef.current !== null) window.clearTimeout(dockCollapseTimerRef.current);
-          dockCollapseTimerRef.current = window.setTimeout(() => {
-            dockCollapseTimerRef.current = null;
-            setDockExpanded(false);
-          }, 90);
-        }}
-        onFocus={() => {
-          if (dockCollapseTimerRef.current !== null) {
-            window.clearTimeout(dockCollapseTimerRef.current);
-            dockCollapseTimerRef.current = null;
-          }
-          setDockExpanded(true);
-        }}
-        onBlur={(ev) => {
-          if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) {
-            setDockHovered(null);
-            if (dockCollapseTimerRef.current !== null) {
-              window.clearTimeout(dockCollapseTimerRef.current);
-              dockCollapseTimerRef.current = null;
-            }
-            setDockExpanded(false);
-          }
-        }}
-      >
-        <div
-          className="nav-dock-summary"
-          aria-hidden="true"
-          onClick={() => setDockExpanded(true)}
-        >
-          <span className="nav-dock-cue">
-            <CaretRight weight="fill" size={11} />
-          </span>
-          <span className="nav-dock-active-pill">
-            {entree}
-            {liveTabs.has(entree) && <span className="live" />}
-          </span>
-        </div>
-        <div ref={dockTrackRef} className="nav-dock-track">
-          <span
-            className="nav-dock-indicator"
-            data-animate={dockPill.animate ? '1' : '0'}
-            aria-hidden="true"
-            style={dockPill.ready ? {
-              transform: `translate3d(${dockPill.x}px, ${dockPill.y}px, 0)`,
-              width: `${dockPill.w}px`,
-              height: `${dockPill.h}px`,
-            } : undefined}
-          />
-          {navEntrees.map((e) => (
-            <button
-              key={e}
-              ref={(el) => { dockBtnRefs.current[e] = el; }}
-              type="button"
-              aria-current={e === entree ? 'page' : undefined}
-              data-pill={e === dockTarget ? '1' : '0'}
-              tabIndex={navScrolled && (dockExpanded || e === entree) ? 0 : -1}
-              onMouseEnter={() => setDockHovered(e)}
-              onFocus={() => { setDockExpanded(true); setDockHovered(e); }}
-              onBlur={() => setDockHovered((prev) => (prev === e ? null : prev))}
-              onClick={() => {
-                if (!dockExpanded) {
-                  setDockExpanded(true);
-                  return;
-                }
-                if (e === entree) {
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                } else {
-                  openTab(e);
-                }
-                setDockExpanded(false);
-                setDockHovered(null);
-              }}
-            >
-              {e}
-              {liveTabs.has(e) && <span className="live" role="img" aria-label="tâche en cours" />}
-              {e === 'Générer' && nbDrafts > 0 && <span className="dot" aria-label={`${nbDrafts} brouillon${nbDrafts > 1 ? 's' : ''}`}>{nbDrafts}</span>}
-              {e === 'Cours' && nbImports > 0 && <span className="dot" aria-label={`${nbImports} import${nbImports > 1 ? 's' : ''} en attente`}>{nbImports}</span>}
-            </button>
-          ))}
-        </div>
-      </nav>
       <JobBar entree={entree} onGo={openTab} />
       <main className="screen" data-dir={tabDir}>
-        <PageHead title={entree} lead={LEAD[entree]} dir={tabDir} />
+        <PageHead title={entree} dir={tabDir} />
         {showOnboarding && (
           <OnboardingCard
             hasGemini={hasGemini}

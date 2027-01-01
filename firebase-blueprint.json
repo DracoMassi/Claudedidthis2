@@ -76,13 +76,27 @@
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "targetKind": { "type": "string", "enum": ["item", "draft"] },
+        "targetKind": { "type": "string", "enum": ["item", "draft", "deck"] },
         "targetKey": { "type": "string", "minLength": 1, "maxLength": 240 },
         "clientDeletedAt": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "targetKind", "targetKey", "clientDeletedAt", "createdAt", "updatedAt"]
+    },
+    "FlashcardDeck": {
+      "title": "FlashcardDeck",
+      "description": "Paquet de flashcards et progression de révision espacée (SM-2) synchronisés par compte Google.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deckId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "content": { "type": "string", "maxLength": 850000 },
+        "clientUpdatedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deckId", "content", "clientUpdatedAt", "createdAt", "updatedAt"]
     },
     "SharedBundle": {
       "title": "SharedBundle",
@@ -122,6 +136,10 @@
     "/users/{userId}/tombstones/{tombId}": {
       "schema": { "$ref": "#/entities/SyncTombstone" },
       "description": "Tombstones de suppression pour éviter qu'un élément supprimé ne revienne depuis un autre appareil."
+    },
+    "/users/{userId}/decks/{deckId}": {
+      "schema": { "$ref": "#/entities/FlashcardDeck" },
+      "description": "Paquets de flashcards et état SM-2 synchronisés entre appareils (un document par paquet)."
     },
     "/shared_bundles/{shareId}": {
       "schema": { "$ref": "#/entities/SharedBundle" },

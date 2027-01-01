@@ -1,6 +1,6 @@
 import { extractJson } from '../gemini/json';
 import type { GeminiFilePart, Msg } from '../gemini/client';
-import { MAX_FICHE_TITRE_CHARS } from '../render/titleFit';
+import { MAX_FICHE_TITRE_CHARS, titleHasFormula } from '../render/titleFit';
 import type { Brief, Fiche, Problem } from '../types';
 
 export type OverflowDetail = { page: number; extraPx: number; blocks: number };
@@ -41,12 +41,21 @@ export async function generateFiche(
     if (problems.length === 0) problems.push(...deps.validate(data));
     if (problems.length === 0) {
       const f = data as Fiche;
-      const titreLen = (f.meta?.titre ?? '').trim().length;
+      const titreText = (f.meta?.titre ?? '').trim();
+      const titreLen = titreText.length;
       if (titreLen > MAX_FICHE_TITRE_CHARS) {
         problems.push({
           code: 'schema',
           path: '/meta/titre',
           message: `titre trop long (${titreLen} caractères) : raccourcis-le à ${MAX_FICHE_TITRE_CHARS} caractères maximum pour qu’il tienne sur une seule ligne`,
+        });
+      }
+      const formulaReason = titleHasFormula(titreText);
+      if (formulaReason) {
+        problems.push({
+          code: 'lint',
+          path: '/meta/titre',
+          message: `titre avec formule interdit (${formulaReason}) : écris un titre en français pur sans symbole mathématique ni LaTeX`,
         });
       }
       problems.push(...deps.lint(f));

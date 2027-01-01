@@ -6,6 +6,7 @@ export type ActionsMenuSection = {
   id: string;
   title: string;
   subtitle?: string;
+  mobileOnly?: boolean;
   render: (close: () => void) => ReactNode;
 };
 
@@ -55,7 +56,7 @@ export default function ActionsMenu({
   const isMobile = useIsMobileSheet();
   const open = phase === 'open';
   const cleanLabel = label.replace(/\s*[▾▸▼►]\s*$/, '');
-  const visibleSections = sections ?? [];
+  const visibleSections = (sections ?? []).filter((s) => !s.mobileOnly || isMobile);
   const useSubMenus = isMobile && visibleSections.length >= 2;
   const activeSection = useSubMenus && activeSectionId
     ? visibleSections.find((s) => s.id === activeSectionId) ?? null

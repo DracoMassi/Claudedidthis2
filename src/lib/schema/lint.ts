@@ -1,6 +1,7 @@
 import type { Fiche, Problem } from '../types';
 import { graphProblems, type Graphe } from '../graph/plot';
 import { sanitizeSvg } from '../render/sanitizeSvg';
+import { titleHasFormula } from '../render/titleFit';
 
 // Mêmes règles que INTERDITS dans orchestrate.py (aligned reste autorisé).
 const INTERDITS: [RegExp, string][] = [
@@ -30,6 +31,14 @@ function* textes(o: unknown, path = ''): Generator<[string, string]> {
 
 export function lintLatex(fiche: Fiche): Problem[] {
   const out: Problem[] = [];
+  const formulaInTitle = titleHasFormula(fiche.meta?.titre ?? '');
+  if (formulaInTitle) {
+    out.push({
+      code: 'lint',
+      path: '/meta/titre',
+      message: `Titre avec formule interdit (${formulaInTitle}) : utilise du français pur sans LaTeX dans le titre.`,
+    });
+  }
   for (const [path, t] of textes(fiche)) {
     for (const [re, label] of INTERDITS) {
       if (re.test(t)) out.push({ code: 'lint', message: `LaTeX interdit (${label}) dans : ${t.slice(0, 60)}…`, path });

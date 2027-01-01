@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   MATIERE_OPTIONS,
   NIVEAU_OPTIONS,
@@ -182,11 +182,15 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openDocPath, items]);
 
-  const searchIndex = useMemo(() => buildLibrarySearchIndex(items, corpusMap), [items, corpusMap]);
+  const deferredText = useDeferredValue(text);
+  const searchQuery = deferredText.trim();
+  const searchIndex = useMemo(
+    () => (searchQuery ? buildLibrarySearchIndex(items, corpusMap) : null),
+    [items, corpusMap, searchQuery],
+  );
 
   const { shown, searchSnippets } = useMemo((): { shown: LibraryItem[]; searchSnippets: Map<string, SnippetPart[]> } => {
-    const q = text.trim();
-    if (!q) {
+    if (!searchQuery || !searchIndex) {
       return {
         shown: filterAndSortLibraryItems(items, {
           matiere: matiere || undefined,
@@ -197,7 +201,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
         searchSnippets: new Map(),
       };
     }
-    const res = searchLibraryIndex(searchIndex, q);
+    const res = searchLibraryIndex(searchIndex, searchQuery);
     const filtered = res.items.filter((i) => {
       if (matiere && i.matiere !== matiere) return false;
       if (kindFilter && i.kind !== kindFilter) return false;
@@ -205,7 +209,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
       return true;
     });
     return { shown: filtered, searchSnippets: res.snippets };
-  }, [items, searchIndex, matiere, kindFilter, statutFilter, text, sortBy]);
+  }, [items, searchIndex, matiere, kindFilter, statutFilter, searchQuery, sortBy]);
   const matieres = useMemo(() => [...new Set(items.map((i) => i.matiere))], [items]);
   const hasFilters = !!(text.trim() || matiere || kindFilter || statutFilter);
 
@@ -888,7 +892,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
 
   return (
     <div>
-      <div className="lib-bar search" data-ui="lib-toolbar">
+      <div className={sel ? 'lib-bar search has-sel' : 'lib-bar search'} data-ui="lib-toolbar">
         <div className="lib-search-row">
           <div className="lib-search-wrap" data-ui="lib-search">
             <MagnifyingGlass weight="bold" size={16} aria-hidden="true" className="lib-search-ico" />
@@ -1364,14 +1368,14 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                 {(fiche || cours) && (
                   <button
                     type="button"
-                    className={cours ? 'btn ghost' : 'btn'}
+                    className={cours ? 'btn ghost lib-act-desktop-only' : 'btn lib-act-desktop-only'}
                     onClick={() => setPdfExportOpen(true)}
                   >
                     Exporter en PDF
                   </button>
                 )}
                 {(fiche || cours) && onStudy && (
-                  <button type="button" className="btn ghost" onClick={() => onStudy(sel.path)}>Khôlles &amp; TD</button>
+                  <button type="button" className="btn ghost lib-act-desktop-only" onClick={() => onStudy(sel.path)}>Khôlles &amp; TD</button>
                 )}
                 {(fiche || cours) && (
                   <ActionsMenu
@@ -1405,6 +1409,32 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                         : undefined
                     }
                     sections={[
+                      {
+                        id: 'mobile-quick',
+                        title: 'Actions rapides',
+                        subtitle: 'PDF, Khôlles & TD, suppression',
+                        mobileOnly: true,
+                        render: (close) => (
+                          <>
+                            <button type="button" role="menuitem" onClick={() => { close(); setPdfExportOpen(true); }}>
+                              Exporter en PDF
+                            </button>
+                            {onStudy && (
+                              <button type="button" role="menuitem" onClick={() => { close(); onStudy(sel.path); }}>
+                                Khôlles &amp; TD
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={deleteBusy}
+                              onClick={() => { close(); setConfirmDelete(true); }}
+                            >
+                              Supprimer
+                            </button>
+                          </>
+                        ),
+                      },
                       ...(cours
                         ? ([
                             {
@@ -1550,7 +1580,7 @@ export default function Library({ db, onEdit, onEditCours, onStudy, onRedo, onSe
                 )}
                 <button
                   type="button"
-                  className="btn ghost"
+                  className="btn ghost lib-act-desktop-only"
                   disabled={deleteBusy}
                   onClick={() => setConfirmDelete(true)}
                 >

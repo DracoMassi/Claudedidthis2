@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { getSettings } from '../lib/storage/settings';
 
 /** Met en majuscule la première lettre d'un titre tout en préservant le reste (sigles, noms propres). */
 export function capitalizeFirst(raw: string): string {
@@ -9,28 +8,23 @@ export function capitalizeFirst(raw: string): string {
 }
 
 /** En-tête d'écran sobre : titre discret et transition globale fluide (zéro vague lettre par lettre). */
-export function PageHead({ title, lead, dir = 'none' }: { title: string; lead?: string; dir?: 'next' | 'prev' | 'none' }) {
-  const showLead = getSettings().uiLayout.showPageLeads;
+export function PageHead({ title, dir = 'none' }: { title: string; lead?: string; dir?: 'next' | 'prev' | 'none' }) {
   return (
     <header className="pagehead" data-ui="page-head">
       <h1 className="titre sober-title" key={title} data-dir={dir}>
         {title}
       </h1>
-      {lead && showLead && <p className="lead">{lead}</p>}
     </header>
   );
 }
 
-/** Groupe de champs : un titre court, une aide optionnelle, puis le contenu. */
-export function Section({ title, hint, children }: { title?: string; hint?: string; children: ReactNode }) {
-  const showHint = getSettings().uiLayout.showSectionHints;
-  const showHead = Boolean(title || (hint && showHint));
+/** Groupe de champs : un titre court, puis le contenu. */
+export function Section({ title, children }: { title?: string; hint?: string; children: ReactNode }) {
   return (
     <section className="group" data-ui="section">
-      {showHead && (
+      {title && (
         <div className="group-head">
-          {title && <h2>{title}</h2>}
-          {hint && showHint && <p>{hint}</p>}
+          <h2>{title}</h2>
         </div>
       )}
       {children}

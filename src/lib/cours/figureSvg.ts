@@ -1071,8 +1071,11 @@ export function renderCodeFigure(langRaw: string, rawCode: string, ctx?: FigureR
   const code = rawCode.trim();
   if (!code) return null;
 
-  if (lang === 'svg') {
-    const clean = sanitizeSvg(code);
+  if (lang === 'svg' || (!lang && /<\/svg>\s*$/i.test(code) && /<(?:line|rect|circle|ellipse|path|polygon|polyline|g|text)\b/i.test(code))) {
+    const normalized = /^<svg\b/i.test(code)
+      ? code
+      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260">${code.replace(/<\/svg>\s*$/i, '')}</svg>`;
+    const clean = sanitizeSvg(normalized);
     if (!clean) return null;
     const caption = extractSvgLabel(clean) || 'Illustration vectorielle';
     return buildFigureEl(clean, caption, {

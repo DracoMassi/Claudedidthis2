@@ -67,8 +67,9 @@ export function useImportPipeline({
   const [rows, setRows] = useState<CoursQueueRow[]>([]);
   const [used, setUsed] = useState('');
   const [remainingDayQuota, setRemainingDayQuota] = useState<number | undefined>(undefined);
+  const isMobileViewport = () => typeof window !== 'undefined' && window.innerWidth <= 640;
   const [autoAuditFinal, setAutoAuditFinal] = useState(true);
-  const [mergeMultiPdfs, setMergeMultiPdfs] = useState(true);
+  const [mergeMultiPdfs, setMergeMultiPdfs] = useState(() => !isMobileViewport());
   const [presortBlankPages, setPresortBlankPages] = useState(true);
   const [appendBusy, setAppendBusy] = useState(false);
   const [queuedIds, setQueuedIds] = useState<string[]>(() => getQueuedCoursIds());
@@ -146,17 +147,19 @@ export function useImportPipeline({
         const existingMaxPage = lots.reduce((m, l) => Math.max(m, l.toPage), 0);
         const rawLots: Lot[] = [];
 
+        const mobileLotPages = isMobileViewport() ? Math.min(s.lotPages, 2) : s.lotPages;
+        const mobileMaxBytes = isMobileViewport() ? 4 * 1024 * 1024 : 8 * 1024 * 1024;
         if (pdfs.length > 1) {
           const buffers: ArrayBuffer[] = [];
           for (const f of pdfs) buffers.push(await f.arrayBuffer());
           const { data: merged } = await maybePresortPdfBuffer(await mergePdfs(buffers), presortBlankPages);
           buffers.length = 0;
-          const split = await splitPdf(merged, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
+          const split = await splitPdf(merged, mobileLotPages, { maxLotBytes: mobileMaxBytes });
           rawLots.push(...split);
         } else {
           for (const f of pdfs) {
             const { data: buf } = await maybePresortPdfBuffer(await f.arrayBuffer(), presortBlankPages);
-            const split = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
+            const split = await splitPdf(buf, mobileLotPages, { maxLotBytes: mobileMaxBytes });
             rawLots.push(...split);
           }
         }
@@ -259,13 +262,16 @@ export function useImportPipeline({
       const pdfs = arr.filter((x) => x.type === 'application/pdf' || x.name.toLowerCase().endsWith('.pdf'));
       const presortNotes: string[] = [];
 
+      const effectiveLotPages = isMobileViewport() ? Math.min(s.lotPages, 2) : s.lotPages;
+      const effectiveMaxBytes = isMobileViewport() ? 4 * 1024 * 1024 : 8 * 1024 * 1024;
+
       if (pdfs.length > 1 && mergeMultiPdfs) {
         const buffers: ArrayBuffer[] = [];
         for (const f of pdfs) buffers.push(await f.arrayBuffer());
         const { data: merged, notes } = await maybePresortPdfBuffer(await mergePdfs(buffers), presortBlankPages);
         presortNotes.push(...notes);
         buffers.length = 0;
-        const l = await splitPdf(merged, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
+        const l = await splitPdf(merged, effectiveLotPages, { maxLotBytes: effectiveMaxBytes });
         const totalPages = l[l.length - 1]?.toPage ?? 0;
         const firstStem = pdfs[0].name.replace(/\.pdf$/i, '');
         const id = `${slugify(firstStem)}-multi-${Date.now().toString(36)}`;
@@ -282,7 +288,7 @@ export function useImportPipeline({
         for (const f of pdfs) {
           const { data: buf, notes } = await maybePresortPdfBuffer(await f.arrayBuffer(), presortBlankPages);
           presortNotes.push(...notes);
-          const l = await splitPdf(buf, s.lotPages, { maxLotBytes: 8 * 1024 * 1024 });
+          const l = await splitPdf(buf, effectiveLotPages, { maxLotBytes: effectiveMaxBytes });
           const id = `${slugify(f.name.replace(/\.pdf$/i, ''))}-${Date.now().toString(36)}`;
           await q.enqueue(id, l);
           await db.put(`import-meta:${id}`, {

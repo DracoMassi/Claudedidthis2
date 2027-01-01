@@ -206,12 +206,13 @@ function getEffectivePaintValue(el: Element, prop: 'fill' | 'stroke'): string | 
   return attr !== null ? attr.trim() : null;
 }
 
-function classifyFillTone(rgb: Rgb): FillTone | null {
+function classifyFillTone(rgb: Rgb, isTextNode = false): FillTone | null {
   if (rgb.a < 0.08) return null;
   const lum = relativeLuminance(rgb);
   const { chroma, hue } = rgbChromaAndHue(rgb);
 
-  if (chroma < 0.09 && lum > 0.84) return 'paper';
+  if (!isTextNode && chroma < 0.12 && lum > 0.58) return 'paper';
+  if (isTextNode && chroma < 0.09 && lum > 0.84) return 'paper';
   if (chroma < 0.2 && lum < 0.075) return 'ink';
   if (chroma < 0.2 && lum >= 0.075 && lum < 0.5) return 'muted';
   if (chroma >= 0.2 && lum < 0.36) return `tone-${classifyHue(hue)}`;
@@ -254,6 +255,7 @@ export function annotateSvgDarkTone(container: ParentNode): void {
       const tag = el.localName.toLowerCase();
       if (SKIP_SUBTREE_TAGS.has(tag)) return;
 
+      const isTextNode = tag === 'text' || tag === 'tspan';
       const rawFill = getEffectivePaintValue(el, 'fill');
       let hasExplicitFillHere = false;
 
@@ -261,7 +263,7 @@ export function annotateSvgDarkTone(container: ParentNode): void {
         hasExplicitFillHere = true;
         const rgb = parseSvgColor(rawFill);
         if (rgb) {
-          const tone = classifyFillTone(rgb);
+          const tone = classifyFillTone(rgb, isTextNode);
           if (tone) el.setAttribute('data-seq-fill', tone);
         }
       } else if (!hasAncestorFill && DEFAULT_BLACK_FILL_TAGS.has(tag)) {
@@ -269,7 +271,6 @@ export function annotateSvgDarkTone(container: ParentNode): void {
         el.setAttribute('data-seq-fill', 'ink');
       }
 
-      const isTextNode = tag === 'text' || tag === 'tspan';
       const rawStroke = getEffectivePaintValue(el, 'stroke');
       if (rawStroke !== null && !isTextNode) {
         const rgb = parseSvgColor(rawStroke);

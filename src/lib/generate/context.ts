@@ -251,7 +251,7 @@ RÈGLES
 - LaTeX entre $...$ ou $$...$$ dans les textes. Dans le JSON, échappe chaque backslash : "\\\\frac{a}{b}".
 - formule.latex : LaTeX BRUT, jamais de $ autour. N'ajoute PAS de champ "legende" sur les blocs "formule" (utilise "grandeurs" pour les variables/unités et réserve "legende" aux blocs "graphe", "figure" et "tableau").
 - Utilise les macros de la charte (\\R, \\dd, \\e, \\i, \\abs{}, \\inte{a}{b}, \\card…). Pas de \\usepackage, pas de TikZ, pas de \\textbf dans les formules ; équations multilignes en aligned uniquement.
-- Titre principal (meta.titre) : concis et percutant, ${MAX_FICHE_TITRE_CHARS} caractères MAXIMUM (doit tenir sur UNE seule ligne centrée en grand format, sans sous-titre collé avec « : »).
+- Titre principal (meta.titre) : concis et percutant, ${MAX_FICHE_TITRE_CHARS} caractères MAXIMUM, en français pur SANS formule mathématique ni LaTeX (aucun $, \\frac, \\vec, ^, _) (doit tenir sur UNE seule ligne centrée en grand format, sans sous-titre collé avec « : »).
 - schema_version = "1.1" (ou "1.2" si la fiche contient un bloc graphe) ; meta.statut = "a_verifier" ; meta.format = "${format}".
 - Blocs disponibles : "definition", "theoreme" (lois, principes, théorèmes), "demonstration", "methode" (étapes à suivre, protocole), "formule" (latex, grandeurs?:[{symbole, nom, unite?}]), "formulaire" (titre, lignes:[{label, latex}]), "comparaison" (titre, colonnes:[{titre, points}]), "tableau" (titre, entetes, lignes, legende?), "proprietes", "exemple", "question_cours" (question, reponse), "contre_exemple" (propriete, exemple), "algorithme" (titre, code, complexite?), "graphe", "figure".${graphRules(i.brief.schemas)}${compareRules}
 ${densityRule}${partRule}

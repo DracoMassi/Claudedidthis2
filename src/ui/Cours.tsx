@@ -51,15 +51,14 @@ import { Camera, FolderOpen } from './icons';
 import RadialMatiereSelector from './RadialMatiereSelector';
 import SegmentedField from './SegmentedField';
 import { useCorpus } from './hooks';
-import { Empty, Notice, Quota, Section, capitalizeFirst } from './kit';
+import { Empty, Notice, Section, capitalizeFirst } from './kit';
 import LiveProgress from './LiveProgress';
 import { messageFor } from './messages';
-import ModelSwitch from './ModelSwitch';
 import SlidingGroup from './SlidingGroup';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
 import ShareBundleModal from './ShareBundleModal';
 import { cancelAuto, resumeNow } from './runCours';
-import { AttemptLog, SegmentBar, StatusBadge, describeLot } from './status';
+import { SegmentBar, StatusBadge, describeLot } from './status';
 import { useDriveAuth } from './useDriveAuth';
 import { useJob } from './useJobs';
 import {
@@ -117,6 +116,9 @@ export default function Cours({
   const preview = useRef<HTMLDivElement>(null);
   const modalPreview = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const viewMdRef = useRef<string>('');
+  viewMdRef.current = view?.md ?? '';
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const rawMdForPagesRef = useRef<string>('');
   const lastPreviewDocKeyRef = useRef<string>('');
   const skipNextPreviewDebounceRef = useRef<boolean>(false);
@@ -165,7 +167,6 @@ export default function Cours({
 
   const {
     rows,
-    used,
     setUsed,
     remainingDayQuota,
     autoAuditFinal,
@@ -636,31 +637,30 @@ export default function Cours({
           action.caption && action.caption !== action.desc ? `Légende : ${action.caption}.` : '',
           'Écris tous les éventuels libellés STRICTEMENT en français, bien espacés et lisibles.',
         ].filter(Boolean).join('\n');
+        const currentMd = viewMdRef.current || view.md;
         const img = await generateNanoBananaImage({
           key: s.geminiKey,
           prompt,
           sourceImage,
         });
-        setUndoMd(view.md);
-        let applied = false;
-        setView((prev) => {
-          if (!prev) return prev;
-          const next = updateFigureInMarkdown(
-            prev.md,
-            { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
-            (old) => ({
-              ...old,
-              active: 'original',
-              caption: old.caption || action.desc || action.caption,
-              original: img.dataUrl,
-            }),
-          );
-          applied = next.updated;
-          return next.updated ? { ...prev, md: next.md } : prev;
-        });
+        const next = updateFigureInMarkdown(
+          currentMd,
+          { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
+          (old) => ({
+            ...old,
+            active: 'original',
+            caption: old.caption || action.desc || action.caption,
+            original: img.dataUrl,
+          }),
+        );
+        if (next.updated) {
+          setUndoMd(currentMd);
+          viewMdRef.current = next.md;
+          setView((prev) => (prev ? { ...prev, md: next.md } : prev));
+        }
         setMsg(
-          applied
-            ? 'Illustration Nano Banana ajoutée (tu peux basculer avec le SVG si besoin).'
+          next.updated
+            ? 'Illustration Nano Banana ajoutée.'
             : 'Illustration générée, mais impossible de la placer automatiquement dans le cours.',
         );
       } catch (e) {
@@ -714,31 +714,25 @@ export default function Cours({
       const svg = result.svg;
       const u = budget.used();
       setUsed(`${u.day}/${u.limit}`);
-      setUndoMd(view.md);
-      let applied = false;
-      setView((prev) => {
-        if (!prev) return prev;
-        const next = updateFigureInMarkdown(
-          prev.md,
-          { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
-          (old) => ({
-            ...old,
-            active: 'svg',
-            caption: old.caption || action.desc || action.caption,
-            svg,
-          }),
-        );
-        applied = next.updated;
-        return next.updated ? { ...prev, md: next.md } : prev;
-      });
-      const detail = result.visualQaVerdict === 'corrected'
-        ? `vérifié et corrigé (${result.callsUsed} appels)`
-        : result.autoExpanded
-          ? `marges ajustées localement (${result.callsUsed} appel)`
-          : `${result.callsUsed} appel${result.callsUsed > 1 ? 's' : ''}`;
+      const currentMd = viewMdRef.current || view.md;
+      const next = updateFigureInMarkdown(
+        currentMd,
+        { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
+        (old) => ({
+          ...old,
+          active: 'svg',
+          caption: old.caption || action.desc || action.caption,
+          svg,
+        }),
+      );
+      if (next.updated) {
+        setUndoMd(currentMd);
+        viewMdRef.current = next.md;
+        setView((prev) => (prev ? { ...prev, md: next.md } : prev));
+      }
       setMsg(
-        applied
-          ? `Schéma SVG généré · ${detail}.${croppedBytes ? ' Extrait original réutilisé.' : ''}`
+        next.updated
+          ? `Schéma SVG mis à jour${croppedBytes ? ' (extrait original réutilisé)' : ''}.`
           : 'Schéma généré, mais l’emplacement n’a pas pu être remplacé automatiquement.',
       );
     } catch (e) {
@@ -1378,7 +1372,7 @@ export default function Cours({
     <div className="cours-shell">
       <AbbreviationBanner />
       <div className="card cours-import-card">
-        <Section title="Quel cours ?">
+        <Section>
           <RadialMatiereSelector
             compact
             value={meta.matiere}
@@ -1412,19 +1406,84 @@ export default function Cours({
             />
           </div>
         </Section>
-        <Section title="D’où vient-il ?" hint="PDF, photos ou fichiers texte sont découpés en lots, transcrits puis contrôlés.">
+        <Section title="Documents source">
           <div className="drop-row">
             <label className="drop">
               <FolderOpen weight="fill" size={22} aria-hidden="true" className="icon-neon-hover" />
-              <div><b>Choisir dans Fichiers</b><span>PDF, images, .md, .tex, .txt</span></div>
-              <input type="file" multiple accept="application/pdf,image/*,.md,.tex,.txt" onChange={(e) => void onFiles(e.target.files)} />
+              <div><b>Ajouter un fichier</b><span>PDF, TD/DS, images, .md, .tex, .txt</span></div>
+              <input
+                type="file"
+                multiple
+                accept="application/pdf,image/*,.md,.tex,.txt"
+                onChange={(e) => {
+                  const picked = e.target.files ? [...e.target.files] : [];
+                  if (picked.length) setPendingFiles((prev) => [...prev, ...picked]);
+                  e.target.value = '';
+                }}
+              />
             </label>
             <label className="drop">
               <Camera weight="fill" size={22} aria-hidden="true" className="icon-neon-hover" />
-              <div><b>Prendre une photo</b><span>Appareil photo de l’iPad / iPhone</span></div>
-              <input type="file" accept="image/*" capture="environment" onChange={(e) => void onFiles(e.target.files)} />
+              <div><b>Prendre une photo</b><span>iPhone / iPad</span></div>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={(e) => {
+                  const picked = e.target.files ? [...e.target.files] : [];
+                  if (picked.length) setPendingFiles((prev) => [...prev, ...picked]);
+                  e.target.value = '';
+                }}
+              />
             </label>
           </div>
+          {pendingFiles.length > 0 && (
+            <div className="card" style={{ margin: '10px 0 12px', padding: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                <b>{pendingFiles.length} document{pendingFiles.length > 1 ? 's' : ''} prêt{pendingFiles.length > 1 ? 's' : ''} à envoyer</b>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5 }}
+                  onClick={() => setPendingFiles([])}
+                >
+                  Vider
+                </button>
+              </div>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 6 }}>
+                {pendingFiles.map((f, idx) => (
+                  <li key={`${f.name}-${f.size}-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13.5 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {f.name} <small className="muted">({Math.max(1, Math.round(f.size / 1024))} Ko)</small>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      style={{ minHeight: 28, padding: '0 8px', fontSize: 12 }}
+                      aria-label={`Retirer ${f.name}`}
+                      onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="toolbar" style={{ marginTop: 10, marginBottom: 0 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => {
+                    const batch = [...pendingFiles];
+                    setPendingFiles([]);
+                    void onFiles(batch);
+                  }}
+                >
+                  {busy ? 'Préparation…' : `Envoyer ${pendingFiles.length > 1 ? `les ${pendingFiles.length} documents` : 'le document'}`}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="toolbar" style={{ marginBottom: 12 }}>
             <button type="button" className="btn ghost" onClick={() => setShowScanner(true)}>
               Scanner (iPhone / iPad)
@@ -1436,7 +1495,9 @@ export default function Cours({
           {showScanner && (
             <DocumentScanner
               title="Scanner un cours (iPhone / iPad)"
-              onCompleteFiles={async (files) => { await onFiles(files); }}
+              onCompleteFiles={async (files) => {
+                setPendingFiles((prev) => [...prev, ...files]);
+              }}
               onCompleteText={(txt) => setPasted((prev) => (prev ? `${prev}\n\n${txt}` : txt))}
               onClose={() => setShowScanner(false)}
             />
@@ -1444,7 +1505,9 @@ export default function Cours({
           {showDrive && (
             <DrivePickerPanel
               drive={drive}
-              onImport={async (imported) => { await onFiles(imported); }}
+              onImport={async (imported) => {
+                setPendingFiles((prev) => [...prev, ...imported]);
+              }}
               onClose={() => setShowDrive(false)}
             />
           )}
@@ -1460,9 +1523,6 @@ export default function Cours({
               setIllisibleCursor(0);
               setRightPane('rendu');
             }}>Utiliser ce texte</button>
-            <span className="sp" />
-            <ModelSwitch compact />
-            <Quota used={used} />
           </div>
         </Section>
 
@@ -1472,12 +1532,7 @@ export default function Cours({
             checked={mergeMultiPdfs}
             onChange={(e) => setMergeMultiPdfs(e.target.checked)}
           />
-          <span>
-            <b>Fusionner plusieurs PDF en un seul cours</b>
-            <small className="muted" style={{ display: 'block' }}>
-              Si tu sélectionnes plusieurs PDF à la fois, leurs pages sont rassemblées à la suite (numérotation continue) dans un seul import.
-            </small>
-          </span>
+          <span><b>Fusionner plusieurs PDF en un seul cours</b></span>
         </label>
 
         <label className="check-row" style={{ marginTop: 12 }}>
@@ -1486,12 +1541,7 @@ export default function Cours({
             checked={presortBlankPages}
             onChange={(e) => setPresortBlankPages(e.target.checked)}
           />
-          <span>
-            <b>Écarter les pages blanches avant OCR</b>
-            <small className="muted" style={{ display: 'block' }}>
-              Analyse rapide locale (texte + miniature) pour éviter d’envoyer à l’IA des pages vierges ; les scans manuscrits sont toujours conservés.
-            </small>
-          </span>
+          <span><b>Écarter les pages blanches avant OCR</b></span>
         </label>
 
         <label className="check-row" style={{ marginTop: 12 }}>
@@ -1500,12 +1550,7 @@ export default function Cours({
             checked={autoAuditFinal}
             onChange={(e) => setAutoAuditFinal(e.target.checked)}
           />
-          <span>
-            <b>Auto-contrôle du rendu final par Gemini après le scan</b>
-            <small className="muted" style={{ display: 'block' }}>
-              Transmet automatiquement à l’IA une copie du rendu final avant affichage pour qu’elle corrige d’elle-même les formules, résidus et passages [illisible].
-            </small>
-          </span>
+          <span><b>Auto-contrôle du rendu final par Gemini</b></span>
         </label>
 
         <details className="adv">
@@ -1648,7 +1693,6 @@ export default function Cours({
         );
       })}
       </ul>
-      <AttemptLog refreshKey={`${msg}|${rows.length}|${job?.state}|${job?.step}`} />
       <ShareBundleModal
         open={shareImportOpen}
         mode="import"

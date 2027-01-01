@@ -6,6 +6,8 @@ import { setAbbreviationSyncHooks } from '../lib/cours/abbreviations';
 import {
   notifyCloudAbbreviationDeleted,
   notifyCloudAbbreviationUpsert,
+  notifyCloudDeckDeleted,
+  notifyCloudDeckSaved,
   notifyCloudDraftDeleted,
   notifyCloudDraftSaved,
   pullCloudAccount,
@@ -14,6 +16,7 @@ import {
   setActiveSyncUid,
   syncCloudCorpus,
 } from '../lib/firebase/sync';
+import { setDeckSyncHooks } from '../lib/flashcards/deck';
 import { setDraftSyncHooks, type Db } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 
@@ -117,12 +120,37 @@ export function useAccount(db: Db | null, onSynced?: () => void): AccountState {
       onUpsert: (entry) => notifyCloudAbbreviationUpsert(entry),
       onDelete: (abbr) => notifyCloudAbbreviationDeleted(abbr),
     });
+    const deckTimers = new Map<string, number>();
+    setDeckSyncHooks({
+      onSave: (deck) => {
+        const prev = deckTimers.get(deck.id);
+        if (prev !== undefined) window.clearTimeout(prev);
+        deckTimers.set(
+          deck.id,
+          window.setTimeout(() => {
+            deckTimers.delete(deck.id);
+            notifyCloudDeckSaved(deck);
+          }, DEBOUNCE_MS),
+        );
+      },
+      onDelete: (deckId) => {
+        const prev = deckTimers.get(deckId);
+        if (prev !== undefined) {
+          window.clearTimeout(prev);
+          deckTimers.delete(deckId);
+        }
+        notifyCloudDeckDeleted(deckId);
+      },
+    });
     return () => {
       unsub();
       setDraftSyncHooks({});
       setAbbreviationSyncHooks({});
+      setDeckSyncHooks({});
       for (const timer of draftTimers.values()) window.clearTimeout(timer);
       draftTimers.clear();
+      for (const timer of deckTimers.values()) window.clearTimeout(timer);
+      deckTimers.clear();
       if (pushTimerRef.current !== null) window.clearTimeout(pushTimerRef.current);
     };
   }, [runSync]);

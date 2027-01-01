@@ -11,6 +11,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { loadGlossary, runWithoutAbbreviationSyncHooks, saveGlossary } from '../cours/abbreviations';
+import {
+  loadFlashcardDecks,
+  normalizeFlashcardDeck,
+  runWithoutDeckSyncHooks,
+  saveFlashcardDecks,
+  type FlashcardDeck,
+} from '../flashcards/deck';
 import type { GlossaryEntry } from '../gemini/router';
 import { sha256Text } from '../hash';
 import { readLocalCorpus, writeLocalCorpus, type CorpusFile } from '../storage/corpus';
@@ -73,9 +80,16 @@ export type CloudAbbreviationDoc = {
   clientUpdatedAt: number;
 };
 
+export type CloudDeckDoc = {
+  ownerId: string;
+  deckId: string;
+  content: string;
+  clientUpdatedAt: number;
+};
+
 export type CloudTombstoneDoc = {
   ownerId: string;
-  targetKind: 'item' | 'draft';
+  targetKind: 'item' | 'draft' | 'deck';
   targetKey: string;
   clientDeletedAt: number;
 };
@@ -85,7 +99,12 @@ export async function abbreviationIdFor(abbr: string): Promise<string> {
   return `ab_${hash.slice(0, 28)}`;
 }
 
-export async function tombstoneIdFor(kind: 'item' | 'draft', key: string): Promise<string> {
+export async function deckDocIdFor(deckId: string): Promise<string> {
+  const hash = await sha256Text(deckId.trim());
+  return `dk_${hash.slice(0, 28)}`;
+}
+
+export async function tombstoneIdFor(kind: 'item' | 'draft' | 'deck', key: string): Promise<string> {
   const hash = await sha256Text(`${kind}:${key}`);
   return `tb_${hash.slice(0, 28)}`;
 }
@@ -255,6 +274,77 @@ export function mergeDraftLists(
   }
 
   return { toPull, toPush };
+}
+
+/** Applique les tombstones de suppression aux paquets de flashcards locaux. */
+export function applyTombstonesToDecks(
+  local: FlashcardDeck[],
+  tombstones: CloudTombstoneDoc[],
+): { kept: FlashcardDeck[]; removedIds: string[]; deletedAtById: Map<string, number> } {
+  const deletedAtById = new Map<string, number>();
+  for (const t of tombstones) {
+    if (t.targetKind !== 'deck' || !t.targetKey) continue;
+    const prev = deletedAtById.get(t.targetKey) ?? -1;
+    if (t.clientDeletedAt > prev) deletedAtById.set(t.targetKey, t.clientDeletedAt);
+  }
+  const kept: FlashcardDeck[] = [];
+  const removedIds: string[] = [];
+  for (const d of local) {
+    const delAt = deletedAtById.get(d.id);
+    if (delAt !== undefined && delAt >= (d.updatedAt ?? 0)) {
+      removedIds.push(d.id);
+      continue;
+    }
+    kept.push(d);
+  }
+  return { kept, removedIds, deletedAtById };
+}
+
+/** Fusion déterministe des paquets de flashcards locaux et distants (last-write-wins par updatedAt). */
+export function mergeDeckLists(
+  local: FlashcardDeck[],
+  remoteDocs: CloudDeckDoc[],
+): { merged: FlashcardDeck[]; toPull: FlashcardDeck[]; toPush: FlashcardDeck[] } {
+  const byId = new Map<string, { deck: FlashcardDeck; origin: 'local' | 'remote' }>();
+  for (const d of local) {
+    byId.set(d.id, { deck: d, origin: 'local' });
+  }
+
+  const remoteTimes = new Map<string, number>();
+  const toPull: FlashcardDeck[] = [];
+
+  for (const r of remoteDocs) {
+    if (!r || typeof r.content !== 'string') continue;
+    try {
+      const parsed = normalizeFlashcardDeck(JSON.parse(r.content));
+      if (!parsed) continue;
+      const remoteUpdatedAt = Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : r.clientUpdatedAt;
+      const deck: FlashcardDeck = { ...parsed, updatedAt: remoteUpdatedAt };
+      remoteTimes.set(deck.id, remoteUpdatedAt);
+      const loc = byId.get(deck.id);
+      if (!loc || remoteUpdatedAt > (loc.deck.updatedAt ?? 0)) {
+        byId.set(deck.id, { deck, origin: 'remote' });
+        toPull.push(deck);
+      }
+    } catch {
+      /* paquet distant illisible ignoré */
+    }
+  }
+
+  const toPush: FlashcardDeck[] = [];
+  for (const loc of local) {
+    const serialized = JSON.stringify(loc);
+    if (serialized.length > MAX_SYNC_CONTENT_LEN) continue;
+    const remTime = remoteTimes.get(loc.id);
+    if (remTime === undefined || (loc.updatedAt ?? 0) > remTime) {
+      toPush.push(loc);
+    }
+  }
+
+  const merged = [...byId.values()]
+    .map((v) => v.deck)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  return { merged, toPull, toPush };
 }
 
 /** Extrait strictement les champs synchronisables autorisés par firebase-blueprint.json. */
@@ -583,7 +673,7 @@ export async function pushCloudAbbreviation(
 
 export async function recordCloudTombstone(
   uid: string,
-  targetKind: 'item' | 'draft',
+  targetKind: 'item' | 'draft' | 'deck',
   targetKey: string,
   clientDeletedAt = Date.now(),
 ): Promise<void> {
@@ -609,6 +699,47 @@ export async function recordCloudTombstone(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function pushCloudDeck(uid: string, deck: FlashcardDeck): Promise<boolean> {
+  const cleanDeckId = deck.id.trim().slice(0, 128);
+  if (!uid || !cleanDeckId) return false;
+  const content = JSON.stringify(deck);
+  if (content.length > MAX_SYNC_CONTENT_LEN) return false;
+  const firestore = getFirebaseDb();
+  const docId = await deckDocIdFor(cleanDeckId);
+  const docPath = `users/${uid}/decks/${docId}`;
+  const ref = doc(firestore, 'users', uid, 'decks', docId);
+  try {
+    const existing = await getDoc(ref);
+    const payload = {
+      ownerId: uid,
+      deckId: cleanDeckId,
+      content,
+      clientUpdatedAt: Number.isFinite(deck.updatedAt) && deck.updatedAt >= 0 ? Math.floor(deck.updatedAt) : Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    if (existing.exists()) {
+      await setDoc(ref, { ...payload, createdAt: existing.data().createdAt });
+    } else {
+      await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+    }
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteCloudDeck(uid: string, deckId: string): Promise<void> {
+  if (!uid || !deckId.trim()) return;
+  const firestore = getFirebaseDb();
+  const docId = await deckDocIdFor(deckId);
+  const docPath = `users/${uid}/decks/${docId}`;
+  try {
+    await deleteDoc(doc(firestore, 'users', uid, 'decks', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
   }
 }
 
@@ -722,8 +853,49 @@ export async function syncCloudCorpus(db: Db, uid: string): Promise<{ pulled: nu
     }
   }
 
+  // Synchronisation des paquets de flashcards et de leur progression SM-2
+  let remoteDecks: CloudDeckDoc[] = [];
+  const decksColPath = `users/${uid}/decks`;
+  try {
+    const dq = query(
+      collection(firestore, decksColPath),
+      where('ownerId', '==', uid),
+      limit(MAX_SYNC_ITEMS_QUERY),
+    );
+    const dSnap = await getDocs(dq);
+    remoteDecks = dSnap.docs.map((d) => d.data() as CloudDeckDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, decksColPath);
+  }
+
+  const rawLocalDecks = await loadFlashcardDecks(db);
+  const { kept: localDecks, removedIds: removedDeckIds, deletedAtById: deckDeletedAtById } = applyTombstonesToDecks(rawLocalDecks, tombstones);
+  const filteredRemoteDecks = remoteDecks.filter((r) => {
+    const delAt = deckDeletedAtById.get(r.deckId);
+    return delAt === undefined || r.clientUpdatedAt > delAt;
+  });
+  const deckMerge = mergeDeckLists(localDecks, filteredRemoteDecks);
+  if (deckMerge.toPull.length > 0 || removedDeckIds.length > 0) {
+    await runWithoutDeckSyncHooks(async () => {
+      await saveFlashcardDecks(db, deckMerge.merged);
+    });
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('sequentia-decks-changed'));
+  }
+  for (const d of deckMerge.toPush) {
+    if (await pushCloudDeck(uid, d)) {
+      pushed++;
+    }
+  }
+
   return {
-    pulled: toPull.length + draftsToPull.length + (abbrMerge.changedLocal ? 1 : 0) + removedLocalPaths.length + removedDraftIds.length,
+    pulled:
+      toPull.length +
+      draftsToPull.length +
+      (abbrMerge.changedLocal ? 1 : 0) +
+      removedLocalPaths.length +
+      removedDraftIds.length +
+      deckMerge.toPull.length +
+      removedDeckIds.length,
     pushed,
   };
 }
@@ -797,5 +969,28 @@ export function notifyCloudAbbreviationDeleted(abbr: string): void {
     const user = getFirebaseAuth().currentUser;
     if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
     void pushCloudAbbreviation(user.uid, { abbr, expansion: '', updatedAt: Date.now() }, true).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : synchronise un paquet de flashcards vers Firestore si un compte Google vérifié est actif. */
+export function notifyCloudDeckSaved(deck: FlashcardDeck): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void pushCloudDeck(user.uid, deck).catch(() => { /* ignoré hors ligne */ });
+  } catch { /* firebase non initialisé en test unitaire */ }
+}
+
+/** Aide non bloquante : supprime un paquet de flashcards de Firestore et écrit un tombstone multi-appareils. */
+export function notifyCloudDeckDeleted(deckId: string): void {
+  if (typeof window === 'undefined' || !deckId.trim()) return;
+  try {
+    const user = getFirebaseAuth().currentUser;
+    if (!user || !user.emailVerified || !activeUid || activeUid !== user.uid) return;
+    void Promise.all([
+      recordCloudTombstone(user.uid, 'deck', deckId),
+      deleteCloudDeck(user.uid, deckId),
+    ]).catch(() => { /* ignoré hors ligne */ });
   } catch { /* firebase non initialisé en test unitaire */ }
 }

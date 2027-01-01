@@ -771,8 +771,11 @@ export function renderMarkdownPreview(
       continue;
     }
 
-    // Bloc <svg ...>...</svg> autonome écrit sans barrières ```svg
-    if (/^<svg\b/i.test(trimmed)) {
+    // Bloc <svg ...>...</svg> autonome écrit sans barrières ```svg (ou fragment orphelin jusqu'à </svg>)
+    const looksLikeOrphanSvg =
+      /^<(?:line|rect|circle|ellipse|path|polygon|polyline|g|defs|text)\b/i.test(trimmed) &&
+      lines.slice(idx, Math.min(lines.length, idx + 60)).some((l) => /<\/svg>/i.test(l));
+    if (/^<svg\b/i.test(trimmed) || looksLikeOrphanSvg) {
       flushAll();
       const svgLines = [line];
       if (!/<\/svg>/i.test(trimmed)) {

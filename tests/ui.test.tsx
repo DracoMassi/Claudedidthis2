@@ -352,23 +352,17 @@ describe('UI smoke : Settings, Generate, JobBar & BlockPicker', () => {
     await act(async () => { buttons[0].click(); });
     expect(host.querySelector('main.screen')?.getAttribute('data-dir')).toBe('prev');
 
-    // Défilement vers le bas : la capsule flottante droite (.nav-dock) s'active et s'ouvre au survol
-    const dock = host.querySelector<HTMLElement>('nav.nav-dock')!;
-    expect(dock.getAttribute('data-active')).toBe('0');
+    // La capsule flottante droite (.nav-dock / Apple Island) a été retirée
+    expect(host.querySelector('nav.nav-dock')).toBeNull();
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 180 });
     await act(async () => { window.dispatchEvent(new Event('scroll')); });
     expect(nav.getAttribute('data-compact')).toBe('1');
-    expect(dock.getAttribute('data-active')).toBe('1');
-    expect(dock.getAttribute('data-expanded')).toBe('0');
     await act(async () => {
       nav.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 40 }));
-      dock.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, clientX: 700 }));
     });
     expect(nav.getAttribute('data-compact')).toBe('0');
-    expect(dock.getAttribute('data-expanded')).toBe('1');
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 });
     await act(async () => { window.dispatchEvent(new Event('scroll')); });
-    expect(dock.getAttribute('data-active')).toBe('0');
 
     // Barre segmentée (SegmentedField) : la pastille rouge suit le survol et revient à la sélection
     const SegmentedField = (await import('../src/ui/SegmentedField')).default;

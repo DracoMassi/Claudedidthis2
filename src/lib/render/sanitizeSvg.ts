@@ -148,6 +148,33 @@ const LATEX_COMMAND_MAP: [RegExp, string][] = [
   [/\\sigma\b/g, 'σ'],
   [/\\rho\b/g, 'ρ'],
   [/\\varepsilon\b|\\epsilon\b/g, 'ε'],
+  [/\\tau\b/g, 'τ'],
+  [/\\nu\b/g, 'ν'],
+  [/\\xi\b/g, 'ξ'],
+  [/\\eta\b/g, 'η'],
+  [/\\zeta\b/g, 'ζ'],
+  [/\\kappa\b/g, 'κ'],
+  [/\\psi\b/g, 'ψ'],
+  [/\\Psi\b/g, 'Ψ'],
+  [/\\Phi\b/g, 'Φ'],
+  [/\\Sigma\b/g, 'Σ'],
+  [/\\Lambda\b/g, 'Λ'],
+  [/\\Theta\b/g, 'Θ'],
+  [/\\Gamma\b/g, 'Γ'],
+  [/\\(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|ln|log|exp|lim|max|min|sup|inf|det|deg)\b/g, '$1'],
+  [/\\sum\b/g, '∑'],
+  [/\\prod\b/g, '∏'],
+  [/\\int\b/g, '∫'],
+  [/\\sqrt\s*\{([^{}]+)\}/g, '√($1)'],
+  [/\\equiv\b/g, '≡'],
+  [/\\propto\b/g, '∝'],
+  [/\\perp\b/g, '⊥'],
+  [/\\parallel\b/g, '∥'],
+  [/\\notin\b/g, '∉'],
+  [/\\in\b/g, '∈'],
+  [/\\subset\b/g, '⊂'],
+  [/\\forall\b/g, '∀'],
+  [/\\exists\b/g, '∃'],
   [/\\quad|\\,|\\;|\\!/g, ' '],
 ];
 
@@ -155,10 +182,11 @@ const TEXT_STROKE_ATTRS = new Set(['stroke', 'stroke-width', 'stroke-linejoin', 
 const TEXT_STROKE_STYLE_RE = /(?:^|;)\s*(?:stroke|stroke-width|stroke-linejoin|stroke-linecap|stroke-opacity|paint-order)\s*:[^;]*/gi;
 
 function convertLatexFragmentToUnicode(raw: string): string {
-  let out = raw;
+  // Dé-échappe d'abord les doubles antislashs (ex. "\\sin \\theta" -> "\sin \theta")
+  let out = raw.replace(/\\\\([A-Za-z]+)/g, '\\$1');
   for (let pass = 0; pass < 2; pass++) {
     for (const [re, rep] of LATEX_COMMAND_MAP) {
-      out = out.replace(re, rep);
+      out = out.replace(re, rep as string);
     }
   }
   out = out
@@ -171,7 +199,7 @@ function convertLatexFragmentToUnicode(raw: string): string {
   return out;
 }
 
-/** Convertit les formules LaTeX brutes (`$E_K = -\dfrac{k}{r^6}$`, `\simeq`, `\implies`, `\text{...}`) présentes dans `<text>`/`<tspan>` SVG en Unicode lisible. */
+/** Convertit les formules LaTeX brutes (`$E_K = -\dfrac{k}{r^6}$`, `\sin \theta/2 \approx \lambda/a`, `$a$`) présentes dans `<text>`/`<tspan>` SVG en Unicode lisible. */
 function normalizeSvgLatexLabels(root: Element): void {
   const textEls = [...root.querySelectorAll('text, tspan')];
   for (const el of textEls) {
@@ -208,11 +236,35 @@ function stripSvgTextStrokes(root: Element): void {
   }
 }
 
+/** Répare les erreurs XML fréquentes dans les SVG générés par IA (xmlns manquant, `&` nu, `<` nu dans `<text>`). */
+function repairSvgMarkup(raw: string): string {
+  let s = raw.trim();
+  if (!s) return s;
+  // Ajoute xmlns si absent sur la balise <svg>
+  s = s.replace(/<svg\b([^>]*)>/i, (full, attrs: string) =>
+    /\bxmlns\s*=/i.test(attrs) ? full : `<svg xmlns="http://www.w3.org/2000/svg"${attrs}>`,
+  );
+  // Échappe les esperluettes nues qui ne font pas partie d'une entité XML valide
+  s = s.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
+  // Échappe les `<` mathématiques (ex. `a < b`) à l'intérieur des balises <text>/<tspan>
+  s = s.replace(/(<(?:text|tspan)\b[^>]*>)([\s\S]*?)(<\/(?:text|tspan)>)/gi, (_m, open: string, body: string, close: string) =>
+    `${open}${body.replace(/<(?![/a-zA-Z!])/g, '&lt;')}${close}`,
+  );
+  return s;
+}
+
 export function sanitizeSvg(svg: string): string {
   try {
-    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
-    const root = doc.documentElement;
-    if (!root || root.localName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length > 0) return '';
+    const repaired = repairSvgMarkup(svg);
+    if (!repaired) return '';
+    let doc = new DOMParser().parseFromString(repaired, 'image/svg+xml');
+    let root: Element | null = doc.documentElement;
+    if (!root || root.localName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length > 0) {
+      // Filet de sécurité : le parseur HTML5 récupère proprement les balises mal fermées avant le même filtrage strict
+      const htmlDoc = new DOMParser().parseFromString(repaired, 'text/html');
+      root = htmlDoc.querySelector('svg');
+      if (!root) return '';
+    }
     inlineSimpleSvgStyles(root);
     normalizeSvgLatexLabels(root);
     stripSvgTextStrokes(root);

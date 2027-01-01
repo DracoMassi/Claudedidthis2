@@ -11,12 +11,16 @@ import {
   exportDeckToAnkiTsv,
   extractFlashcardsFromCours,
   extractFlashcardsFromFiche,
+  formatSrsInterval,
+  getDueFlashcards,
   loadFlashcardDecks,
   parseAnkiImportText,
+  scheduleFlashcard,
   upsertFlashcardDeck,
   type Flashcard,
   type FlashcardDeck,
   type FlashcardKind,
+  type SrsRating,
 } from '../lib/flashcards/deck';
 import { itemDisplayTitle, loadIndex, type LibraryItem } from '../lib/library/index';
 import { slugify } from '../lib/slug';
@@ -79,6 +83,11 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
   const [libItems, setLibItems] = useState<LibraryItem[]>([]);
   const [extractBusy, setExtractBusy] = useState(false);
   const [confirmDeleteDeck, setConfirmDeleteDeck] = useState(false);
+  const [studyMode, setStudyMode] = useState(false);
+  const [studyQueue, setStudyQueue] = useState<string[]>([]);
+  const [studyIdx, setStudyIdx] = useState(0);
+  const [studyRevealed, setStudyRevealed] = useState(false);
+  const [studyReviewed, setStudyReviewed] = useState(0);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'info' | 'error'; text: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -93,6 +102,14 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
 
   useEffect(() => {
     void refreshDecks();
+  }, [refreshDecks]);
+
+  useEffect(() => {
+    const onDecksChanged = () => {
+      void refreshDecks();
+    };
+    window.addEventListener('sequentia-decks-changed', onDecksChanged);
+    return () => window.removeEventListener('sequentia-decks-changed', onDecksChanged);
   }, [refreshDecks]);
 
   // Réception d'un cours depuis « Cours › Créer des flashcards »
@@ -157,6 +174,67 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
   }, [activeDeck, query]);
 
   const tsvPreview = useMemo(() => (activeDeck ? exportDeckToAnkiTsv(activeDeck) : ''), [activeDeck]);
+  const activeDueCards = useMemo(() => (activeDeck ? getDueFlashcards(activeDeck) : []), [activeDeck]);
+  const activeStudyCard = useMemo(() => {
+    if (!studyMode || !activeDeck || studyIdx >= studyQueue.length) return null;
+    return activeDeck.cards.find((c) => c.id === studyQueue[studyIdx]) ?? null;
+  }, [studyMode, activeDeck, studyIdx, studyQueue]);
+
+  const startStudy = useCallback((reviewAll = false) => {
+    if (!activeDeck || activeDeck.cards.length === 0) return;
+    const due = getDueFlashcards(activeDeck);
+    const pool = reviewAll || due.length === 0 ? activeDeck.cards : due;
+    setStudyQueue(pool.map((c) => c.id));
+    setStudyIdx(0);
+    setStudyRevealed(false);
+    setStudyReviewed(0);
+    setStudyMode(true);
+    setEditingId(null);
+    setDraftCard(null);
+  }, [activeDeck]);
+
+  const exitStudy = useCallback(() => {
+    setStudyMode(false);
+    setStudyQueue([]);
+    setStudyIdx(0);
+    setStudyRevealed(false);
+  }, []);
+
+  const rateStudyCard = useCallback(async (rating: SrsRating) => {
+    if (!activeDeck || !activeStudyCard) return;
+    const updated = scheduleFlashcard(activeStudyCard, rating);
+    const nextDeck: FlashcardDeck = {
+      ...activeDeck,
+      cards: activeDeck.cards.map((c) => (c.id === updated.id ? updated : c)),
+    };
+    await persistDeck(nextDeck);
+    setStudyReviewed((n) => n + 1);
+    setStudyRevealed(false);
+    if (rating === 'again') {
+      setStudyQueue((prev) => [...prev, activeStudyCard.id]);
+    }
+    setStudyIdx((idx) => idx + 1);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDeck, activeStudyCard]);
+
+  useEffect(() => {
+    if (!studyMode || !activeStudyCard) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      if (!studyRevealed && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        setStudyRevealed(true);
+      } else if (studyRevealed) {
+        if (e.key === '1') { e.preventDefault(); void rateStudyCard('again'); }
+        else if (e.key === '2') { e.preventDefault(); void rateStudyCard('hard'); }
+        else if (e.key === '3') { e.preventDefault(); void rateStudyCard('good'); }
+        else if (e.key === '4') { e.preventDefault(); void rateStudyCard('easy'); }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [studyMode, activeStudyCard, studyRevealed, rateStudyCard]);
 
   const handleCreateDeck = async () => {
     const cls = loadLastClassification();
@@ -400,24 +478,29 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
       {/* Barre supérieure des paquets */}
       <div className="card fc-deckbar">
         <div className="fc-deck-tabs" role="tablist" aria-label="Paquets de flashcards">
-          {decks.map((d) => (
-            <button
-              key={d.id}
-              type="button"
-              role="tab"
-              aria-selected={d.id === activeId}
-              className={d.id === activeId ? 'fc-deck-pill is-active' : 'fc-deck-pill'}
-              onClick={() => {
-                setActiveId(d.id);
-                setEditingId(null);
-                setDraftCard(null);
-                setConfirmDeleteDeck(false);
-              }}
-            >
-              <span>{d.title}</span>
-              <span className="fc-count">{d.cards.length}</span>
-            </button>
-          ))}
+          {decks.map((d) => {
+            const due = getDueFlashcards(d).length;
+            return (
+              <button
+                key={d.id}
+                type="button"
+                role="tab"
+                aria-selected={d.id === activeId}
+                className={d.id === activeId ? 'fc-deck-pill is-active' : 'fc-deck-pill'}
+                onClick={() => {
+                  setActiveId(d.id);
+                  setEditingId(null);
+                  setDraftCard(null);
+                  setConfirmDeleteDeck(false);
+                  setStudyMode(false);
+                }}
+              >
+                <span>{d.title}</span>
+                <span className="fc-count">{d.cards.length}</span>
+                {due > 0 && <span className="fc-due-badge" title={`${due} carte(s) à revoir`}>{due}</span>}
+              </button>
+            );
+          })}
           <button type="button" className="btn ghost fc-new-deck-btn" onClick={() => void handleCreateDeck()}>
             + Nouveau paquet
           </button>
@@ -572,12 +655,28 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
               </div>
 
               <div className="fc-subbar-acts">
-                <button type="button" className="btn ghost" onClick={() => setShowTsv((v) => !v)}>
-                  {showTsv ? 'Masquer l’aperçu TSV' : 'Aperçu TSV Anki'}
+                <button
+                  type="button"
+                  className={studyMode ? 'btn ghost' : 'btn'}
+                  disabled={activeDeck.cards.length === 0}
+                  onClick={() => (studyMode ? exitStudy() : startStudy(false))}
+                >
+                  {studyMode
+                    ? 'Retour aux cartes'
+                    : activeDueCards.length > 0
+                      ? `Réviser (${activeDueCards.length})`
+                      : 'Réviser'}
                 </button>
-                <button type="button" className="btn" onClick={() => void handleAddCard()}>
-                  + Nouvelle carte
-                </button>
+                {!studyMode && (
+                  <>
+                    <button type="button" className="btn ghost" onClick={() => setShowTsv((v) => !v)}>
+                      {showTsv ? 'Masquer TSV' : 'Aperçu TSV'}
+                    </button>
+                    <button type="button" className="btn ghost" onClick={() => void handleAddCard()}>
+                      + Nouvelle carte
+                    </button>
+                  </>
+                )}
                 {!confirmDeleteDeck ? (
                   <button
                     type="button"
@@ -612,8 +711,88 @@ export default function Flashcards({ db, corpus, seed, onSeedConsumed }: Props) 
             </div>
           )}
 
-          {/* Liste tactile des cartes Recto | Verso */}
-          {filteredCards.length === 0 ? (
+          {/* Session de révision espacée (SM-2) intégrée */}
+          {studyMode ? (
+            activeStudyCard ? (
+              <section className="card fc-study" aria-label="Session de révision">
+                <div className="fc-study-top">
+                  <div className="fc-study-meta">
+                    <span className="fc-kind-tag" data-kind={activeStudyCard.kind}>
+                      {FLASHCARD_KIND_META[activeStudyCard.kind].label}
+                    </span>
+                    <span className="muted tabular">
+                      {Math.min(studyIdx + 1, studyQueue.length)} / {studyQueue.length}
+                    </span>
+                  </div>
+                  <button type="button" className="btn ghost" onClick={exitStudy}>
+                    Quitter
+                  </button>
+                </div>
+
+                <div className="fc-study-progress" aria-hidden="true">
+                  <i style={{ width: `${Math.min(100, Math.round((studyIdx / Math.max(1, studyQueue.length)) * 100))}%` }} />
+                </div>
+
+                <div className="fc-study-card">
+                  <div className="fc-study-face">
+                    <span className="fc-face-label">Recto</span>
+                    <CardFacePreview content={activeStudyCard.recto} placeholder="Recto vide" />
+                  </div>
+                  {studyRevealed && (
+                    <div className="fc-study-face fc-study-back">
+                      <span className="fc-face-label">Verso</span>
+                      <CardFacePreview content={activeStudyCard.verso} placeholder="Verso vide" />
+                    </div>
+                  )}
+                </div>
+
+                {!studyRevealed ? (
+                  <div className="fc-study-reveal">
+                    <button type="button" className="btn fc-reveal-btn" onClick={() => setStudyRevealed(true)}>
+                      Voir la réponse
+                    </button>
+                  </div>
+                ) : (
+                  <div className="fc-rate-row" role="group" aria-label="Évaluer ma mémorisation">
+                    {(['again', 'hard', 'good', 'easy'] as SrsRating[]).map((rating) => {
+                      const preview = scheduleFlashcard(activeStudyCard, rating);
+                      const label =
+                        rating === 'again'
+                          ? 'À revoir'
+                          : rating === 'hard'
+                            ? 'Difficile'
+                            : rating === 'good'
+                              ? 'Correct'
+                              : 'Facile';
+                      return (
+                        <button
+                          key={rating}
+                          type="button"
+                          className={`fc-rate-btn is-${rating}`}
+                          onClick={() => void rateStudyCard(rating)}
+                        >
+                          <b>{label}</b>
+                          <small>{formatSrsInterval(preview.srs?.intervalDays ?? 0)}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <Empty
+                title="Session terminée"
+                action={
+                  <div className="toolbar" style={{ marginBottom: 0, justifyContent: 'center' }}>
+                    <button type="button" className="btn" onClick={exitStudy}>Retour aux cartes</button>
+                    <button type="button" className="btn ghost" onClick={() => startStudy(true)}>Tout revoir quand même</button>
+                  </div>
+                }
+              >
+                {studyReviewed} réponse{studyReviewed > 1 ? 's' : ''} enregistrée{studyReviewed > 1 ? 's' : ''} et synchronisée{studyReviewed > 1 ? 's' : ''}.
+              </Empty>
+            )
+          ) : filteredCards.length === 0 ? (
             <Empty title={query ? 'Aucune carte ne correspond' : 'Paquet vide'}>
               {query ? 'Essaie un autre mot-clé ou vide le filtre.' : 'Clique sur « + Nouvelle carte » ou importe un export Anki.'}
             </Empty>

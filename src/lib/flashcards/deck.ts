@@ -14,6 +14,16 @@ export type FlashcardKind =
   | 'piege'
   | 'libre';
 
+export type FlashcardSrs = {
+  dueAt: number;
+  intervalDays: number;
+  ease: number;
+  reps: number;
+  lapses: number;
+};
+
+export type SrsRating = 'again' | 'hard' | 'good' | 'easy';
+
 export type Flashcard = {
   id: string;
   recto: string;
@@ -21,6 +31,7 @@ export type Flashcard = {
   kind: FlashcardKind;
   tags: string[];
   updatedAt: number;
+  srs?: FlashcardSrs;
 };
 
 export type FlashcardDeck = {
@@ -90,7 +101,66 @@ export function createEmptyDeck(partial?: Partial<FlashcardDeck>): FlashcardDeck
   };
 }
 
-function normalizeDeck(raw: unknown): FlashcardDeck | null {
+function normalizeSrs(raw: unknown): FlashcardSrs | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const dueAt = typeof o.dueAt === 'number' && Number.isFinite(o.dueAt) ? o.dueAt : 0;
+  const intervalDays = typeof o.intervalDays === 'number' && Number.isFinite(o.intervalDays) ? Math.max(0, o.intervalDays) : 0;
+  const ease = typeof o.ease === 'number' && Number.isFinite(o.ease) ? Math.max(1.3, o.ease) : 2.5;
+  const reps = typeof o.reps === 'number' && Number.isFinite(o.reps) ? Math.max(0, Math.floor(o.reps)) : 0;
+  const lapses = typeof o.lapses === 'number' && Number.isFinite(o.lapses) ? Math.max(0, Math.floor(o.lapses)) : 0;
+  return { dueAt, intervalDays, ease, reps, lapses };
+}
+
+export function scheduleFlashcard(card: Flashcard, rating: SrsRating, now = Date.now()): Flashcard {
+  const prev: FlashcardSrs = card.srs ?? { dueAt: now, intervalDays: 0, ease: 2.5, reps: 0, lapses: 0 };
+  let ease = prev.ease;
+  let reps = prev.reps;
+  let lapses = prev.lapses;
+  let intervalDays = prev.intervalDays;
+  let dueAt = now;
+
+  if (rating === 'again') {
+    reps = 0;
+    lapses += 1;
+    intervalDays = 0;
+    ease = Math.max(1.3, Number((ease - 0.2).toFixed(2)));
+    dueAt = now + 10 * 60_000;
+  } else if (rating === 'hard') {
+    intervalDays = reps === 0 ? 1 : Math.max(1, Math.round(intervalDays * 1.2));
+    ease = Math.max(1.3, Number((ease - 0.15).toFixed(2)));
+    reps += 1;
+    dueAt = now + intervalDays * 86_400_000;
+  } else if (rating === 'good') {
+    intervalDays = reps === 0 ? 1 : reps === 1 ? 3 : Math.max(1, Math.round(intervalDays * ease));
+    reps += 1;
+    dueAt = now + intervalDays * 86_400_000;
+  } else {
+    intervalDays = reps === 0 ? 4 : Math.max(2, Math.round(intervalDays * ease * 1.3));
+    ease = Number((ease + 0.15).toFixed(2));
+    reps += 1;
+    dueAt = now + intervalDays * 86_400_000;
+  }
+
+  return {
+    ...card,
+    updatedAt: now,
+    srs: { dueAt, intervalDays, ease, reps, lapses },
+  };
+}
+
+export function getDueFlashcards(deck: FlashcardDeck, now = Date.now()): Flashcard[] {
+  return deck.cards.filter((c) => (c.srs?.dueAt ?? 0) <= now);
+}
+
+export function formatSrsInterval(days: number): string {
+  if (days <= 0) return '10 min';
+  if (days < 14) return `${days} j`;
+  if (days < 30) return `${Math.round(days / 7)} sem.`;
+  return `${Math.round(days / 30)} mois`;
+}
+
+export function normalizeFlashcardDeck(raw: unknown): FlashcardDeck | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : makeId('deck');
@@ -109,6 +179,7 @@ function normalizeDeck(raw: unknown): FlashcardDeck | null {
     const tags = Array.isArray(co.tags)
       ? co.tags.filter((t): t is string => typeof t === 'string' && Boolean(t.trim())).map((t) => t.trim())
       : [];
+    const srs = normalizeSrs(co.srs);
     cards.push({
       id: typeof co.id === 'string' && co.id.trim() ? co.id.trim() : makeId('card'),
       recto,
@@ -116,6 +187,7 @@ function normalizeDeck(raw: unknown): FlashcardDeck | null {
       kind,
       tags,
       updatedAt: typeof co.updatedAt === 'number' && Number.isFinite(co.updatedAt) ? co.updatedAt : Date.now(),
+      ...(srs ? { srs } : {}),
     });
   }
   return {
@@ -130,11 +202,35 @@ function normalizeDeck(raw: unknown): FlashcardDeck | null {
   };
 }
 
+export type DeckSyncHooks = {
+  onSave?: (deck: FlashcardDeck) => void;
+  onDelete?: (deckId: string) => void;
+};
+
+let deckSyncHooks: DeckSyncHooks = {};
+let suppressDeckSyncHooks = 0;
+
+export function setDeckSyncHooks(hooks: DeckSyncHooks): void {
+  deckSyncHooks = hooks;
+}
+
+export async function runWithoutDeckSyncHooks<T>(fn: () => Promise<T>): Promise<T> {
+  suppressDeckSyncHooks++;
+  try {
+    return await fn();
+  } finally {
+    suppressDeckSyncHooks--;
+  }
+}
+
 export async function loadFlashcardDecks(db: Db): Promise<FlashcardDeck[]> {
   try {
     const raw = await db.get(ANKI_DECKS_KV_KEY);
     if (!Array.isArray(raw)) return [];
-    return raw.map(normalizeDeck).filter((d): d is FlashcardDeck => d !== null).sort((a, b) => b.updatedAt - a.updatedAt);
+    return raw
+      .map(normalizeFlashcardDeck)
+      .filter((d): d is FlashcardDeck => d !== null)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
     return [];
   }
@@ -149,6 +245,7 @@ export async function upsertFlashcardDeck(db: Db, deck: FlashcardDeck): Promise<
   const nextDeck: FlashcardDeck = { ...deck, updatedAt: Date.now() };
   const next = [nextDeck, ...existing.filter((d) => d.id !== nextDeck.id)];
   await saveFlashcardDecks(db, next);
+  if (suppressDeckSyncHooks === 0) deckSyncHooks.onSave?.(nextDeck);
   return next;
 }
 
@@ -156,6 +253,7 @@ export async function deleteFlashcardDeck(db: Db, deckId: string): Promise<Flash
   const existing = await loadFlashcardDecks(db);
   const next = existing.filter((d) => d.id !== deckId);
   await saveFlashcardDecks(db, next);
+  if (suppressDeckSyncHooks === 0) deckSyncHooks.onDelete?.(deckId);
   return next;
 }
 

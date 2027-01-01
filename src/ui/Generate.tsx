@@ -7,7 +7,6 @@ import {
   saveLastClassification,
   withCurrentOption,
 } from '../lib/classification';
-import { RequestBudget } from '../lib/gemini/budget';
 import { blockLabel, countBlocks, mergeRef, refFromJson, removeBlock, removeRef, type RefMode, type RefSet } from '../lib/generate/refs';
 import { AuthError } from '../lib/errors';
 import { dismissJob, isRunning } from '../lib/jobs/store';
@@ -20,7 +19,6 @@ import { exportDraft, type Db, type Draft } from '../lib/storage/db';
 import { getSettings } from '../lib/storage/settings';
 import { shareOrDownloadTextFile } from '../lib/storage/share';
 import type { Brief, FicheDensite } from '../lib/types';
-import { AttemptLog } from './status';
 import CdpRssInlinePicker from './CdpRssInlinePicker';
 import { TextArea, TextField } from './Field';
 import { FxButton } from './fx';
@@ -38,12 +36,11 @@ import LiveProgress from './LiveProgress';
 import { fetchRssPdfAsFile, loadCachedRssXml, matchRssItems, parseRssXml, type RssItem } from '../lib/cours/kholle';
 import { getMatiereMeta } from './icons';
 import { messageFor } from './messages';
-import ModelSwitch from './ModelSwitch';
 import ProgramAndRefsPanel, { useProgramAndRefs } from './ProgramAndRefsPanel';
 import { runGenerate } from './runGenerate';
 import SegmentedField from './SegmentedField';
 import { useJob } from './useJobs';
-import { capitalizeFirst, Notice, Quota, Section } from './kit';
+import { capitalizeFirst, Notice, Section } from './kit';
 
 type Props = {
   db: Db | null; initialBrief?: Brief | null; onOpenDraft: (d: Draft) => void;
@@ -139,7 +136,6 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
   const [msg, setMsg] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [confirmClearDrafts, setConfirmClearDrafts] = useState(false);
-  const [used, setUsed] = useState('');
   const [pasteJson, setPasteJson] = useState('');
   const [subjectCourses, setSubjectCourses] = useState<LibraryItem[]>([]);
   const [courseSizes, setCourseSizes] = useState<Record<string, number>>({});
@@ -188,9 +184,6 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
     if (db) {
       setDrafts(await db.listDrafts());
     }
-    const s = getSettings();
-    const u = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget').used();
-    setUsed(`${u.day}/${u.limit}`);
   }, [db]);
   useEffect(() => { void refresh(); }, [refresh, job?.state, refreshSignal]);
   useEffect(() => {
@@ -715,13 +708,9 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
         </details>
       )}
 
-      <div className="modelrow">
-        <ModelSwitch compact />
-      </div>
-
       <div className="actionbar" data-ui="action-bar" data-armed={pret && !busy ? '1' : '0'} data-busy={busy ? '1' : '0'}>
         <div className="grow">
-          {busy && job ? <LiveProgress job={job} /> : pret ? <Quota used={used} /> : null}
+          {busy && job ? <LiveProgress job={job} /> : null}
         </div>
         <div className="btns">
           <span className="cta-reticle" data-armed={pret && !busy ? '1' : '0'} data-busy={busy ? '1' : '0'}>
@@ -731,8 +720,6 @@ export default function Generate({ db, initialBrief, onOpenDraft, refs, onRefsCh
           </span>
         </div>
       </div>
-
-      <AttemptLog refreshKey={`${notice}|${job?.state}|${job?.step}`} />
 
       {drafts.length > 0 && (
         <section className="hud-drafts-wrap">
