@@ -1,5 +1,6 @@
 import { TruncatedError } from '../errors';
 import { robustPost, type RobustCfg } from '../gemini/robust';
+import { MARKDOWN_FORMAT_RULE, unwrapMarkdownFence } from './checks';
 import { shouldAcceptRepairedMarkdown, splitCoursIntoChunks } from './repair';
 
 export type WikiEntry = {
@@ -295,7 +296,7 @@ export function buildWikipediaLinkPrompt(o: {
     '=== COURS À ENRICHIR ===',
     o.md,
     '',
-    'Réponds uniquement par le Markdown complet enrichi (sans balise ```markdown englobante ni commentaire).',
+    `Réponds uniquement par le Markdown complet enrichi. ${MARKDOWN_FORMAT_RULE}`,
   ].join('\n');
 }
 
@@ -317,11 +318,7 @@ export async function enrichCoursWikipediaWithGemini(o: {
     if (res.finishReason === 'MAX_TOKENS') {
       throw new TruncatedError('Réponse tronquée par Gemini lors de l’enrichissement Wikipédia.');
     }
-    return res.text
-      .trim()
-      .replace(/^```(?:markdown|md)?\s*\n?/i, '')
-      .replace(/\n?```\s*$/, '')
-      .trim();
+    return unwrapMarkdownFence(res.text).trim();
   };
 
   let finalMd: string;

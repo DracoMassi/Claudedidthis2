@@ -5,7 +5,7 @@ import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import { sha256Hex } from '../hash';
 import { extractAbbreviationCandidates, formatGlossaryForPrompt, loadGlossary, queuePendingCandidates } from './abbreviations';
-import { INLINE_AI_DIRECTIVE_RULE } from './checks';
+import { INLINE_AI_DIRECTIVE_RULE, MARKDOWN_FORMAT_RULE, unwrapMarkdownFence } from './checks';
 import { SVG_SCHEMA_PROMPT_RULE } from './figureBlocks';
 import { buildSvgLibraryPromptHint } from './svgLibrary';
 import type { GlossaryEntry } from '../gemini/router';
@@ -92,7 +92,7 @@ ${pageMappingRule}
     );
   }
 
-  parts.push('Réponds uniquement par le Markdown (suivi éventuellement de la ligne invisible abbrev_candidates).');
+  parts.push(`${MARKDOWN_FORMAT_RULE} (suivi éventuellement de la ligne invisible abbrev_candidates).`);
   return parts.join('\n\n');
 }
 
@@ -104,7 +104,7 @@ export function normalizeSinglePageMarker(md: string, pageNumber: number): strin
 
 export async function transcribeLot(lot: Lot, deps: { llm(lot: Lot): Promise<string> }): Promise<string> {
   const t = await deps.llm(lot);
-  const cleaned = t.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+  const cleaned = unwrapMarkdownFence(t).trim();
   const { cleanMd, candidates } = extractAbbreviationCandidates(cleaned);
   if (candidates.length) queuePendingCandidates(candidates);
   return lot.fromPage === lot.toPage && cleanMd ? normalizeSinglePageMarker(cleanMd, lot.fromPage) : cleanMd;

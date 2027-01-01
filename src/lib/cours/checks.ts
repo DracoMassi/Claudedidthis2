@@ -83,6 +83,101 @@ function extractMathSegments(s: string): { segments: { expr: string; display: bo
   return { segments, orphelins };
 }
 
+/**
+ * Consigne de format partagée par tous les chemins qui font produire du Markdown de cours
+ * (transcription, réparation, mise en page PDF, Wikipédia, khôlles/TD/fusion).
+ * Une fence englobante fait rendre tout le cours en bloc de code brut : elle est interdite.
+ */
+export const MARKDOWN_FORMAT_RULE =
+  'FORMAT DE SORTIE STRICT : réponds par le Markdown BRUT du cours, sans aucune balise de code englobante (jamais de ```markdown, ```md ni ``` autour du cours ; les ``` sont réservés aux blocs svg/circuit/graphe/chimie/chrono et au vrai code). Aucun préambule ni commentaire (« Voici… »). La première ligne est le marqueur <!-- page N --> ou le titre #. Formules : $…$ en ligne, $$…$$ en bloc sur leurs propres lignes avec une ligne vide avant/après ; jamais \\(…\\) ni \\[…\\] ; environnements autorisés : aligned, cases, pmatrix/bmatrix, array ; \\text{…} et \\mathrm{…} uniquement dans les $…$ ; espèces chimiques en \\ce{…} ou $\\text{Cl}^-$ ; titres # à #### en début de ligne, sans indentation ; un calcul multi-étapes = un bloc aligned, une égalité par ligne (\\\\).';
+
+const UNWRAP_FENCE_LANGS = new Set(['', 'markdown', 'md', 'latex', 'tex', 'text']);
+const FENCE_LINE_RE = /^\s*```\s*([A-Za-z][A-Za-z0-9_-]*)?\s*$/;
+
+function fenceContentLooksLikeCours(content: string): boolean {
+  return (
+    /^\s*#{1,4}\s+\S/m.test(content) ||
+    /<!--\s*page\s+\d+\s*-->/i.test(content) ||
+    /\$\$[\s\S]+?\$\$/.test(content) ||
+    /\$[^$\n]+\$/.test(content)
+  );
+}
+
+type WrappedFence = { start: number; end: number; content: string };
+
+/**
+ * Repère la première fence englobante de type markdown/md/latex/tex/text/sans langage
+ * dont le contenu est un cours (titre, marqueur de page ou formules), où qu'elle soit
+ * dans la réponse (préambule ou marqueur de page avant la fence inclus).
+ * Les fences internes svg/circuit/graphe/chimie/chrono/code sont traversées sans fermer l'englobante.
+ */
+function findWrappedMarkdownFence(lines: string[]): WrappedFence | null {
+  for (let start = 0; start < lines.length; start++) {
+    const open = lines[start].match(FENCE_LINE_RE);
+    if (!open) continue;
+    const lang = (open[1] ?? '').toLowerCase();
+    if (!UNWRAP_FENCE_LANGS.has(lang)) continue;
+
+    let innerLang: string | null = null;
+    let end = -1;
+    for (let i = start + 1; i < lines.length; i++) {
+      const m = lines[i].match(FENCE_LINE_RE);
+      if (!m) continue;
+      const inner = (m[1] ?? '').toLowerCase();
+      if (innerLang !== null) {
+        if (inner === '') innerLang = null;
+        continue;
+      }
+      if (inner === '') {
+        end = i;
+        break;
+      }
+      // Fence interne typée (svg, circuit, python…) : elle se refermera sur un ``` nu.
+      innerLang = inner;
+    }
+    if (end === -1) {
+      // Fence explicite jamais refermée (réponse tronquée) : on déballe jusqu'à la fin.
+      if (lang === '') continue;
+      end = lines.length;
+    }
+    const content = lines.slice(start + 1, end).join('\n');
+    if (fenceContentLooksLikeCours(content)) return { start, end, content };
+    // Pas un cours : on reprend la recherche après ce bloc pour ne pas déballer un vrai exemple.
+    start = end;
+  }
+  return null;
+}
+
+/** Vrai si le Markdown contient un cours enveloppé dans une balise de code englobante. */
+export function hasWrappedMarkdownFence(md: string): boolean {
+  return findWrappedMarkdownFence(md.replace(/\r\n/g, '\n').split('\n')) !== null;
+}
+
+/**
+ * Déballe les fences englobantes markdown/md/latex/tex/text/sans langage contenant un cours,
+ * où qu'elles soient (préambule « Voici… » en tête retiré si le cours commence par un titre
+ * ou un marqueur de page). Ne touche jamais aux blocs svg/circuit/graphe/chimie/chrono/code.
+ */
+export function unwrapMarkdownFence(md: string): string {
+  let lines = md.replace(/\r\n/g, '\n').split('\n');
+  for (let pass = 0; pass < 4; pass++) {
+    const found = findWrappedMarkdownFence(lines);
+    if (!found) break;
+    const before = lines.slice(0, found.start);
+    const after = found.end < lines.length ? lines.slice(found.end + 1) : [];
+    const beforeText = before.join('\n').trim();
+    const dropPreamble =
+      beforeText.length > 0 &&
+      beforeText.length <= 200 &&
+      !/^\s*#{1,4}\s/m.test(beforeText) &&
+      !/<!--\s*page\s+\d+\s*-->/i.test(beforeText) &&
+      /^(?:voici|here is|here's)\b/i.test(beforeText) &&
+      /^\s*(?:#{1,4}\s|<!--\s*page\s+\d+\s*-->)/m.test(found.content.trimStart());
+    lines = [...(dropPreamble ? [] : before), ...found.content.split('\n'), ...after];
+  }
+  return lines.join('\n');
+}
+
 /** Consigne partagée par l'import (transcribe.ts) et la réparation (repair.ts) pour exécuter et retirer les ordres écrits pour l'IA. */
 export const INLINE_AI_DIRECTIVE_RULE =
   'CONSIGNES ADRESSÉES À L’IA DANS LE DOCUMENT : si le cours contient une note écrite par l’étudiant pour une IA (ex. « Gemini, fais… », « Gémini, écris… », « Claude, complète… », « si Gemini/Claude lit ça, démontre-le… », « [IA : …] »), EXÉCUTE réellement cette demande à l’endroit exact (rédige la démonstration, complète les cas triviaux, trace le schéma SVG, explique ou corrige le point demandé avec rigueur) et SUPPRIME intégralement la phrase-consigne : elle ne doit JAMAIS être recopiée dans le cours final.';
@@ -274,6 +369,12 @@ export function checkCoursIntegrity(md: string, opts?: { matiere?: string; nivea
 /** Contrôles automatiques d'un cours transcrit : formules, titre, pages vides, passages illisibles, consignes IA restées en clair, intégrité et hors-BO. */
 export function checkMarkdown(md: string, opts?: { matiere?: string; niveau?: string }): Problem[] {
   const out: Problem[] = [];
+  if (hasWrappedMarkdownFence(md)) {
+    out.push({
+      code: 'lint',
+      message: 'Cours enveloppé dans une balise de code (```markdown) : il se rendrait en texte brut, la balise englobante doit être retirée.',
+    });
+  }
   const prose = stripMarkdownCode(md);
   const { segments, orphelins } = extractMathSegments(prose);
   for (const i of orphelins) {

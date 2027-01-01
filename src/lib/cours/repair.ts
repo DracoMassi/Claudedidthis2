@@ -4,7 +4,7 @@ import { toGeminiPart } from '../gemini/files';
 import { robustPost, type RobustCfg } from '../gemini/robust';
 import { getProgrammeLabel, isProgramNiveau } from '../generate/programmes';
 import type { Problem } from '../types';
-import { INLINE_AI_DIRECTIVE_RULE, checkMarkdown, detectInlineAiDirectives } from './checks';
+import { INLINE_AI_DIRECTIVE_RULE, MARKDOWN_FORMAT_RULE, checkMarkdown, detectInlineAiDirectives, unwrapMarkdownFence } from './checks';
 import type { Lot } from './chunk';
 import {
   applyFrenchMathTypography,
@@ -29,7 +29,8 @@ const NOISE_LINE_RE = /^(?:#{1,4}\s*)?\[?\s*de\s+\d+\s+[àa]\s+\d+\s*\]?\s*$/i;
 
 /** Nettoie les résidus mécaniques fréquents (lignes « de N à M », `\text{...}` hors maths, titre `#` manquant). */
 export function quickCleanCoursMarkdown(md: string, fallbackTitle?: string): string {
-  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  // Répare les cours déjà stockés enveloppés dans une fence ```markdown (rendus en texte brut).
+  const lines = unwrapMarkdownFence(md).split('\n');
   const cleanedLines: string[] = [];
   let inCode = false;
 
@@ -263,11 +264,7 @@ export function splitCoursIntoChunks(md: string, maxChars = 9000): string[] {
 }
 
 function cleanGeminiMarkdownResponse(text: string): string {
-  const stripped = text
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*\n?/i, '')
-    .replace(/\n?```\s*$/, '')
-    .trim();
+  const stripped = unwrapMarkdownFence(text).trim();
   const { cleanMd, candidates } = extractAbbreviationCandidates(stripped);
   if (candidates.length) queuePendingCandidates(candidates);
   return cleanMd;
@@ -371,7 +368,7 @@ export function buildRepairPrompt(o: CoursRepairOptions): string {
   }
 
   parts.push(`=== COURS À RÉPARER ===\n${o.md}`);
-  parts.push('Réponds uniquement par le Markdown complet corrigé (sans balise ```markdown englobante ni commentaire extérieur).');
+  parts.push(`Réponds uniquement par le Markdown complet corrigé. ${MARKDOWN_FORMAT_RULE}`);
   return parts.join('\n\n');
 }
 
@@ -694,7 +691,7 @@ export function buildPdfLayoutPrompt(o: PdfLayoutOptions): string {
     parts.push(`=== PRÉFÉRENCE DE MISE EN PAGE ===\n${o.userInstruction.trim()}`);
   }
   parts.push(`=== COURS MARKDOWN À METTRE EN PAGE ===\n${o.md}`);
-  parts.push('Réponds uniquement par le Markdown complet mis en page (sans balise ```markdown englobante ni commentaire extérieur).');
+  parts.push(`Réponds uniquement par le Markdown complet mis en page. ${MARKDOWN_FORMAT_RULE}`);
   return parts.join('\n\n');
 }
 

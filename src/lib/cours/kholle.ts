@@ -2,6 +2,7 @@ import { toBase64 } from '../bytes';
 import { isAbortError, withTimeoutSignal } from '../net';
 import { getProgrammeLabel, isProgramNiveau } from '../generate/programmes';
 import { robustPost, type RobustCfg } from '../gemini/robust';
+import { MARKDOWN_FORMAT_RULE, unwrapMarkdownFence } from './checks';
 
 export type RssItem = {
   title: string;
@@ -343,7 +344,7 @@ export async function fetchRssPdfAsFile(
 }
 
 function cleanMd(raw: string): string {
-  return raw.trim().replace(/^```(?:markdown|md)?\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+  return unwrapMarkdownFence(raw).trim();
 }
 
 function buildFileParts(files: InlineBinaryFile[], maxBytes = 15 * 1024 * 1024): unknown[] {
@@ -391,7 +392,7 @@ export function buildKhollePrompt(o: {
     `- N'omets aucune question de cours ni hypothèse du programme fourni.`,
     boBlock(o.niveau, o.programme),
     o.textInput.trim() ? `=== TEXTE DU PROGRAMME DE KHÔLLE ===\n${o.textInput.trim()}` : '',
-    'Réponds uniquement par le Markdown complet.',
+    `Réponds uniquement par le Markdown complet. ${MARKDOWN_FORMAT_RULE}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -435,7 +436,7 @@ export function buildTdPrompt(o: {
     boBlock(o.niveau, o.programme),
     o.enonceText.trim() ? `=== ÉNONCÉ ===\n${o.enonceText.trim()}` : '',
     o.corrigeText.trim() ? `=== CORRIGÉ ===\n${o.corrigeText.trim()}` : '',
-    'Réponds uniquement par le Markdown complet.',
+    `Réponds uniquement par le Markdown complet. ${MARKDOWN_FORMAT_RULE}`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -482,7 +483,7 @@ export function buildFusionPrompt(o: {
     boBlock(o.niveau, o.programme),
     o.polyText.trim() ? `=== POLYCOPIÉ OFFICIEL ===\n${o.polyText.trim()}` : '',
     o.notesText.trim() ? `=== NOTES MANUSCRITES ===\n${o.notesText.trim()}` : '',
-    'Réponds uniquement par le Markdown fusionné complet.',
+    `Réponds uniquement par le Markdown fusionné complet. ${MARKDOWN_FORMAT_RULE}`,
   ].filter(Boolean).join('\n\n');
 }
 

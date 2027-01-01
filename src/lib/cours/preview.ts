@@ -2,6 +2,7 @@ import { renderRich } from '../render/rich';
 import { getCodeLanguageLabel, highlightCodeInto } from './codeHighlight';
 import { parseFigureBlock, type FigureActionPayload } from './figureBlocks';
 import { buildDualFigureEl, buildFigureEl, descriptionToFigureSvg, renderCodeFigure, type FigureRenderContext } from './figureSvg';
+import { unwrapMarkdownFence } from './checks';
 import { isWikipediaFriendlyMatiere, splitTextWithWikipediaLinks } from './wikipedia';
 
 const sansFrontMatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
@@ -29,7 +30,7 @@ const isStructuralMdLine = (trimmed: string): boolean =>
  * par un changement de page du document scanné.
  */
 export function mergePdfScanPageBreaks(md: string): string {
-  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  const lines = unwrapMarkdownFence(md).split('\n');
   const out: string[] = [];
   let inCode = false;
 
@@ -95,7 +96,7 @@ export function extractCoursTitle(md: string, fallback?: string): string {
     }
   }
   const body = sansFrontMatter(md);
-  const h1 = body.match(/^#\s+(.+)$/m);
+  const h1 = unwrapMarkdownFence(body).match(/^\s*#\s+(.+)$/m);
   if (h1?.[1]) {
     const clean = h1[1].replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`]/g, '').trim();
     if (clean) return clean;
@@ -355,7 +356,7 @@ export type CoursTocEntry = { id: string; level: number; title: string };
 /** Extrait la table des matières d'un cours Markdown (titres # à #### avec les mêmes IDs que renderMarkdownPreview). */
 export function extractCoursToc(md: string): CoursTocEntry[] {
   const toc: CoursTocEntry[] = [];
-  const lines = sansFrontMatter(md).split(/\r?\n/);
+  const lines = sansFrontMatter(unwrapMarkdownFence(md)).split(/\r?\n/);
   let inCode = false;
   let inFigure = false;
   for (const line of lines) {
@@ -373,7 +374,7 @@ export function extractCoursToc(md: string): CoursTocEntry[] {
       continue;
     }
     if (inCode || NOISE_LINE_RE.test(t)) continue;
-    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    const h = line.trim().match(/^(#{1,4})\s+(.*)$/);
     if (h) {
       const title = h[2].replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/[*_`]/g, '').trim();
       toc.push({ id: `md-sec-${toc.length}`, level: h[1].length, title });
@@ -522,7 +523,9 @@ export function renderMarkdownPreview(
   root.innerHTML = '';
 
   const hidePageMarkers = opts?.hidePageMarkers ?? true;
-  const effectiveMd = hidePageMarkers ? mergePdfScanPageBreaks(md) : md;
+  // Filet : un cours encore enveloppé dans une fence markdown se rend comme Markdown, pas en <pre> brut.
+  const unwrappedMd = unwrapMarkdownFence(md);
+  const effectiveMd = hidePageMarkers ? mergePdfScanPageBreaks(unwrappedMd) : unwrappedMd;
   const allowWiki = opts?.wikipediaLinks ?? isWikipediaFriendlyMatiere(opts?.matiere);
   const seenSlugs = new Set<string>();
   for (const m of effectiveMd.matchAll(/https?:\/\/[a-z-]+\.wikipedia\.org\/wiki\/([^\s)]+)/gi)) {
@@ -938,7 +941,7 @@ export function renderMarkdownPreview(
     }
 
     // Titres # à ####
-    const h = line.match(/^(#{1,4})\s+(.*)$/);
+    const h = line.trim().match(/^(#{1,4})\s+(.*)$/);
     if (h) {
       flushAll();
       lastSvgSig = null;
