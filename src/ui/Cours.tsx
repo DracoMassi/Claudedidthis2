@@ -12,6 +12,7 @@ import { checkMarkdown } from '../lib/cours/checks';
 import { estimateCoursImport, formatImportEstimate } from '../lib/cours/estimate';
 import { extractFigureContext, findFigureOriginalInMarkdown, inferFigurePage, updateFigureInMarkdown, type FigureActionPayload } from '../lib/cours/figureBlocks';
 import { parseDataUrlBytes, runUniversalFigurePipeline, type PipelineDiscipline } from '../lib/cours/figureQuality';
+import { showFigureInlineError, syncFigureBusyState } from '../lib/cours/figureSvg';
 import { deduplicateCoursMarkdown } from '../lib/cours/mathPdfKit';
 import { extractCoursTitle, extractCoursToc, mergePdfScanPageBreaks, renderMarkdownPreview, setAllSpoilersOpen } from '../lib/cours/preview';
 import type { LotInfo } from '../lib/cours/queue';
@@ -28,7 +29,6 @@ import { enrichCoursWikipediaWithGemini, isWikipediaFriendlyMatiere } from '../l
 import { saveCours } from '../lib/cours/save';
 import { ConflictError } from '../lib/errors';
 import { RequestBudget } from '../lib/gemini/budget';
-import { generateNanoBananaImage } from '../lib/gemini/client';
 import { type RobustCfg } from '../lib/gemini/robust';
 import { resolveModelsForTask } from '../lib/gemini/router';
 import { dismissJob } from '../lib/jobs/store';
@@ -130,7 +130,10 @@ export default function Cours({
   const [readerOpen, setReaderOpen] = useState(false);
   const [pdfExportOpen, setPdfExportOpen] = useState(false);
   const [shareImportOpen, setShareImportOpen] = useState(false);
-  const [generatingFigureKey, setGeneratingFigureKey] = useState<string | null>(null);
+  const figureActionBusyRef = useRef<boolean>(false);
+  const figureBusyKeyRef = useRef<string | null>(null);
+  const figureBusyStatusRef = useRef<string>('');
+  const pendingFigureAnchorRef = useRef<string | null>(null);
   const [cropTarget, setCropTarget] = useState<{
     caption: string;
     desc: string;
@@ -585,6 +588,18 @@ export default function Cours({
   const total = lots.length ? lots[lots.length - 1].toPage : 0;
   const lotOf = lots.find((l) => page >= l.fromPage && page <= l.toPage);
 
+  const applyFigureBusy = useCallback((busyKey: string | null, statusText?: string) => {
+    figureBusyKeyRef.current = busyKey;
+    figureBusyStatusRef.current = statusText ?? '';
+    syncFigureBusyState(preview.current, busyKey, statusText);
+    syncFigureBusyState(modalPreview.current, busyKey, statusText);
+  }, []);
+
+  const applyFigureError = useCallback((busyKey: string, errorText: string) => {
+    showFigureInlineError(preview.current, busyKey, errorText);
+    showFigureInlineError(modalPreview.current, busyKey, errorText);
+  }, []);
+
   const handleFigureAction = useCallback(async (action: FigureActionPayload) => {
     if (!view) return;
 
@@ -612,64 +627,22 @@ export default function Cours({
       return;
     }
 
+    // Verrou synchrone anti double-clic : empêche deux générations parallèles et un double appel quota
+    if (figureActionBusyRef.current) return;
+
+    const busyKey = action.rawKind === 'block' ? `block:${action.blockIndex}` : `${action.rawKind}:${action.desc}`;
     const s = getSettings();
     if (!s.geminiKey) {
-      setMsg('Ajoute ta clé Gemini dans Réglages pour générer un schéma.');
+      const noKeyMsg = 'Ajoute ta clé Gemini dans Réglages pour générer un schéma.';
+      applyFigureError(busyKey, noKeyMsg);
+      setMsg(noKeyMsg);
       return;
     }
-    const busyKey = action.rawKind === 'block' ? `block:${action.blockIndex}` : `${action.rawKind}:${action.desc}`;
-    setGeneratingFigureKey(busyKey);
+
+    figureActionBusyRef.current = true;
+    applyFigureBusy(busyKey, 'Régénération du schéma SVG…');
     setMsg('');
 
-    if (action.kind === 'banana') {
-      try {
-        setMsg('Nano Banana · Génération d’une illustration scientifique…');
-        const existingOriginalUrl =
-          action.rawKind === 'block' ? findFigureOriginalInMarkdown(view.md, action.blockIndex) : undefined;
-        const croppedBytes = parseDataUrlBytes(existingOriginalUrl);
-        const sourceImage = croppedBytes
-          ?? (lots.length > 0
-            ? await captureSourcePageForGemini(lots, inferFigurePage(rawMdForPagesRef.current || view.md, action.desc, page))
-            : undefined);
-        const prompt = [
-          'Crée une illustration pédagogique ultra-propre style manuel scientifique français sur fond blanc pur (#FFFFFF), nette, sans filigrane et sans texte en anglais.',
-          `Sujet : ${action.desc || action.caption || 'Schéma scientifique'}${view.meta.matiere ? ` (${view.meta.matiere})` : ''}.`,
-          action.caption && action.caption !== action.desc ? `Légende : ${action.caption}.` : '',
-          'Écris tous les éventuels libellés STRICTEMENT en français, bien espacés et lisibles.',
-        ].filter(Boolean).join('\n');
-        const currentMd = viewMdRef.current || view.md;
-        const img = await generateNanoBananaImage({
-          key: s.geminiKey,
-          prompt,
-          sourceImage,
-        });
-        const next = updateFigureInMarkdown(
-          currentMd,
-          { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
-          (old) => ({
-            ...old,
-            active: 'original',
-            caption: old.caption || action.desc || action.caption,
-            original: img.dataUrl,
-          }),
-        );
-        if (next.updated) {
-          setUndoMd(currentMd);
-          viewMdRef.current = next.md;
-          setView((prev) => (prev ? { ...prev, md: next.md } : prev));
-        }
-        setMsg(
-          next.updated
-            ? 'Illustration Nano Banana ajoutée.'
-            : 'Illustration générée, mais impossible de la placer automatiquement dans le cours.',
-        );
-      } catch (e) {
-        setMsg(messageFor(e));
-      } finally {
-        setGeneratingFigureKey(null);
-      }
-      return;
-    }
     try {
       const budget = new RequestBudget({ perMinute: s.maxPerMinute, perDay: s.maxPerDay }, undefined, 'sequentia.budget');
       const r = resolveModelsForTask('layout', s);
@@ -680,14 +653,15 @@ export default function Cours({
         task: r.task,
         taskLabel: r.taskLabel,
         reason: r.reason,
-        onEvent: (e) => setMsg(`Schéma SVG — ${e.message}`),
+        onEvent: (e) => applyFigureBusy(busyKey, `Schéma SVG — ${e.message}`),
       };
+      const currentMd = viewMdRef.current || view.md;
       const existingOriginalUrl =
-        action.rawKind === 'block' ? findFigureOriginalInMarkdown(view.md, action.blockIndex) : undefined;
+        action.rawKind === 'block' ? findFigureOriginalInMarkdown(currentMd, action.blockIndex) : undefined;
       const croppedBytes = parseDataUrlBytes(existingOriginalUrl);
       const sourceImage = croppedBytes
         ?? (lots.length > 0
-          ? await captureSourcePageForGemini(lots, inferFigurePage(rawMdForPagesRef.current || view.md, action.desc, page))
+          ? await captureSourcePageForGemini(lots, inferFigurePage(rawMdForPagesRef.current || currentMd, action.desc, page))
           : undefined);
       const matNorm = (view.meta.matiere || '').toLowerCase();
       const discipline: PipelineDiscipline = /sii|si\b|ing[eé]nieur|m[eé]ca|cin[eé]mat/.test(matNorm)
@@ -705,18 +679,18 @@ export default function Cours({
         caption: action.caption,
         matiere: view.meta.matiere,
         discipline,
-        surroundingContext: extractFigureContext(view.md, action.desc),
+        surroundingContext: extractFigureContext(currentMd, action.desc),
         sourceImage,
         isCropped: Boolean(croppedBytes),
         qaMode: sourceImage ? 'always' : 'auto',
-        onStatus: (m) => setMsg(m),
+        onStatus: (m) => applyFigureBusy(busyKey, m),
       });
       const svg = result.svg;
       const u = budget.used();
       setUsed(`${u.day}/${u.limit}`);
-      const currentMd = viewMdRef.current || view.md;
+      const latestMd = viewMdRef.current || currentMd;
       const next = updateFigureInMarkdown(
-        currentMd,
+        latestMd,
         { rawKind: action.rawKind, blockIndex: action.blockIndex, caption: action.caption, desc: action.desc },
         (old) => ({
           ...old,
@@ -726,9 +700,13 @@ export default function Cours({
         }),
       );
       if (next.updated) {
-        setUndoMd(currentMd);
+        pendingFigureAnchorRef.current = busyKey;
+        skipNextPreviewDebounceRef.current = true;
+        setUndoMd(latestMd);
         viewMdRef.current = next.md;
         setView((prev) => (prev ? { ...prev, md: next.md } : prev));
+      } else {
+        applyFigureError(busyKey, 'Schéma généré, mais l’emplacement n’a pas pu être remplacé automatiquement.');
       }
       setMsg(
         next.updated
@@ -736,11 +714,14 @@ export default function Cours({
           : 'Schéma généré, mais l’emplacement n’a pas pu être remplacé automatiquement.',
       );
     } catch (e) {
-      setMsg(messageFor(e));
+      const errMsg = messageFor(e);
+      applyFigureError(busyKey, errMsg);
+      setMsg(errMsg);
     } finally {
-      setGeneratingFigureKey(null);
+      figureActionBusyRef.current = false;
+      applyFigureBusy(null);
     }
-  }, [view, lots, page]);
+  }, [view, lots, page, applyFigureBusy, applyFigureError]);
 
   const applyCroppedOriginal = (dataUrl: string) => {
     if (!view || !cropTarget) return;
@@ -763,9 +744,56 @@ export default function Cours({
     setMsg('Ton schéma original est enregistré. Tu peux basculer librement entre « Mon schéma » et « Schéma généré ».');
   };
 
+  const renderWithScrollAnchor = useCallback(<T,>(container: HTMLElement, anchorKey: string | null, run: () => T): T => {
+    const findScrollParent = (el: HTMLElement | null): HTMLElement | null => {
+      let cur = el?.parentElement ?? null;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        const st = window.getComputedStyle(cur);
+        if (/(auto|scroll)/.test(st.overflowY) && cur.scrollHeight > cur.clientHeight + 2) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    };
+    const scrollParent = findScrollParent(container);
+    const prevScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY;
+    const prevHeight = container.offsetHeight;
+    const prevMinHeight = container.style.minHeight;
+    const figsBefore = [...container.querySelectorAll<HTMLElement>('figure[data-figure-busy-key]')];
+    const anchorIdx = anchorKey ? figsBefore.findIndex((f) => f.dataset.figureBusyKey === anchorKey) : -1;
+    const anchorTopBefore = anchorIdx >= 0 ? figsBefore[anchorIdx].getBoundingClientRect().top : null;
+
+    if (prevHeight > 0) container.style.minHeight = `${prevHeight}px`;
+    const result = run();
+    if (figureBusyKeyRef.current) {
+      syncFigureBusyState(container, figureBusyKeyRef.current, figureBusyStatusRef.current);
+    }
+
+    if (anchorKey) {
+      const figsAfter = [...container.querySelectorAll<HTMLElement>('figure[data-figure-busy-key]')];
+      const matchAfter = figsAfter.find((f) => f.dataset.figureBusyKey === anchorKey)
+        ?? (anchorIdx >= 0 && anchorIdx < figsAfter.length ? figsAfter[anchorIdx] : undefined);
+      if (matchAfter && anchorTopBefore !== null) {
+        const delta = matchAfter.getBoundingClientRect().top - anchorTopBefore;
+        if (Math.abs(delta) > 1) {
+          if (scrollParent) scrollParent.scrollTop += delta;
+          else window.scrollBy({ top: delta, behavior: 'auto' });
+        }
+      } else if (scrollParent) {
+        scrollParent.scrollTop = prevScrollTop;
+      } else {
+        window.scrollTo({ top: prevScrollTop, behavior: 'auto' });
+      }
+    }
+
+    window.requestAnimationFrame(() => {
+      container.style.minHeight = prevMinHeight;
+    });
+    return result;
+  }, []);
+
   useEffect(() => {
     if (!view || readerOpen) return;
-    const docKey = `${view.id ?? view.originalPath ?? 'draft'}:${rightPane}:${mobilePane}:${desktopLayout}:${wikiLinksActive}:${maskMode}:${lots.length}:${generatingFigureKey ?? ''}`;
+    const docKey = `${view.id ?? view.originalPath ?? 'draft'}:${rightPane}:${mobilePane}:${desktopLayout}:${wikiLinksActive}:${maskMode}:${lots.length}`;
     const immediate = docKey !== lastPreviewDocKeyRef.current || skipNextPreviewDebounceRef.current;
     lastPreviewDocKeyRef.current = docKey;
     skipNextPreviewDebounceRef.current = false;
@@ -773,16 +801,20 @@ export default function Cours({
     const runPreview = () => {
       const baseChecks = checkMarkdown(view.md, { matiere: view.meta.matiere, niveau: view.meta.niveau });
       if (preview.current) {
-        const r = renderMarkdownPreview(preview.current, view.md, {
-          wikipediaLinks: wikiLinksActive,
-          matiere: view.meta.matiere,
-          hidePageMarkers: true,
-          interactiveFigures: true,
-          maskMode,
-          onFigureAction: (a) => { void handleFigureAction(a); },
-          hasSource: lots.length > 0,
-          generatingFigureKey,
-        });
+        const anchorKey = pendingFigureAnchorRef.current;
+        pendingFigureAnchorRef.current = null;
+        const r = renderWithScrollAnchor(preview.current, anchorKey, () =>
+          renderMarkdownPreview(preview.current!, view.md, {
+            wikipediaLinks: wikiLinksActive,
+            matiere: view.meta.matiere,
+            hidePageMarkers: true,
+            interactiveFigures: true,
+            maskMode,
+            onFigureAction: (a) => { void handleFigureAction(a); },
+            hasSource: lots.length > 0,
+            generatingFigureKey: figureBusyKeyRef.current,
+          }),
+        );
         setWikiLinkCount(r.wikiLinkCount);
         setMaskCount(r.maskableCount);
         setProblems([...baseChecks.filter((p) => p.code !== 'katex'), ...r.katexErrors.map((message): Problem => ({ code: 'katex', message }))]);
@@ -797,23 +829,27 @@ export default function Cours({
     }
     const timer = window.setTimeout(runPreview, 160);
     return () => window.clearTimeout(timer);
-  }, [view, readerOpen, rightPane, mobilePane, desktopLayout, wikiLinksActive, maskMode, handleFigureAction, lots.length, generatingFigureKey]);
+  }, [view, readerOpen, rightPane, mobilePane, desktopLayout, wikiLinksActive, maskMode, handleFigureAction, lots.length, renderWithScrollAnchor]);
 
   useEffect(() => {
     if (!view || !readerOpen || !modalPreview.current) return;
-    const r = renderMarkdownPreview(modalPreview.current, view.md, {
-      wikipediaLinks: wikiLinksActive,
-      matiere: view.meta.matiere,
-      hidePageMarkers: true,
-      interactiveFigures: true,
-      maskMode,
-      onFigureAction: (a) => { void handleFigureAction(a); },
-      hasSource: lots.length > 0,
-      generatingFigureKey,
-    });
+    const anchorKey = pendingFigureAnchorRef.current;
+    pendingFigureAnchorRef.current = null;
+    const r = renderWithScrollAnchor(modalPreview.current, anchorKey, () =>
+      renderMarkdownPreview(modalPreview.current!, view.md, {
+        wikipediaLinks: wikiLinksActive,
+        matiere: view.meta.matiere,
+        hidePageMarkers: true,
+        interactiveFigures: true,
+        maskMode,
+        onFigureAction: (a) => { void handleFigureAction(a); },
+        hasSource: lots.length > 0,
+        generatingFigureKey: figureBusyKeyRef.current,
+      }),
+    );
     setWikiLinkCount(r.wikiLinkCount);
     setMaskCount(r.maskableCount);
-  }, [view, readerOpen, wikiLinksActive, maskMode, handleFigureAction, lots.length, generatingFigureKey]);
+  }, [view, readerOpen, wikiLinksActive, maskMode, handleFigureAction, lots.length, renderWithScrollAnchor]);
 
   useEffect(() => {
     setImgUrl('');

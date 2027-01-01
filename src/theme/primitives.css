@@ -4987,7 +4987,7 @@ button:hover > .menu-caret {
   }
 }
 
-/* ───────── Partage chiffré (ShareBundleModal) & bouton Nano Banana ───────── */
+/* ───────── Partage chiffré (ShareBundleModal) ───────── */
 .share-modal-overlay {
   position: fixed;
   inset: 0;
@@ -5143,43 +5143,10 @@ button:hover > .menu-caret {
   letter-spacing: 0.04em;
 }
 
-/* Bouton banane compact à côté des actions de schéma */
-.md-figure-btn.md-figure-banana-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  min-width: 32px;
-  height: 30px;
-  min-height: 30px;
-  padding: 0;
-  border-radius: 8px;
-  border-color: color-mix(in srgb, #FACC15 45%, var(--hair));
-  background: color-mix(in srgb, #FACC15 10%, var(--surface, transparent));
-  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
-}
-
-.md-figure-btn.md-figure-banana-btn:hover:not(:disabled) {
-  border-color: #EAB308;
-  background: color-mix(in srgb, #FACC15 22%, var(--surface, transparent));
-  transform: translateY(-1px);
-}
-
-.md-figure-btn.md-figure-banana-btn svg {
-  display: block;
-}
-
 @media (max-width: 640px) {
   .md-figure-btn {
     min-height: 36px;
     padding: 6px 12px;
-    touch-action: manipulation;
-  }
-  .md-figure-btn.md-figure-banana-btn {
-    width: 38px;
-    min-width: 38px;
-    height: 36px;
-    min-height: 36px;
     touch-action: manipulation;
   }
 }

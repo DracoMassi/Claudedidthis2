@@ -744,6 +744,32 @@ export function deduplicateCoursMarkdown(md: string): DeduplicateResult {
       continue;
     }
 
+    if (block.kind === 'figure' || (block.kind === 'code' && /^```\s*svg\b/i.test(block.raw.trim()))) {
+      const svgMatch = block.raw.match(/<svg[\s\S]*?<\/svg>/i);
+      const svgSig = svgMatch ? svgMatch[0].replace(/\s+/g, '') : '';
+      if (svgSig.length >= 24) {
+        const prevIdx = kept.length - 1;
+        const prevBlock = prevIdx >= 0 ? kept[prevIdx] : null;
+        const prevIsSvg =
+          prevBlock &&
+          prevBlock.kind !== 'dropped' &&
+          (prevBlock.kind === 'figure' || (prevBlock.kind === 'code' && /^```\s*svg\b/i.test(prevBlock.raw.trim())));
+        if (prevIsSvg) {
+          const prevMatch = prevBlock.raw.match(/<svg[\s\S]*?<\/svg>/i);
+          const prevSig = prevMatch ? prevMatch[0].replace(/\s+/g, '') : '';
+          if (prevSig === svgSig) {
+            const newIsRicher = block.kind === 'figure' && (prevBlock.kind === 'code' || (/^original:/im.test(block.raw) && !/^original:/im.test(prevBlock.raw)));
+            if (newIsRicher) {
+              kept[prevIdx] = block;
+              upgradedBlocks++;
+            }
+            removedBlocks++;
+            continue;
+          }
+        }
+      }
+    }
+
     kept.push(block);
   }
 

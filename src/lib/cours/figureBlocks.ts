@@ -14,7 +14,6 @@ export type ParsedFigureBlock = {
 
 export type FigureActionPayload =
   | { kind: 'generate'; caption: string; desc: string; blockIndex?: number; rawKind: 'placeholder' | 'block' | 'svg' }
-  | { kind: 'banana'; caption: string; desc: string; blockIndex?: number; rawKind: 'placeholder' | 'block' | 'svg' }
   | { kind: 'crop'; caption: string; desc: string; blockIndex?: number; rawKind: 'placeholder' | 'block' | 'svg' }
   | { kind: 'switch'; choice: FigureChoice; caption: string; desc: string; blockIndex: number };
 
@@ -182,7 +181,7 @@ export function updateFigureInMarkdown(
     return { md, updated: false };
   }
 
-  // 2. Bloc ` ```svg ` existant (matching normalisé par caption/aria-label, puis repli premier SVG nu si unique)
+  // 2. Bloc ` ```svg `, `<svg>...</svg>` nu ou fragment SVG orphelin (hors `:::figure` et hors code non-SVG)
   if (target.rawKind === 'svg') {
     const norm = (s: string) =>
       s
@@ -194,14 +193,40 @@ export function updateFigureInMarkdown(
     const wanted = norm(target.caption || target.desc || '');
     const candidates: Array<{ start: number; end: number; rawSvg: string; labelNorm: string }> = [];
     for (let i = 0; i < lines.length; i++) {
-      if (/^```\s*svg\b/i.test(lines[i].trim())) {
-        if (i > 0 && lines[i - 1].trim() !== '' && /^original:|^caption:|^active:|^:::figure/i.test(lines[i - 1].trim())) {
-          continue;
-        }
+      const trimmed = lines[i].trim();
+      if (/^:::figure\s*$/i.test(trimmed)) {
+        i++;
+        while (i < lines.length && lines[i].trim() !== ':::') i++;
+        continue;
+      }
+      if (/^```\s*svg\b/i.test(trimmed)) {
         let j = i + 1;
         while (j < lines.length && !lines[j].trim().startsWith('```')) j++;
         const rawSvg = lines.slice(i + 1, j).join('\n').trim();
         candidates.push({ start: i, end: j, rawSvg, labelNorm: norm(extractSvgLabel(rawSvg)) });
+        i = j;
+        continue;
+      }
+      if (trimmed.startsWith('```')) {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].trim().startsWith('```')) j++;
+        i = j;
+        continue;
+      }
+      const looksLikeOrphanSvg =
+        /^<(?:line|rect|circle|ellipse|path|polygon|polyline|g|defs|text)\b/i.test(trimmed) &&
+        lines.slice(i, Math.min(lines.length, i + 60)).some((l) => /<\/svg>/i.test(l));
+      if (/^<svg\b/i.test(trimmed) || looksLikeOrphanSvg) {
+        let j = i;
+        if (!/<\/svg>/i.test(trimmed)) {
+          j++;
+          while (j < lines.length && !/<\/svg>/i.test(lines[j])) j++;
+        }
+        const rawChunk = lines.slice(i, Math.min(j + 1, lines.length)).join('\n').trim();
+        const normalizedSvg = /^<svg\b/i.test(rawChunk)
+          ? rawChunk
+          : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260">${rawChunk.replace(/<\/svg>\s*$/i, '')}</svg>`;
+        candidates.push({ start: i, end: j, rawSvg: normalizedSvg, labelNorm: norm(extractSvgLabel(normalizedSvg)) });
         i = j;
       }
     }

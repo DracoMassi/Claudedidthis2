@@ -1455,6 +1455,85 @@ function buildInteractiveGraphFigureEl(
   return fig;
 }
 
+function setFigureBusyDom(fig: HTMLElement, busy: boolean, statusText?: string): void {
+  fig.classList.toggle('is-busy', busy);
+  fig.setAttribute('aria-busy', busy ? 'true' : 'false');
+
+  const canvas = fig.querySelector<HTMLElement>('.md-figure-canvas');
+  let overlay = canvas?.querySelector<HTMLElement>('.md-figure-busy-overlay') ?? null;
+  if (busy && canvas) {
+    fig.querySelector('.md-figure-inline-error')?.remove();
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = 'md-figure-busy-overlay';
+      overlay.setAttribute('role', 'status');
+      overlay.setAttribute('aria-live', 'polite');
+      const spinner = document.createElement('span');
+      spinner.className = 'md-figure-busy-spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'md-figure-busy-label';
+      overlay.append(spinner, label);
+      canvas.append(overlay);
+    }
+    const label = overlay.querySelector<HTMLElement>('.md-figure-busy-label');
+    if (label) label.textContent = statusText || 'Régénération en cours…';
+  } else {
+    overlay?.remove();
+  }
+
+  fig.querySelectorAll<HTMLButtonElement>('.md-figure-actions button').forEach((btn) => {
+    btn.disabled = busy;
+    if (btn.dataset.figureRegen === '1') {
+      if (busy) {
+        if (!btn.dataset.idleLabel) btn.dataset.idleLabel = btn.textContent || '';
+        btn.textContent = btn.dataset.busyLabel || 'Régénération…';
+      } else if (btn.dataset.idleLabel) {
+        btn.textContent = btn.dataset.idleLabel;
+      }
+    }
+  });
+}
+
+/** Met à jour l'état visuel de régénération directement dans le DOM sans vider la prévisualisation ni remonter le scroll. */
+export function syncFigureBusyState(container: HTMLElement | null, busyKey: string | null, statusText?: string): void {
+  if (!container) return;
+  container.querySelectorAll<HTMLElement>('figure[data-figure-busy-key]').forEach((fig) => {
+    const match = Boolean(busyKey && fig.dataset.figureBusyKey === busyKey);
+    setFigureBusyDom(fig, match, match ? statusText : undefined);
+  });
+}
+
+/** Affiche un message d'erreur compact directement sous la figure concernée (ex. erreur de régénération). */
+export function showFigureInlineError(container: HTMLElement | null, busyKey: string, errorText: string): void {
+  if (!container || !errorText.trim()) return;
+  container.querySelectorAll<HTMLElement>('figure[data-figure-busy-key]').forEach((fig) => {
+    if (fig.dataset.figureBusyKey !== busyKey) return;
+    let box = fig.querySelector<HTMLElement>('.md-figure-inline-error');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'md-figure-inline-error';
+      box.setAttribute('role', 'alert');
+      const text = document.createElement('span');
+      text.className = 'md-figure-inline-error-text';
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'md-figure-inline-error-close';
+      close.setAttribute('aria-label', 'Fermer le message');
+      close.textContent = '×';
+      close.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        box?.remove();
+      });
+      box.append(text, close);
+      fig.append(box);
+    }
+    const textEl = box.querySelector<HTMLElement>('.md-figure-inline-error-text');
+    if (textEl) textEl.textContent = errorText;
+  });
+}
+
 export function buildFigureEl(
   svgMarkup: string,
   caption: string,
@@ -1485,39 +1564,24 @@ export function buildFigureEl(
     const rawKind = meta?.rawKind ?? 'placeholder';
     const desc = (meta?.desc || caption || '').trim();
     const busyKey = `${rawKind}:${desc}`;
+    fig.dataset.figureBusyKey = busyKey;
     const isBusy = Boolean(ctx.generatingKey && ctx.generatingKey === busyKey);
     const bar = document.createElement('div');
     bar.className = 'md-figure-actions';
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Actions sur le schéma');
 
-    const makeBananaBtn = (onClick: () => void, disabled: boolean) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'md-figure-btn md-figure-banana-btn';
-      b.disabled = disabled;
-      b.title = 'Illustration Nano Banana (exceptionnel — image raster)';
-      b.setAttribute('aria-label', 'Générer une illustration avec Nano Banana');
-      b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 15.8c3.6 3.5 9.8 3.6 13.4-1.3 1.4-1.9 2.1-4.3 2.1-6.9 0-.7-.4-1.2-1-1.3-.5-.1-1 .2-1.2.7-.6 1.9-1.5 3.6-2.9 5-2.1 2-5.1 2.7-8.4 1.8-.6-.2-1.3-.1-1.8.3-.6.5-.7 1.2-.2 1.7Z" fill="#FACC15" stroke="#A16207" stroke-width="1.4" stroke-linejoin="round"/><path d="M18.9 5.9l.8-2.1" stroke="#713F12" stroke-width="1.6" stroke-linecap="round"/><path d="M4.6 14.3l-1.1.8" stroke="#713F12" stroke-width="1.5" stroke-linecap="round"/></svg>';
-      b.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onClick();
-      });
-      return b;
-    };
-
     if (isFallback) {
+      const genBtn = makeActionBtn(
+        'Générer le schéma',
+        () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
+        { primary: true, disabled: isBusy, title: 'Générer un schéma vectoriel SVG propre via Gemini' },
+      );
+      genBtn.dataset.figureRegen = '1';
+      genBtn.dataset.idleLabel = 'Générer le schéma';
+      genBtn.dataset.busyLabel = 'Génération…';
       bar.append(
-        makeActionBtn(
-          isBusy ? 'Génération…' : 'Générer le schéma',
-          () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
-          { primary: true, disabled: isBusy, title: 'Générer un schéma vectoriel SVG propre via Gemini' },
-        ),
-        makeBananaBtn(
-          () => ctx.onFigureAction?.({ kind: 'banana', caption: caption.trim(), desc, rawKind }),
-          isBusy,
-        ),
+        genBtn,
         makeActionBtn(
           ctx.hasSource ? 'Découper l’original' : 'Importer mon schéma',
           () => ctx.onFigureAction?.({ kind: 'crop', caption: caption.trim(), desc, rawKind }),
@@ -1526,24 +1590,26 @@ export function buildFigureEl(
       );
       fig.append(bar);
     } else if (rawKind === 'svg') {
+      const regenBtn = makeActionBtn(
+        'Régénérer',
+        () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
+        { disabled: isBusy, title: 'Demander à Gemini une nouvelle version SVG de ce schéma' },
+      );
+      regenBtn.dataset.figureRegen = '1';
+      regenBtn.dataset.idleLabel = 'Régénérer';
+      regenBtn.dataset.busyLabel = 'Régénération…';
       bar.append(
         makeActionBtn(
           ctx.hasSource ? 'Ajouter mon schéma' : 'Importer mon schéma',
           () => ctx.onFigureAction?.({ kind: 'crop', caption: caption.trim(), desc, rawKind }),
           { disabled: isBusy, title: 'Ajouter ton schéma original pour pouvoir basculer entre les deux' },
         ),
-        makeActionBtn(
-          isBusy ? 'Régénération…' : 'Régénérer',
-          () => ctx.onFigureAction?.({ kind: 'generate', caption: caption.trim(), desc, rawKind }),
-          { disabled: isBusy, title: 'Demander à Gemini une nouvelle version SVG de ce schéma' },
-        ),
-        makeBananaBtn(
-          () => ctx.onFigureAction?.({ kind: 'banana', caption: caption.trim(), desc, rawKind }),
-          isBusy,
-        ),
+        regenBtn,
       );
       fig.append(bar);
     }
+
+    if (isBusy) setFigureBusyDom(fig, true);
   }
 
   return fig;
@@ -1559,6 +1625,7 @@ export function buildDualFigureEl(
   fig.className = 'md-figure';
   fig.dataset.figureKind = 'block';
   fig.dataset.figureBlockIndex = String(blockIndex);
+  fig.dataset.figureBusyKey = `block:${blockIndex}`;
 
   const safeOrig = isSafeRasterDataUrl(block.original) ? block.original : undefined;
   const fallbackDesc = block.caption || 'Schéma du cours';
@@ -1649,34 +1716,29 @@ export function buildDualFigureEl(
 
     if (ctx?.onFigureAction) {
       const isBusy = ctx.generatingKey === `block:${blockIndex}`;
-      const bananaBtn = document.createElement('button');
-      bananaBtn.type = 'button';
-      bananaBtn.className = 'md-figure-btn md-figure-banana-btn';
-      bananaBtn.disabled = isBusy;
-      bananaBtn.title = 'Illustration Nano Banana (exceptionnel — image raster)';
-      bananaBtn.setAttribute('aria-label', 'Générer une illustration avec Nano Banana');
-      bananaBtn.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.2 15.8c3.6 3.5 9.8 3.6 13.4-1.3 1.4-1.9 2.1-4.3 2.1-6.9 0-.7-.4-1.2-1-1.3-.5-.1-1 .2-1.2.7-.6 1.9-1.5 3.6-2.9 5-2.1 2-5.1 2.7-8.4 1.8-.6-.2-1.3-.1-1.8.3-.6.5-.7 1.2-.2 1.7Z" fill="#FACC15" stroke="#A16207" stroke-width="1.4" stroke-linejoin="round"/><path d="M18.9 5.9l.8-2.1" stroke="#713F12" stroke-width="1.6" stroke-linecap="round"/><path d="M4.6 14.3l-1.1.8" stroke="#713F12" stroke-width="1.5" stroke-linecap="round"/></svg>';
-      bananaBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        ctx?.onFigureAction?.({ kind: 'banana', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' });
-      });
+      const idleLabel = cleanSvg ? 'Régénérer SVG' : 'Générer en SVG';
+      const regenBtn = makeActionBtn(
+        idleLabel,
+        () => ctx.onFigureAction?.({ kind: 'generate', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
+        { primary: !cleanSvg, disabled: isBusy },
+      );
+      regenBtn.dataset.figureRegen = '1';
+      regenBtn.dataset.idleLabel = idleLabel;
+      regenBtn.dataset.busyLabel = cleanSvg ? 'Régénération…' : 'Génération…';
+
       bar.append(
-        makeActionBtn(
-          isBusy ? 'Génération…' : cleanSvg ? 'Régénérer SVG' : 'Générer en SVG',
-          () => ctx.onFigureAction?.({ kind: 'generate', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
-          { primary: !cleanSvg, disabled: isBusy },
-        ),
-        bananaBtn,
+        regenBtn,
         makeActionBtn(
           safeOrig ? 'Recadrer' : ctx.hasSource ? 'Découper l’original' : 'Importer mon schéma',
           () => ctx.onFigureAction?.({ kind: 'crop', caption: block.caption, desc: fallbackDesc, blockIndex, rawKind: 'block' }),
           { disabled: isBusy },
         ),
       );
+      fig.append(bar);
+      if (isBusy) setFigureBusyDom(fig, true);
+    } else {
+      fig.append(bar);
     }
-
-    fig.append(bar);
   }
 
   return fig;

@@ -546,6 +546,19 @@ export function renderMarkdownPreview(
   let quoteLines: string[] = [];
   let headingIdx = 0;
   let figureBlockIdx = 0;
+  let lastSvgSig: string | null = null;
+  const figSignature = (figEl: HTMLElement): string | null => {
+    const svgEl = figEl.querySelector('svg');
+    if (!svgEl) return null;
+    const raw = (svgEl.outerHTML || '').replace(/\s+/g, '');
+    return raw.length >= 24 ? raw : null;
+  };
+  const appendFigureDedup = (figEl: HTMLElement) => {
+    const sig = figSignature(figEl);
+    if (sig && sig === lastSvgSig) return;
+    lastSvgSig = sig;
+    root.append(figEl);
+  };
   const figCtx: FigureRenderContext = {
     interactive: opts?.interactiveFigures ?? (!opts?.maskForPrint && Boolean(opts?.onFigureAction || opts?.hidePageMarkers === false)),
     interactiveGraphs: opts?.interactiveFigures === false ? false : !opts?.maskForPrint,
@@ -589,6 +602,7 @@ export function renderMarkdownPreview(
 
   const flushPara = () => {
     if (!para.length) return;
+    lastSvgSig = null;
     appendTextWithFigures(root, 'p', para.join(' '));
     para = [];
   };
@@ -628,6 +642,7 @@ export function renderMarkdownPreview(
 
   const flushQuote = () => {
     if (!quoteLines.length) return;
+    lastSvgSig = null;
     const bq = document.createElement('blockquote');
     const kind = detectCallout(quoteLines);
     if (kind) bq.dataset.callout = kind;
@@ -729,7 +744,7 @@ export function renderMarkdownPreview(
         idx++;
       }
       const parsed = parseFigureBlock(innerLines);
-      root.append(buildDualFigureEl(parsed, figureBlockIdx++, figCtx));
+      appendFigureDedup(buildDualFigureEl(parsed, figureBlockIdx++, figCtx));
       continue;
     }
 
@@ -754,8 +769,9 @@ export function renderMarkdownPreview(
       }
       const fig = renderCodeFigure(lang, rawCode, figCtx);
       if (fig) {
-        root.append(fig);
+        appendFigureDedup(fig);
       } else {
+        lastSvgSig = null;
         const pre = document.createElement('pre');
         const code = document.createElement('code');
         const highlightedLang = highlightCodeInto(code, lang, rawCode);
@@ -789,8 +805,9 @@ export function renderMarkdownPreview(
       const rawSvg = svgLines.join('\n').trim();
       const fig = renderCodeFigure('svg', rawSvg, figCtx);
       if (fig) {
-        root.append(fig);
+        appendFigureDedup(fig);
       } else {
+        lastSvgSig = null;
         const pre = document.createElement('pre');
         pre.dataset.lang = 'svg';
         const code = document.createElement('code');
@@ -915,6 +932,7 @@ export function renderMarkdownPreview(
     // Filet horizontal
     if (/^(?:---+|\*\*\*+|___+)\s*$/.test(trimmed)) {
       flushAll();
+      lastSvgSig = null;
       root.append(document.createElement('hr'));
       continue;
     }
@@ -923,6 +941,7 @@ export function renderMarkdownPreview(
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) {
       flushAll();
+      lastSvgSig = null;
       const hEl = el(`h${h[1].length}`, h[2], undefined, true);
       hEl.id = `md-sec-${headingIdx++}`;
       root.append(hEl);
@@ -933,6 +952,7 @@ export function renderMarkdownPreview(
     const marginMatch = trimmed.match(MARGIN_NOTE_RE);
     if (marginMatch) {
       flushAll();
+      lastSvgSig = null;
       const aside = document.createElement('aside');
       aside.className = 'md-margin-note';
       const label = document.createElement('span');
@@ -947,12 +967,14 @@ export function renderMarkdownPreview(
     const figMatch = trimmed.match(FIGURE_LINE_RE);
     if (figMatch) {
       flushAll();
+      lastSvgSig = null;
       root.append(buildFigureEl(descriptionToFigureSvg(figMatch[2]), figMatch[1], { rawKind: 'placeholder', desc: figMatch[2], ctx: figCtx }));
       continue;
     }
     const bareFigMatch = trimmed.match(BARE_FIGURE_RE);
     if (bareFigMatch) {
       flushAll();
+      lastSvgSig = null;
       root.append(buildFigureEl(descriptionToFigureSvg(bareFigMatch[1]), bareFigMatch[1], { rawKind: 'placeholder', desc: bareFigMatch[1], ctx: figCtx }));
       continue;
     }
@@ -970,6 +992,7 @@ export function renderMarkdownPreview(
     // Tableau Markdown
     if (line.includes('|') && idx + 1 < lines.length && isTableSep(lines[idx + 1])) {
       flushAll();
+      lastSvgSig = null;
       const headers = splitTableRow(line);
       idx += 2;
       const table = document.createElement('table');
@@ -1000,6 +1023,7 @@ export function renderMarkdownPreview(
     const ulMatch = line.match(/^\s*[-*]\s+(.*)$/);
     if (ulMatch) {
       flushPara();
+      lastSvgSig = null;
       if (!list || list.tagName !== 'UL') {
         list = document.createElement('ul');
         root.append(list);
@@ -1012,6 +1036,7 @@ export function renderMarkdownPreview(
     const olMatch = line.match(/^\s*\d+\.\s+(.*)$/);
     if (olMatch) {
       flushPara();
+      lastSvgSig = null;
       if (!list || list.tagName !== 'OL') {
         list = document.createElement('ol');
         root.append(list);

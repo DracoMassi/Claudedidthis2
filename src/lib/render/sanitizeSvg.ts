@@ -246,9 +246,9 @@ function repairSvgMarkup(raw: string): string {
   );
   // Échappe les esperluettes nues qui ne font pas partie d'une entité XML valide
   s = s.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
-  // Échappe les `<` mathématiques (ex. `a < b`) à l'intérieur des balises <text>/<tspan>
+  // Échappe les `<` mathématiques (ex. `a < b` ou `a<b`) à l'intérieur des balises <text>/<tspan>
   s = s.replace(/(<(?:text|tspan)\b[^>]*>)([\s\S]*?)(<\/(?:text|tspan)>)/gi, (_m, open: string, body: string, close: string) =>
-    `${open}${body.replace(/<(?![/a-zA-Z!])/g, '&lt;')}${close}`,
+    `${open}${body.replace(/<(?!\/?(?:tspan|textPath|a|title|desc)\b)/gi, '&lt;')}${close}`,
   );
   return s;
 }

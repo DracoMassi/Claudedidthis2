@@ -212,7 +212,7 @@ function classifyFillTone(rgb: Rgb, isTextNode = false): FillTone | null {
   const { chroma, hue } = rgbChromaAndHue(rgb);
 
   if (!isTextNode && chroma < 0.12 && lum > 0.58) return 'paper';
-  if (isTextNode && chroma < 0.09 && lum > 0.84) return 'paper';
+  if (isTextNode && chroma < 0.12 && lum > 0.58) return null;
   if (chroma < 0.2 && lum < 0.075) return 'ink';
   if (chroma < 0.2 && lum >= 0.075 && lum < 0.5) return 'muted';
   if (chroma >= 0.2 && lum < 0.36) return `tone-${classifyHue(hue)}`;
@@ -311,7 +311,7 @@ export function tightenSvgViewBox(svg: SVGSVGElement): void {
   }
   if (!bb || !Number.isFinite(bb.width) || !Number.isFinite(bb.height) || bb.width < 20 || bb.height < 20) return;
 
-  const pad = 20;
+  const pad = 28;
   const nextX = bb.x - pad;
   const nextY = bb.y - pad;
   const nextW = bb.width + pad * 2;

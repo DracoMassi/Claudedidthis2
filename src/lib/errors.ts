@@ -2,11 +2,14 @@ export class RateLimitError extends Error {
   retryAfterSec: number;
   /** true quand c'est notre plafond local (RequestBudget) qui bloque, pas Gemini. */
   local: boolean;
-  constructor(retryAfterSec: number, local = false) {
-    super(`Quota atteint, réessayer dans ${retryAfterSec} s`);
+  /** Message précis optionnel. */
+  detail?: string;
+  constructor(retryAfterSec: number, local = false, detail?: string) {
+    super(detail || `Quota atteint, réessayer dans ${retryAfterSec} s`);
     this.name = 'RateLimitError';
     this.retryAfterSec = retryAfterSec;
     this.local = local;
+    if (detail) this.detail = detail;
   }
 }
 export class AuthError extends Error {

@@ -154,4 +154,128 @@ describe('sanitizeSvg and SVG recovery', () => {
     expect(fig!.querySelector('svg')).not.toBeNull();
     expect(fig!.textContent).not.toContain('<line');
   });
+
+  it('escapes bare < followed immediately by a letter inside <text> (a<b)', async () => {
+    const { sanitizeSvg } = await import('../src/lib/render/sanitizeSvg');
+    const raw = '<svg viewBox="0 0 200 80"><text x="10" y="40">a<b et c<d</text></svg>';
+    const clean = sanitizeSvg(raw);
+    expect(clean).toContain('a&lt;b et c&lt;d');
+  });
+
+  it('does not map white <text> to dark paper fill in dark mode', async () => {
+    const { annotateSvgDarkTone } = await import('../src/lib/cours/svgDarkMode');
+    const wrap = document.createElement('div');
+    wrap.innerHTML = '<svg viewBox="0 0 200 100"><rect width="200" height="100" fill="#1e293b"/><text x="20" y="50" fill="#ffffff">Label</text><rect x="10" y="10" width="50" height="20" fill="#f8fafc"/></svg>';
+    annotateSvgDarkTone(wrap);
+    const textEl = wrap.querySelector('text');
+    const lightRect = wrap.querySelectorAll('rect')[1];
+    expect(textEl?.getAttribute('data-seq-fill')).toBeNull();
+    expect(lightRect.getAttribute('data-seq-fill')).toBe('paper');
+  });
+
+  it('updates bare <svg> blocks without fences and avoids duplicate SVG rendering', async () => {
+    const bareMd = [
+      '# Optique',
+      '',
+      '<svg viewBox="0 0 300 160" aria-label="Lentille mince">',
+      '  <line x1="10" y1="80" x2="290" y2="80" stroke="#000" />',
+      '</svg>',
+    ].join('\n');
+    const replacement = '<svg viewBox="0 0 300 160" aria-label="Lentille mince"><circle cx="150" cy="80" r="24" /></svg>';
+    const res = updateFigureInMarkdown(
+      bareMd,
+      { rawKind: 'svg', desc: 'Lentille mince' },
+      (prev) => ({ ...prev, active: 'svg', svg: replacement }),
+    );
+    expect(res.updated).toBe(true);
+    expect(res.md).toContain(':::figure');
+    expect(res.md).toContain('<circle cx="150" cy="80" r="24"');
+    expect(res.md).not.toContain('<line x1="10" y1="80"');
+
+    const { renderMarkdownPreview } = await import('../src/lib/cours/preview');
+    const dupMd = [
+      '```svg',
+      '<svg viewBox="0 0 200 100" aria-label="Dup"><circle cx="100" cy="50" r="30" /></svg>',
+      '```',
+      '',
+      '```svg',
+      '<svg viewBox="0 0 200 100" aria-label="Dup"><circle cx="100" cy="50" r="30" /></svg>',
+      '```',
+    ].join('\n');
+    const host = document.createElement('div');
+    renderMarkdownPreview(host, dupMd, { interactiveFigures: false });
+    expect(host.querySelectorAll('figure.md-figure').length).toBe(1);
+  });
+
+  it('updates busy overlay and inline error in place without wiping sibling DOM nodes', async () => {
+    const { buildFigureEl, showFigureInlineError, syncFigureBusyState } = await import('../src/lib/cours/figureSvg');
+    const host = document.createElement('div');
+    const sibling = document.createElement('p');
+    sibling.textContent = 'Paragraphe témoin';
+    const fig = buildFigureEl(
+      '<svg viewBox="0 0 200 100" aria-label="Schéma A"><circle cx="50" cy="50" r="20"/></svg>',
+      'Schéma A',
+      { rawKind: 'svg', desc: 'Schéma A', ctx: { interactive: true, onFigureAction: () => {} } },
+    );
+    host.append(sibling, fig);
+
+    syncFigureBusyState(host, 'svg:Schéma A', 'Analyse en cours…');
+    expect(fig.classList.contains('is-busy')).toBe(true);
+    expect(fig.querySelector('.md-figure-busy-label')?.textContent).toBe('Analyse en cours…');
+    expect(fig.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true);
+    expect(host.firstChild).toBe(sibling);
+
+    syncFigureBusyState(host, null);
+    expect(fig.classList.contains('is-busy')).toBe(false);
+    expect(fig.querySelector('.md-figure-busy-overlay')).toBeNull();
+    expect(fig.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false);
+
+    showFigureInlineError(host, 'svg:Schéma A', 'Impossible de régénérer ce schéma.');
+    expect(fig.querySelector('.md-figure-inline-error-text')?.textContent).toBe('Impossible de régénérer ce schéma.');
+    fig.querySelector<HTMLButtonElement>('.md-figure-inline-error-close')?.click();
+    expect(fig.querySelector('.md-figure-inline-error')).toBeNull();
+  });
+
+  it('keeps identical SVGs separated by prose or heading while hiding consecutive duplicates', async () => {
+    const { renderMarkdownPreview } = await import('../src/lib/cours/preview');
+    const md = [
+      '```svg',
+      '<svg viewBox="0 0 200 100" aria-label="Fig"><circle cx="100" cy="50" r="30" /></svg>',
+      '```',
+      '',
+      'Paragraphe intermédiaire explicatif.',
+      '',
+      '```svg',
+      '<svg viewBox="0 0 200 100" aria-label="Fig"><circle cx="100" cy="50" r="30" /></svg>',
+      '```',
+    ].join('\n');
+    const host = document.createElement('div');
+    renderMarkdownPreview(host, md, { interactiveFigures: false });
+    expect(host.querySelectorAll('figure.md-figure').length).toBe(2);
+  });
+
+  it('deduplicates consecutive identical SVG blocks in deduplicateCoursMarkdown, preferring :::figure', async () => {
+    const { deduplicateCoursMarkdown } = await import('../src/lib/cours/mathPdfKit');
+    const svg = '<svg viewBox="0 0 200 100" aria-label="Schéma"><circle cx="100" cy="50" r="30" /></svg>';
+    const md = [
+      '# Cours',
+      '',
+      '```svg',
+      svg,
+      '```',
+      '',
+      ':::figure',
+      'active: svg',
+      'caption: Schéma',
+      '```svg',
+      svg,
+      '```',
+      ':::',
+    ].join('\n');
+    const res = deduplicateCoursMarkdown(md);
+    expect(res.removedBlocks).toBe(1);
+    expect(res.upgradedBlocks).toBe(1);
+    expect(res.md).toContain(':::figure');
+    expect((res.md.match(/<circle cx="100"/g) ?? []).length).toBe(1);
+  });
 });
